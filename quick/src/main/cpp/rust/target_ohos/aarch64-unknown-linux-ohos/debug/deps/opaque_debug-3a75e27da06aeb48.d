@@ -1,0 +1,5 @@
+E:\GitHub\QuickTerm\quick\src\main\cpp\rust\target_ohos\aarch64-unknown-linux-ohos\debug\deps\opaque_debug-3a75e27da06aeb48.d: C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\opaque-debug-0.3.1\src\lib.rs
+
+E:\GitHub\QuickTerm\quick\src\main\cpp\rust\target_ohos\aarch64-unknown-linux-ohos\debug\deps\libopaque_debug-3a75e27da06aeb48.rmeta: C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\opaque-debug-0.3.1\src\lib.rs
+
+C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\opaque-debug-0.3.1\src\lib.rs:

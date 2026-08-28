@@ -1,0 +1,1 @@
+E:\GitHub\QuickTerm\quick\src\main\cpp\rust\target_ohos\x86_64-unknown-linux-ohos\release\libmeatcore.a: E:\GitHub\QuickTerm\quick\src\main\cpp\rust\src\lib.rs E:\GitHub\QuickTerm\quick\src\main\cpp\rust\src\sftp.rs E:\GitHub\QuickTerm\quick\src\main\cpp\rust\src\ssh.rs

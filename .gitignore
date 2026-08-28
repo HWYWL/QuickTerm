@@ -1,0 +1,17 @@
+/node_modules
+/oh_modules
+/local.properties
+/.idea
+**/build
+/.hvigor
+.cxx
+/.clangd
+/.clang-format
+/.clang-tidy
+**/.test
+/.appanalyzer
+# Rust meatcore 构建产物
+quick/src/main/cpp/rust/target
+/build-profile.json5.bak_api23
+/.workbuddy
+/.vscode

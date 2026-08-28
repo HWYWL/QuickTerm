@@ -1,0 +1,10 @@
+E:/GitHub/QuickTerm/quick/src/main/cpp/rust/target_ohos\x86_64-unknown-linux-ohos\release\deps\scrypt-c70273e7ad4830ae.d: C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\lib.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\errors.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\params.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\romix.rs
+
+E:/GitHub/QuickTerm/quick/src/main/cpp/rust/target_ohos\x86_64-unknown-linux-ohos\release\deps\libscrypt-c70273e7ad4830ae.rlib: C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\lib.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\errors.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\params.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\romix.rs
+
+E:/GitHub/QuickTerm/quick/src/main/cpp/rust/target_ohos\x86_64-unknown-linux-ohos\release\deps\libscrypt-c70273e7ad4830ae.rmeta: C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\lib.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\errors.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\params.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\romix.rs
+
+C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\lib.rs:
+C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\errors.rs:
+C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\params.rs:
+C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\scrypt-0.11.0\src\romix.rs:

@@ -1,0 +1,12 @@
+E:\GitHub\QuickTerm\quick\src\main\cpp\rust\target_ohos\aarch64-unknown-linux-ohos\debug\deps\thiserror-881ee061e9714fb1.d: C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\lib.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\aserror.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\display.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\var.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\private.rs E:\GitHub\QuickTerm\quick\src\main\cpp\rust\target_ohos\aarch64-unknown-linux-ohos\debug\build\thiserror-3172cb643aad8428\out/private.rs
+
+E:\GitHub\QuickTerm\quick\src\main\cpp\rust\target_ohos\aarch64-unknown-linux-ohos\debug\deps\libthiserror-881ee061e9714fb1.rmeta: C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\lib.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\aserror.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\display.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\var.rs C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\private.rs E:\GitHub\QuickTerm\quick\src\main\cpp\rust\target_ohos\aarch64-unknown-linux-ohos\debug\build\thiserror-3172cb643aad8428\out/private.rs
+
+C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\lib.rs:
+C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\aserror.rs:
+C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\display.rs:
+C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\var.rs:
+C:\Users\Administrator\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\thiserror-2.0.20\src\private.rs:
+E:\GitHub\QuickTerm\quick\src\main\cpp\rust\target_ohos\aarch64-unknown-linux-ohos\debug\build\thiserror-3172cb643aad8428\out/private.rs:
+
+# env-dep:OUT_DIR=E:\\GitHub\\QuickTerm\\quick\\src\\main\\cpp\\rust\\target_ohos\\aarch64-unknown-linux-ohos\\debug\\build\\thiserror-3172cb643aad8428\\out

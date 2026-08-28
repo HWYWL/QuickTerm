@@ -1,0 +1,11 @@
+{
+  "name": "quick",
+  "version": "1.0.0",
+  "description": "Please describe the basic information.",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {
+    "libquick.so": "file:./src/main/cpp/types/libquick"
+  }
+}

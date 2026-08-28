@@ -1,0 +1,5 @@
+{
+  "libquick.so": {
+    "source": "src/mock/Libquick.mock.ets"
+  }
+}
