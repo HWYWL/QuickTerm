@@ -19,3 +19,12 @@ anyhow = "1"
 vt100 = "0.15"
 unicode-width = "0.1.14"
 russh-sftp = "2"
+
+# russh-cryptovec 0.48 在 mlock 失败时 panic（OHOS 应用 RLIMIT_MEMLOCK 很小，
+# 会话运行几十秒后必触发，SSH 连接被静默杀死）。本地副本把 mlock/munlock
+# 失败降级为忽略。详见 vendor/russh-cryptovec/src/platform/unix.rs。
+# vt100 0.15 缺少 deferred wrap：恰好写满宽度的行 + \r\n 会多出一个空行
+# （宽 ls 输出/长 banner 行下面"凸出一块"）。本地副本在 lf() 里实现延迟换行。
+[patch.crates-io]
+russh-cryptovec = { path = "vendor/russh-cryptovec" }
+vt100 = { path = "vendor/vt100" }

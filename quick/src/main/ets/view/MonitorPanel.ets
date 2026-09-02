@@ -1,0 +1,420 @@
+// 右侧"运行状态"监控边栏 —— 一比一复刻 meatshell ui/sidebar.slint（220px 垂直停靠）
+// 结构：状态头（圆点+标题+折叠钮 / host 行可点击复制）│服务器资源（CPU/内存/交换）
+//      │网络（远端图表 + 本机图表）│磁盘（路径 + 可用/大小 + 用量底色）│版本号
+// 状态观察：@ObjectLink 直读 TermTab；StatRow/NetGraph 子组件内直读属性，
+// 避免父 @Builder 传值参数导致的刷新失效
+import { pasteboard } from '@kit.BasicServicesKit';
+import { promptAction } from '@kit.ArkUI';
+import { DiskInfo } from '../model/Types';
+import { TermTab, ProcRow } from '../model/TermTab';
+import { T_BG_ROOT, T_BG_PANEL, T_BORDER_SUBTLE,
+  T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
+  T_ACCENT, T_SUCCESS, T_WARNING, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD } from '../model/Theme';
+
+// 单行资源统计：标签 + 进度条（百分比叠在条上）+ 右侧用量
+@Component
+struct StatRow {
+  @ObjectLink tab: TermTab;
+  label: string = '';
+  barColor: ResourceColor = T_ACCENT;
+  mode: string = 'cpu'; // 'cpu' | 'mem' | 'swap'
+
+  percent(): number {
+    if (this.mode === 'mem') {
+      return this.tab.memUsage;
+    }
+    if (this.mode === 'swap') {
+      return this.tab.swapUsage;
+    }
+    return this.tab.cpuUsage;
+  }
+
+  detail(): string {
+    if (this.mode === 'mem') {
+      return this.tab.memUsed + '/' + this.tab.memTotal;
+    }
+    if (this.mode === 'swap') {
+      return this.tab.swapUsed + '/' + this.tab.swapTotal;
+    }
+    return '';
+  }
+
+  build() {
+    Row() {
+      Text(this.label)
+        .fontSize(FS_SM)
+        .fontColor(T_TEXT_SECONDARY)
+        .width(52)
+        .maxLines(1)
+      // 进度条（底 T_BG_ROOT + 填充色 + 百分比文字）
+      Stack({ alignContent: Alignment.Start }) {
+        Row()
+          .width(Math.min(100, Math.max(0, this.percent())) + '%')
+          .height('100%')
+          .backgroundColor(this.barColor)
+        Text(Math.round(this.percent()) + '%')
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_PRIMARY)
+          .margin({ left: 6 })
+      }
+      .width('100%')
+      .height(14)
+      .borderRadius(2)
+      .backgroundColor(T_BG_ROOT)
+      .layoutWeight(2)
+      .clip(true)
+
+      Text(this.detail())
+        .fontSize(FS_XS)
+        .fontColor(T_TEXT_MUTED)
+        .textAlign(TextAlign.End)
+        .maxLines(1)
+        .width(72)
+        .margin({ left: 6 })
+    }
+    .width('100%')
+    .height(22)
+    .alignItems(VerticalAlign.Center)
+  }
+}
+
+// 网络块：↑速率 ↓速率 + 网卡名 + 历史柱状图（按窗口最大值归一化）
+@Component
+struct NetGraph {
+  @ObjectLink tab: TermTab;
+  local: boolean = false;
+
+  upText(): string {
+    return this.local ? this.tab.localUp : this.tab.netUp;
+  }
+
+  downText(): string {
+    return this.local ? this.tab.localDown : this.tab.netDown;
+  }
+
+  ifaceText(): string {
+    return this.local ? '' : this.tab.netIface;
+  }
+
+  history(): number[] {
+    return this.local ? this.tab.localHistory : this.tab.netHistory;
+  }
+
+  barH(v: number): number {
+    const hist = this.history();
+    let max = 1024;
+    for (const h of hist) {
+      if (h > max) {
+        max = h;
+      }
+    }
+    return Math.max(2, Math.min(46, v / max * 46));
+  }
+
+  build() {
+    Column() {
+      Row() {
+        Text('↑')
+          .fontSize(FS_XS)
+          .fontColor(T_SUCCESS)
+        Text(this.upText())
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_SECONDARY)
+          .margin({ left: 2 })
+        Text('↓')
+          .fontSize(FS_XS)
+          .fontColor(T_ACCENT)
+          .margin({ left: 6 })
+        Text(this.downText())
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_SECONDARY)
+          .margin({ left: 2 })
+        Blank()
+        if (this.ifaceText() !== '') {
+          Text(this.ifaceText())
+            .fontSize(FS_XS)
+            .fontColor(T_TEXT_MUTED)
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      Row() {
+        ForEach(this.history(), (v: number, i: number) => {
+          Column()
+            .width(3)
+            .height(this.barH(v))
+            .backgroundColor(T_ACCENT)
+            .margin({ right: 1 })
+            .alignSelf(ItemAlign.End)
+        }, (v: number, i: number): string => 'sp' + i + '_' + v.toFixed(0))
+      }
+      .width('100%')
+      .height(48)
+      .alignItems(VerticalAlign.Bottom)
+    }
+    .width('100%')
+  }
+}
+
+@Component
+export struct MonitorPanel {
+  @ObjectLink tab: TermTab;
+  onCollapse: () => void = () => {};
+  onSysInfo: () => void = () => {};
+
+  build() {
+    Column() {
+      // ── 状态头（圆点 + 标题 + 折叠钮；host 行点击复制）──────────────────
+      Row() {
+        // 连接状态圆点：绿=已连接 黄=连接中 灰=未连接
+        Circle({ width: 8, height: 8 })
+          .fill(this.tab.connected ? T_SUCCESS : (this.tab.status.indexOf('连接中') >= 0 ? T_WARNING : T_TEXT_MUTED))
+        Text('运行状态')
+          .fontSize(FS_MD)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(T_TEXT_PRIMARY)
+          .margin({ left: 6 })
+        Blank()
+        // 系统信息入口（对齐 meatshell 侧栏 info 按钮）：仅已连接可用
+        SymbolGlyph($r('sys.symbol.info_circle'))
+          .fontSize(16)
+          .fontColor([this.tab.connected ? T_ACCENT : T_TEXT_MUTED])
+          .width(22)
+          .height(22)
+          .borderRadius(RADIUS_SM)
+          .opacity(this.tab.connected ? 1 : 0.4)
+          .onClick((): void => {
+            if (this.tab.connected) {
+              this.onSysInfo();
+            }
+          })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(16)
+          .fontColor([T_TEXT_SECONDARY])
+          .width(20)
+          .height(20)
+          .onClick((): void => {
+            this.onCollapse();
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Text(this.tab.session ? this.tab.session.displayHost() : '未连接')
+        .fontSize(FS_SM)
+        .fontColor(T_TEXT_SECONDARY)
+        .width('100%')
+        .margin({ top: 4 })
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .onClick((): void => {
+          if (this.tab.session) {
+            const data = pasteboard.createPlainTextData(this.tab.session.host);
+            pasteboard.getSystemPasteboard().setData(data);
+            promptAction.showToast({ message: '已复制' });
+          }
+        })
+
+      Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
+
+      // ── 服务器资源 ──────────────────────────────────────────────────────
+      Text('服务器资源')
+        .fontSize(FS_SM)
+        .fontColor(T_TEXT_SECONDARY)
+        .width('100%')
+        .maxLines(1)
+      Column() {
+        StatRow({ tab: this.tab, label: 'CPU', barColor: T_ACCENT, mode: 'cpu' })
+        StatRow({ tab: this.tab, label: '内存', barColor: T_SUCCESS, mode: 'mem' })
+        StatRow({ tab: this.tab, label: '交换', barColor: T_WARNING, mode: 'swap' })
+      }
+      .width('100%')
+      .margin({ top: 6 })
+
+      Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
+
+      // ── 网络（远端 + 本机）─────────────────────────────────────────────
+      NetGraph({ tab: this.tab, local: false })
+      Text('本机')
+        .fontSize(FS_XS)
+        .fontColor(T_TEXT_MUTED)
+        .width('100%')
+        .margin({ top: 6 })
+      NetGraph({ tab: this.tab, local: true })
+
+      Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
+
+      // ── 磁盘（路径 | 可用/大小，行底为用量色块）─────────────────────────
+      Row() {
+        Text('路径')
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_MUTED)
+          .layoutWeight(1)
+        Text('可用/大小')
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_MUTED)
+      }
+      .width('100%')
+      .padding({ left: 6, right: 6 })
+
+      if (this.tab.diskList.length === 0) {
+        Text(this.tab.connected ? '采集中...' : '未连接')
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_MUTED)
+          .width('100%')
+          .padding({ left: 6, top: 3, bottom: 3 })
+      }
+      Scroll() {
+        Column() {
+          ForEach(this.tab.diskList, (d: DiskInfo) => {
+            // 行底为用量色块（>90% 红 / >75% 黄 / 其余蓝），文字浮于色块上
+            Stack({ alignContent: Alignment.Start }) {
+              Row()
+                .width(Math.min(100, Math.max(0, (d.percent as number) * 100)) + '%')
+                .height('100%')
+                .backgroundColor((d.percent as number) > 0.9
+                  ? '#5acc3333'
+                  : (d.percent as number) > 0.75 ? '#5affff00' : '#334d9eff')
+              Row() {
+                Text(d.path)
+                  .fontSize(FS_XS)
+                  .fontColor(T_TEXT_PRIMARY)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Text(d.avail + '/' + d.size)
+                  .fontSize(FS_XS)
+                  .fontColor(T_TEXT_SECONDARY)
+                  .margin({ left: 6 })
+              }
+              .width('100%')
+              .padding({ left: 6, right: 6 })
+            }
+            .width('100%')
+            .height(20)
+            .borderRadius(2)
+            .clip(true)
+          }, (d: DiskInfo): string => d.path)
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .align(Alignment.Top) // Scroll 默认居中对齐：内容少时上方会留大片空白
+      .constraintSize({ maxHeight: 168 }) // 最多 8 条 × 21px，剩余空间让给进程模块
+      .scrollBar(BarState.Off)
+
+      Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
+
+      // ── 进程（ps top-40 by CPU，活动标签 3s 轮询，对齐 meatshell 进程窗口）──
+      Row() {
+        Text('进程')
+          .fontSize(FS_SM)
+          .fontColor(T_TEXT_SECONDARY)
+          .layoutWeight(1)
+        if (this.tab.procUser !== '') {
+          Text(this.tab.procUser)
+            .fontSize(FS_XS)
+            .fontColor(T_TEXT_MUTED)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+      .width('100%')
+      .padding({ left: 6, right: 6 })
+
+      Row() {
+        Text('CPU%')
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_MUTED)
+          .width(40)
+          .textAlign(TextAlign.End)
+        Text('MEM%')
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_MUTED)
+          .width(40)
+          .textAlign(TextAlign.End)
+        Text('命令')
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_MUTED)
+          .layoutWeight(1)
+          .margin({ left: 6 })
+      }
+      .width('100%')
+      .padding({ left: 6, right: 6, top: 2 })
+
+      if (this.tab.procs.length === 0) {
+        Text(this.tab.connected ? '采集中...' : '未连接')
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_MUTED)
+          .width('100%')
+          .padding({ left: 6, top: 3, bottom: 3 })
+      } else {
+        Scroll() {
+          Column() {
+            ForEach(this.tab.procs, (p: ProcRow) => {
+              this.ProcLine(p)
+            }, (p: ProcRow): string => p.pid + '|' + p.cpu + '|' + p.command)
+          }
+          .width('100%')
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+      }
+
+      Text('QuickTerm v1.0')
+        .fontSize(FS_XS)
+        .fontColor(T_TEXT_MUTED)
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .margin({ top: 6 })
+    }
+    .width('100%')
+    .height('100%')
+    .padding(10)
+    .backgroundColor(T_BG_PANEL)
+    .borderRadius(RADIUS_MD)
+    .border({ width: 1, color: T_BORDER_SUBTLE })
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  // 进程行：单行 CPU%/MEM%/命令（超长省略号），行底为 CPU 负载色块（统一蓝色）
+  @Builder
+  ProcLine(p: ProcRow) {
+    Stack({ alignContent: Alignment.Start }) {
+      Row()
+        .width(Math.min(100, Math.max(0, p.cpuV)) + '%')
+        .height('100%')
+        .backgroundColor('#334d9eff')
+      Row() {
+        Text(p.cpu)
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_SECONDARY)
+          .width(40)
+          .textAlign(TextAlign.End)
+        Text(p.mem)
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_SECONDARY)
+          .width(40)
+          .textAlign(TextAlign.End)
+        Text(p.command)
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_PRIMARY)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .margin({ left: 6 })
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ left: 6, right: 6 })
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .height(22) // 固定行高：与磁盘行同款紧凑样式，避免百分比色块参照失效被撑高
+    .borderRadius(2)
+    .clip(true)
+    .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
+  }
+}

@@ -1,0 +1,137 @@
+// 标签栏 —— 一比一复刻 meatshell ui/tabs.slint
+// 标签：状态灯（welcome=muted / connected=success / 否则 warning）+ 标题 + 关闭按钮
+// 交互：单击选中；长按上下文菜单（由 Index 渲染覆盖层，onContextMenu 回调）；
+//       水平拖拽重排序（welcome 固定首位）
+import { TermTab } from '../model/TermTab';
+import { T_BG_PANEL_ALT, T_TAB_ACTIVE_BG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
+  T_ACCENT, T_SUCCESS, T_WARNING, RADIUS_SM } from '../model/Theme';
+
+@Component
+export struct TabBarView {
+  @Link tabs: TermTab[];
+  @Link activeId: string;
+  onSelect: (id: string) => void = (_id: string) => {};
+  onClose: (id: string) => void = (_id: string) => {};
+  onSettings: () => void = () => {};
+  onContextMenu: (id: string, x: number, y: number) => void =
+    (_id: string, _x: number, _y: number) => {};
+  onReorder: (id: string, dir: number) => boolean = (_id: string, _dir: number): boolean => false;
+
+  private tabW: number = 120;
+  private lastHop: number = 0;
+
+  @Builder
+  singleTab(tab: TermTab) {
+    Row() {
+      // 状态灯
+      Circle({ width: 8, height: 8 })
+        .fill(tab.kind === 'welcome' ? T_TEXT_MUTED : (tab.connected ? T_SUCCESS : T_WARNING))
+        .margin({ right: 8 })
+      Text(tab.title.length > 0 ? tab.title : (tab.kind === 'welcome' ? '欢迎' : '终端'))
+        .fontSize(tab.title.length > 24 ? 10 : 12)
+        .fontColor(tab.id === this.activeId ? T_TEXT_PRIMARY : T_TEXT_SECONDARY)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+      // 关闭按钮（welcome 无）
+      if (tab.kind !== 'welcome') {
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(12)
+          .fontColor([T_TEXT_MUTED])
+          .width(20)
+          .height(20)
+          .borderRadius(RADIUS_SM)
+          .margin({ left: 4 })
+          .onClick((): void => {
+            this.onClose(tab.id);
+          })
+      }
+    }
+    .width('100%')
+    .height(28)
+    .padding({ left: 10, right: 6 })
+    .borderRadius(RADIUS_SM)
+    .border({ width: 2, color: tab.id === this.activeId ? T_ACCENT : Color.Transparent })
+    .backgroundColor(tab.id === this.activeId ? T_TAB_ACTIVE_BG : Color.Transparent)
+    .onClick((): void => {
+      this.onSelect(tab.id);
+    })
+    // 鼠标右键弹标签菜单（关闭/关闭其他/关闭右侧/关闭全部；长按同款）
+    .onMouse((event: MouseEvent): void => {
+      const isRight = event.button === MouseButton.Right || event.button === 2;
+      if (isRight && event.action === MouseAction.Press) {
+        this.onContextMenu(tab.id, event.windowX, event.windowY);
+      }
+    })
+    .gesture(LongPressGesture()
+      .onAction((): void => {
+        if (tab.kind !== 'welcome') {
+          this.onContextMenu(tab.id, -1, -1);
+        }
+      }))
+    .gesture(PanGesture({ direction: PanDirection.Horizontal, fingers: 1, distance: 5 })
+      .onActionStart((_e: GestureEvent): void => {
+        this.lastHop = 0;
+      })
+      .onActionUpdate((e: GestureEvent): void => {
+        const dx = e.offsetX - this.lastHop;
+        const half = (this.tabW + 2) / 2;
+        if (dx > half) {
+          if (this.onReorder(tab.id, 1)) {
+            this.lastHop += this.tabW + 2;
+          }
+        } else if (-dx > half) {
+          if (this.onReorder(tab.id, -1)) {
+            this.lastHop -= this.tabW + 2;
+          }
+        }
+      }))
+  }
+
+  build() {
+    Row() {
+      Scroll() {
+        Row({ space: 2 }) {
+          ForEach(this.tabs, (tab: TermTab) => {
+            Column() {
+              this.singleTab(tab)
+            }
+            .width(150)
+            .onAreaChange((_o: Area, n: Area): void => {
+              // 记录典型标签宽度用于拖拽步进
+              const w = n.width as number;
+              if (w > 0) {
+                this.tabW = w;
+              }
+            })
+          }, (tab: TermTab): string => tab.id + '|' + tab.status + (tab.connected ? '|c' : '|d'))
+        }
+        .padding({ left: 2, right: 2 })
+        // Scroll 默认居中：标签少时会水平居中导致左侧留白，固定从最左开始
+        .constraintSize({ minWidth: '100%' })
+      }
+      .layoutWeight(1)
+      .align(Alignment.Start)
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+
+      // 设置按钮（对齐原版顶部工具栏齿轮；菜单由 Index 按本按钮窗口坐标自绘定位）
+      SymbolGlyph($r('sys.symbol.gearshape'))
+        .id('settings_gear')
+        .fontSize(18)
+        .fontColor([T_TEXT_SECONDARY])
+        .width(28)
+        .height(28)
+        .margin({ right: 4 })
+        .onClick((): void => {
+          this.onSettings();
+        })
+    }
+    .width('100%')
+    .height(36)
+    .padding(3)
+    .backgroundColor(T_BG_PANEL_ALT)
+    .alignItems(VerticalAlign.Center)
+  }
+}

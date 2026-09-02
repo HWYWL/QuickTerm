@@ -14,7 +14,6 @@ use anyhow::Result;
 use russh::client::{self, Handle, Handler, Msg};
 use russh::{Channel, ChannelMsg, Disconnect};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use unicode_width::UnicodeWidthChar;
 
 // ---------------------------------------------------------------------------
 // C ABI 事件类型
@@ -28,6 +27,13 @@ pub const EVT_MONITOR: i32 = 6; // data = 系统监控输出（MON_CMD 一个周
 pub const EVT_SFTP_LIST: i32 = 7; // data = UTF-8 JSON 目录列表
 pub const EVT_SFTP_TEXT: i32 = 8; // data = UTF-8 文件文本内容
 pub const EVT_SFTP_DONE: i32 = 9; // data = 空（SFTP 写操作完成）
+pub const EVT_SFTP_FILE: i32 = 10; // data = 文件原始字节（SFTP 下载，流式分块）
+pub const EVT_SFTP_DL_START: i32 = 11; // data = UTF-8 JSON {"name":"..","total":n}（下载开始）
+pub const EVT_TERM_TEXT: i32 = 12; // data = UTF-8 全量终端文本（scrollback+屏，行 \n 分隔，供搜索）
+pub const EVT_TERM_LINES: i32 = 13; // data = 新增历史行的段编码（每行 lineLen+segCount+段序列，带颜色），供本地回看
+pub const EVT_SYSINFO: i32 = 14; // data = 一次性系统信息 KEY=VALUE 文本（SYS_CMD 输出，对齐 meatshell __SYS__ 节）
+pub const EVT_PROC: i32 = 15; // data = 进程列表文本（PROC_CMD 输出，__ME__ 用户名 + __PS__ ps 行，对齐 meatshell ProcessStats）
+pub const EVT_CWD: i32 = 16; // data = UTF-8 远端 cwd 路径（shell 集成 OSC 7，SFTP 面板跟随终端目录）
 
 /// 跨 FFI 的事件负载：Rust 分配，C++ 侧解析后必须调用 meat_free_event 释放。
 #[repr(C)]
@@ -52,6 +58,23 @@ static CALLBACK: LazyLock<Mutex<Option<CallbackSlot>>> =
 #[no_mangle]
 pub extern "C" fn meat_set_event_callback(cb: EventCallback, user_data: *mut c_void) {
     *CALLBACK.lock().unwrap() = Some(CallbackSlot(cb, user_data));
+    // panic 信息上行（EVT_ERROR, sid=0）：定位模拟器上的任务崩溃
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        std::panic::set_hook(Box::new(|info| {
+            let msg = format!(
+                "PANIC {}: {}",
+                info.location().map(|l| l.to_string()).unwrap_or_default(),
+                info.payload()
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| info.payload().downcast_ref::<String>().cloned())
+                    .unwrap_or_default(),
+            );
+            eprintln!("[meatcore] {msg}");
+            dispatch(0, EVT_ERROR, msg.into_bytes());
+        }));
+    });
 }
 
 /// 释放 Rust 侧分配的事件负载（C++ 的 TSFN callback 拷贝后调用）。
@@ -115,7 +138,7 @@ impl Handler for SshHandler {
         let screen = {
             let mut p = self.parser.lock().unwrap();
             p.process(banner.as_bytes());
-            serialize_screen(&p)
+            serialize_screen(&mut p)
         };
         dispatch(self.session_id, EVT_SCREEN, screen);
         Ok(())
@@ -135,6 +158,7 @@ enum SessionCmd {
 pub struct SessionCtx {
     pub handle: Handle<SshHandler>,
     pub cmd_tx: UnboundedSender<SessionCmd>,
+    pub parser: Arc<Mutex<vt100::Parser>>,
 }
 
 static SESSIONS: LazyLock<Mutex<HashMap<u64, Arc<SessionCtx>>>> =
@@ -162,18 +186,79 @@ const INITIAL_ROWS: u16 = 24;
 const INITIAL_COLS: u16 = 80;
 
 /// 主循环：同时驱动「写命令」与「channel 数据读取」，把 shell 输出喂给 vt100，
+/// Shell 类型探测命令（对齐 meatshell PROMPT_SHELL_PROBE）：独立 exec 通道
+/// 执行，输出含 __MEATSHELL_SHELL__:bash/zsh 才注入钩子。堡垒机/受限 shell/
+/// 菜单式登录环境探测失败，跳过注入以免污染交互流程（#.meatshell 对齐）。
+const PROMPT_SHELL_PROBE: &[u8] = b"if [ -n \"$BASH_VERSION\" ]; then printf '__MEATSHELL_SHELL__:bash\\n'; \
+    elif [ -n \"$ZSH_VERSION\" ]; then printf '__MEATSHELL_SHELL__:zsh\\n'; \
+    else printf '__MEATSHELL_SHELL__:other\\n'; fi";
+
+/// 探测远端 shell 是否支持提示符钩子注入（bash/zsh）。
+/// 独立 exec 通道 + 2 秒超时：堡垒机/受限环境探测失败一律返回 false。
+async fn remote_supports_prompt_setup(handle: &Handle<SshHandler>) -> bool {
+    // 对齐 meatshell：exec 后立即 eof()（告知 stdin 关闭）、不显式 close
+    // （通道随 probe future drop 自然关闭）、整体 1 秒超时
+    let probe = async {
+        let mut channel = handle.channel_open_session().await.ok()?;
+        channel.exec(true, PROMPT_SHELL_PROBE).await.ok()?;
+        let _ = channel.eof().await;
+        let mut output: Vec<u8> = Vec::new();
+        while let Some(message) = channel.wait().await {
+            match message {
+                ChannelMsg::Data { data } => {
+                    output.extend_from_slice(&data);
+                    if find_subsequence(&output, b"__MEATSHELL_SHELL__:").is_some() {
+                        break;
+                    }
+                    if output.len() > 256 {
+                        break;
+                    }
+                }
+                ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        Some(find_subsequence(&output, b"__MEATSHELL_SHELL__:bash").is_some()
+            || find_subsequence(&output, b"__MEATSHELL_SHELL__:zsh").is_some())
+    };
+    tokio::time::timeout(std::time::Duration::from_millis(1000), probe)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+}
+
+/// Shell 集成注入串（对齐 meatshell PROMPT_BODY 的 cwd 部分，简化版）：
+/// bash 用 PROMPT_COMMAND 前插、zsh 用 precmd 钩子，每次提示符前输出
+/// OSC 7（file://HOST$PWD）回传 cwd。外壳让 fish 短路不执行；ready 标记
+/// （PROMPT_SETUP_DONE）先于首次 __ms7 输出，客户端据此丢弃注入回显，
+/// 随后立即收到一次初始 cwd。前导空格配合 HISTCONTROL=ignorespace 不进历史。
+const PROMPT_SETUP: &str = " test -z \"$FISH_VERSION\" && eval '__ms7(){ printf \"\\033]7;file://%s%s\\007\" \"$HOSTNAME\" \"$PWD\"; }; if [ -n \"$ZSH_VERSION\" ]; then autoload -Uz add-zsh-hook 2>/dev/null; add-zsh-hook precmd __ms7; else PROMPT_COMMAND=\"__ms7${PROMPT_COMMAND:+;$PROMPT_COMMAND}\"; fi; printf \"\\033]699;ready\\007\"; __ms7'\r";
+
+/// 注入回显抑制的结束标记（钩子执行完时由 shell 输出）。
+const PROMPT_SETUP_DONE: &[u8] = b"\x1b]699;ready\x07";
+
 /// 投递屏幕快照到 C 回调。这是 meatshell / russh 官方示例的标准结构。
 async fn session_loop(
     session_id: u64,
     mut channel: Channel<Msg>,
     mut cmd_rx: UnboundedReceiver<SessionCmd>,
     parser: Arc<Mutex<vt100::Parser>>,
+    inject_hook: bool,
 ) {
+    // ── shell 集成状态（cwd 跟随）──────────────────────────────────────────
+    let mut to_inject = inject_hook; // 首块输出后注入钩子（探测通过才注入）
+    let mut suppressing = false; // 注入回显抑制中
+    let mut suppress_dropped: usize = 0;
+    let mut pending: Option<Vec<u8>> = None; // 跨块的 OSC 7 序列前缀
+    let mut last_cwd = String::new(); // 同路径重复报告不上行（去重）
     loop {
         tokio::select! {
             cmd = cmd_rx.recv() => {
                 match cmd {
                     Some(SessionCmd::Write(bytes)) => {
+                        // 用户输入 → 回到实时屏（退出回看）
+                        parser.lock().unwrap().set_scrollback(0);
                         eprintln!("[meatcore] write {} bytes", bytes.len());
                         if let Err(e) = channel.data(&bytes[..]).await {
                             eprintln!("[meatcore] write err: {e}");
@@ -194,12 +279,90 @@ async fn session_loop(
                 match msg {
                     Some(ChannelMsg::Data { data }) => {
                         eprintln!("[meatcore] data recv {} bytes", data.len());
-                        let screen = {
+                        let mut data = data.to_vec();
+                        // 首屏输出先正常上屏（对齐 meatshell：首屏不等集成），
+                        // 本块处理完后再注入钩子，抑制仅作用于之后的注入回显
+                        let inject_now = to_inject;
+                        to_inject = false;
+                        // 注入回显抑制：ready 标记前的输出全部丢弃；
+                        // 上限兜底——fish/csh 等不吐 ready 时放弃抑制恢复直通
+                        if suppressing {
+                            if let Some(pos) = find_subsequence(&data, PROMPT_SETUP_DONE) {
+                                data.drain(..pos + PROMPT_SETUP_DONE.len());
+                                suppressing = false;
+                            } else {
+                                suppress_dropped += data.len();
+                                data.clear();
+                                if suppress_dropped > 65536 {
+                                    suppressing = false;
+                                }
+                            }
+                        }
+                        // 拼接上一块遗留的 OSC 7 序列前缀（跨块序列还原）
+                        if let Some(p) = pending.take() {
+                            let mut merged = p;
+                            merged.extend_from_slice(&data);
+                            data = merged;
+                        }
+                        // 提取全部 OSC 7（cwd 上行，去重）并从显示流中剥离
+                        loop {
+                            match find_osc7(&data) {
+                                Some((cwd, s, e)) => {
+                                    data.drain(s..e);
+                                    if cwd.starts_with('/') && cwd != last_cwd {
+                                        last_cwd = cwd.clone();
+                                        dispatch(session_id, EVT_CWD, cwd.into_bytes());
+                                    }
+                                }
+                                None => break,
+                            }
+                        }
+                        // 尾部不完整的 OSC 7 起始前缀留待下一块拼接
+                        if let Some(pos) = incomplete_osc7_start(&data) {
+                            let tail = data.split_off(pos);
+                            if tail.len() <= 16 {
+                                pending = Some(tail);
+                            }
+                        }
+                        if data.is_empty() {
+                            continue;
+                        }
+                        let (screen, new_lines) = {
                             let mut p = parser.lock().unwrap();
+                            // 输出前后「历史总行数」差 = 本次滚入历史的行数（供本地回看）。
+                            // screen().scrollback() 返回「视口 offset」而非总行数（实时屏恒为 0），
+                            // 必须用 set_scrollback(MAX) 测量总行数，否则 n 恒为 0、历史永远不入缓冲。
+                            let h1 = scrollback_total(&mut p);
                             p.process(&data);
-                            serialize_screen(&p)
+                            let h2 = scrollback_total(&mut p);
+                            let n = h2.saturating_sub(h1);
+                            let new_lines = if n > 0 {
+                                // 单次新增过多时只保留最新 500 行并插入省略标记
+                                // （段编码，携带颜色，供本地回看彩色渲染）
+                                let keep = n.min(500);
+                                let skip = n - keep;
+                                let mut v: Vec<u8> = Vec::new();
+                                if skip > 0 {
+                                    encode_plain_row(&mut v, &format!("... [{} lines omitted] ...", skip));
+                                }
+                                v.extend_from_slice(&serialize_seg_lines(&mut p, h2, h1 + skip, keep));
+                                v
+                            } else {
+                                Vec::new()
+                            };
+                            let screen = serialize_screen(&mut p);
+                            (screen, new_lines)
                         };
+                        if !new_lines.is_empty() {
+                            dispatch(session_id, EVT_TERM_LINES, new_lines);
+                        }
                         dispatch(session_id, EVT_SCREEN, screen);
+                        // 首屏已上屏，现在注入 shell 集成钩子（cwd 跟随）
+                        if inject_now {
+                            suppressing = true;
+                            suppress_dropped = 0;
+                            let _ = channel.data(PROMPT_SETUP.as_bytes()).await;
+                        }
                     }
                     Some(ChannelMsg::ExitStatus { .. }) | None => {
                         // 远端关闭通道或进程退出 → 会话结束
@@ -214,102 +377,291 @@ async fn session_loop(
     SESSIONS.lock().unwrap().remove(&session_id);
 }
 
-/// 把网格列换算成行文本的字符索引（宽字符占 2 列）。
-/// 返回「字符个数」而非字节偏移，便于 ArkTS 用 substring/measureText 定位光标。
-fn col_to_char_index(line: &str, target_col: u16) -> usize {
-    let mut col: usize = 0;
-    let mut count = 0usize;
-    for ch in line.chars() {
-        if col >= target_col as usize {
-            return count;
-        }
-        col += UnicodeWidthChar::width(ch).unwrap_or(0);
-        count += 1;
+/// 在字节流中查找子序列起始偏移。
+fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
     }
-    line.chars().count()
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// 查找完整的 OSC 7 序列（ESC ] 7 ; payload BEL / ST），
+/// 返回 (cwd 路径, 序列起始, 序列结束排除)。payload 形如 file://HOST/PATH。
+fn find_osc7(data: &[u8]) -> Option<(String, usize, usize)> {
+    let start = find_subsequence(data, b"\x1b]7;")?;
+    let rest = &data[start + 4..];
+    let bel = rest.iter().position(|&b| b == 0x07);
+    let st = find_subsequence(rest, b"\x1b\\");
+    let (payload_len, term_len) = match (bel, st) {
+        (Some(e), Some(s)) => {
+            if e <= s {
+                (e, 1)
+            } else {
+                (s, 2)
+            }
+        }
+        (Some(e), None) => (e, 1),
+        (None, Some(s)) => (s, 2),
+        (None, None) => return None,
+    };
+    let payload = &rest[..payload_len];
+    // file://HOSTNAME/PATH → 取 PATH（file:// 后第一个 '/' 起）
+    let cwd = if payload.starts_with(b"file://") {
+        let after = &payload[7..];
+        match after.iter().position(|&b| b == b'/') {
+            Some(i) => String::from_utf8_lossy(&after[i..]).to_string(),
+            None => String::new(),
+        }
+    } else {
+        String::from_utf8_lossy(payload).to_string()
+    };
+    Some((cwd, start, start + 4 + payload_len + term_len))
+}
+
+/// 检查块尾部是否为不完整的 OSC 7 起始序列（"\x1b]7;" 的任意前缀），
+/// 返回切分点（该前缀留到下一块拼接还原，防止跨块序列丢失）。
+fn incomplete_osc7_start(data: &[u8]) -> Option<usize> {
+    let n = data.len();
+    if n == 0 {
+        return None;
+    }
+    let from = n.saturating_sub(4);
+    for i in from..n {
+        if b"\x1b]7;".starts_with(&data[i..]) {
+            return Some(i);
+        }
+    }
+    None
 }
 
 /// 序列化当前可见屏幕为字节流，供 ArkTS 解析渲染。
 ///
+/// 调用前先用 `parser.set_scrollback(offset)` 设定视口（0=实时屏，
+/// N=回看 N 行历史）；新输出到达时 vt100 自动保持视口锚点。
+///
 /// 格式（小端）：
 /// ```
-/// u32 rows, u32 cols, u32 cursor_row, u32 cursor_char_index, u8 is_alt
+/// u32 rows, u32 cols, u32 cursor_row, u32 cursor_col, u8 is_alt,
+/// u32 scroll_max, u32 view_offset
 /// 然后 rows 行，每行：
 ///   u16 line_byte_len           // 本行所有段的总字节数（不含本字段）
 ///   u8  seg_count
 ///   seg × seg_count:
 ///     u16 fg_code   // 0=default, 1..=256 = 256 色索引+1, 257 = 24bit RGB(后跟3字节)
 ///     u16 bg_code   // 同上
-///     u8  flags     // bit0 = bold
+///     u8  flags     // bit0 = bold, bit1 = inverse
+///     u16 col       // 段起始网格列
+///     u16 cells     // 段占用的网格列数（空白 cell 按 1 列计入）
 ///     u16 text_len  // 段内 UTF-8 字节数
 ///     [3B RGB if fg_code==257] [3B RGB if bg_code==257]
 ///     text bytes
 /// ```
-/// `cursor_char_index` 是光标所在行文本内的字符索引（已换算宽字符）。
-fn serialize_screen(parser: &vt100::Parser) -> Vec<u8> {
+/// `cursor_col` 是光标的网格列；UI 按 col × cell 宽绝对定位所有段与光标
+/// （与 meatshell 的 (row, col) × cell 布局一致，CJK 宽字符不错位）。
+/// 回看中（view_offset > 0）cursor_row = u32::MAX，UI 隐藏实时光标。
+/// 测量当前实际保留的历史总行数（实时屏上方所有 scrollback 行）。
+/// screen().scrollback() 返回「视口 offset」而非总行数，必须 set_scrollback(MAX) 后测量。
+fn scrollback_total(parser: &mut vt100::Parser) -> usize {
+    let cur = parser.screen().scrollback();
+    parser.set_scrollback(usize::MAX);
+    let total = parser.screen().scrollback();
+    parser.set_scrollback(cur);
+    total
+}
+
+// 颜色 → 编码：(code, Option<(r,g,b)>)，code 为 u16
+fn color_code(c: vt100::Color) -> (u16, Option<(u8, u8, u8)>) {
+    match c {
+        vt100::Color::Default => (0, None),
+        vt100::Color::Idx(n) => (n as u16 + 1, None),
+        vt100::Color::Rgb(r, g, b) => (257, Some((r, g, b))),
+    }
+}
+
+// 单段：fg/bg 编码 + RGB + flags + 起始列 + 占列数 + 文本
+// flags: bit0=bold bit1=inverse（反显由 UI 交换 fg/bg 渲染）
+struct Seg {
+    fg: u16,
+    fg_rgb: Option<(u8, u8, u8)>,
+    bg: u16,
+    bg_rgb: Option<(u8, u8, u8)>,
+    flags: u8,
+    col: u16,
+    cells: u16,
+    text: Vec<u8>,
+}
+
+// 编码视口第 r 行（含 lineLen 头 + segCount + 段序列），与 serialize_screen 的行编码一致。
+// 空白 cell 一律按 " " 归并（保留 bg/inverse），保证 htop/btop 彩色面板背景完整铺满。
+fn encode_row(out: &mut Vec<u8>, s: &vt100::Screen, r: u16, cols: u16) {
+    let mut segs: Vec<Seg> = Vec::new();
+    let mut pending: Option<Seg> = None;
+    for c in 0..cols {
+        let (contents, fg, fg_rgb, bg, bg_rgb, flags) = match s.cell(r, c) {
+            Some(cell) => {
+                let raw = cell.contents();
+                let (fg, fg_rgb) = color_code(cell.fgcolor());
+                let (bg, bg_rgb) = color_code(cell.bgcolor());
+                let mut flags = if cell.bold() { 1u8 } else { 0u8 };
+                if cell.inverse() {
+                    flags |= 2;
+                }
+                let text = if raw.is_empty() { " ".to_string() } else { raw };
+                (text, fg, fg_rgb, bg, bg_rgb, flags)
+            }
+            None => (" ".to_string(), 0, None, 0, None, 0u8),
+        };
+        match &mut pending {
+            Some(p) if p.fg == fg && p.bg == bg && p.flags == flags => {
+                p.text.extend_from_slice(contents.as_bytes());
+                p.cells += 1;
+            }
+            _ => {
+                if let Some(p) = pending.take() {
+                    segs.push(p);
+                }
+                let mut text = Vec::with_capacity(contents.len());
+                text.extend_from_slice(contents.as_bytes());
+                pending = Some(Seg {
+                    fg,
+                    fg_rgb,
+                    bg,
+                    bg_rgb,
+                    flags,
+                    col: c,
+                    cells: 1,
+                    text,
+                });
+            }
+        }
+    }
+    if let Some(p) = pending.take() {
+        segs.push(p);
+    }
+
+    // 行总字节：seg_count(1) + 每段头(11B) + RGB 附加 + 文本
+    let mut line_len: usize = 1;
+    for seg in &segs {
+        line_len += 11;
+        if seg.fg == 257 {
+            line_len += 3;
+        }
+        if seg.bg == 257 {
+            line_len += 3;
+        }
+        line_len += seg.text.len();
+    }
+    out.extend_from_slice(&(line_len as u16).to_le_bytes());
+    out.push(segs.len() as u8);
+    for seg in &segs {
+        out.extend_from_slice(&seg.fg.to_le_bytes());
+        out.extend_from_slice(&seg.bg.to_le_bytes());
+        out.push(seg.flags);
+        out.extend_from_slice(&seg.col.to_le_bytes());
+        out.extend_from_slice(&seg.cells.to_le_bytes());
+        out.extend_from_slice(&(seg.text.len() as u16).to_le_bytes());
+        if seg.fg == 257 {
+            let (r, g, b) = seg.fg_rgb.unwrap_or((255, 255, 255));
+            out.push(r);
+            out.push(g);
+            out.push(b);
+        }
+        if seg.bg == 257 {
+            let (r, g, b) = seg.bg_rgb.unwrap_or((0, 0, 0));
+            out.push(r);
+            out.push(g);
+            out.push(b);
+        }
+        out.extend_from_slice(&seg.text);
+    }
+}
+
+// 编码一行纯文本（省略标记等无颜色行）：单段默认色。
+fn encode_plain_row(out: &mut Vec<u8>, text: &str) {
+    let bytes = text.as_bytes();
+    let line_len: usize = 1 + 11 + bytes.len();
+    out.extend_from_slice(&(line_len as u16).to_le_bytes());
+    out.push(1u8);
+    out.extend_from_slice(&0u16.to_le_bytes()); // fg=默认
+    out.extend_from_slice(&0u16.to_le_bytes()); // bg=默认
+    out.push(0u8); // flags
+    out.extend_from_slice(&0u16.to_le_bytes()); // col
+    out.extend_from_slice(&(bytes.len() as u16).to_le_bytes()); // cells
+    out.extend_from_slice(&(bytes.len() as u16).to_le_bytes()); // text len
+    out.extend_from_slice(bytes);
+}
+
+// 提取全局行 [start, start+n) 的段编码（返回顺序 = 全局行序，最老在前）。
+// scroll_max = 历史总行数；全局行 gi 通过视口 back = scroll_max - gi 时位于视口第 0 行取回。
+// 读完把视口归位到实时屏（scrollback = 0）。
+fn serialize_seg_lines(
+    parser: &mut vt100::Parser,
+    scroll_max: usize,
+    start: usize,
+    n: usize,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(n * 64);
+    let cols = parser.screen().size().1;
+    for i in 0..n {
+        let gi = start + i;
+        parser.set_scrollback(scroll_max - gi);
+        let s = parser.screen();
+        encode_row(&mut out, &s, 0, cols);
+    }
+    parser.set_scrollback(0);
+    out
+}
+
+fn serialize_screen(parser: &mut vt100::Parser) -> Vec<u8> {
+    let view_offset = parser.screen().scrollback();
+    // 测量实际保留的历史行数：set_scrollback 会 clamp，测完恢复视口
+    parser.set_scrollback(usize::MAX);
+    let scroll_max = parser.screen().scrollback() as u32;
+    parser.set_scrollback(view_offset);
+
     let s = parser.screen();
     let (rows, cols) = s.size();
     let (cur_row_raw, cur_col) = s.cursor_position();
     let is_alt = s.alternate_screen();
 
-    // 行文本（用于光标换算）
-    let mut line_texts: Vec<String> = Vec::with_capacity(rows as usize);
-    for r in 0..rows {
-        let mut line = String::new();
-        for c in 0..cols {
-            if let Some(cell) = s.cell(r, c) {
-                line.push_str(&cell.contents());
-            }
-        }
-        line_texts.push(line);
-    }
-
-    // 防御：光标行可能短暂等于 rows（越界），clamp 避免索引 panic
-    let cur_row = cur_row_raw.min(rows.saturating_sub(1));
-    let cur_char = col_to_char_index(&line_texts[cur_row as usize], cur_col);
-
-    // 颜色 → 编码：(code, Option<(r,g,b)>)，code 为 u16
-    fn color_code(c: vt100::Color) -> (u16, Option<(u8, u8, u8)>) {
-        match c {
-            vt100::Color::Default => (0, None),
-            vt100::Color::Idx(n) => (n as u16 + 1, None),
-            vt100::Color::Rgb(r, g, b) => (257, Some((r, g, b))),
-        }
-    }
-
-    // 单段：fg/bg 编码 + RGB + flags + 文本
-    struct Seg {
-        fg: u16,
-        fg_rgb: Option<(u8, u8, u8)>,
-        bg: u16,
-        bg_rgb: Option<(u8, u8, u8)>,
-        bold: u8,
-        text: Vec<u8>,
-    }
+    let cur_row: u32 = if view_offset > 0 {
+        u32::MAX
+    } else {
+        cur_row_raw.min(rows.saturating_sub(1)) as u32
+    };
 
     let mut out = Vec::with_capacity(2048);
     out.extend_from_slice(&(rows as u32).to_le_bytes());
     out.extend_from_slice(&(cols as u32).to_le_bytes());
-    out.extend_from_slice(&(cur_row as u32).to_le_bytes());
-    out.extend_from_slice(&(cur_char as u32).to_le_bytes());
+    out.extend_from_slice(&cur_row.to_le_bytes());
+    out.extend_from_slice(&(cur_col as u32).to_le_bytes());
     out.push(if is_alt { 1 } else { 0 });
+    out.extend_from_slice(&scroll_max.to_le_bytes());
+    out.extend_from_slice(&(view_offset as u32).to_le_bytes());
 
     for r in 0..rows {
-        // 段式编码：合并连续「fg/bg/bold 相同」的字符
+        // 段式编码：合并连续「fg/bg/flags 相同」的单元格
         let mut segs: Vec<Seg> = Vec::new();
         let mut pending: Option<Seg> = None;
         for c in 0..cols {
-            let Some(cell) = s.cell(r, c) else { continue };
-            let contents = cell.contents();
-            if contents.is_empty() {
-                continue;
-            }
-            let (fg, fg_rgb) = color_code(cell.fgcolor());
-            let (bg, bg_rgb) = color_code(cell.bgcolor());
-            let bold = if cell.bold() { 1u8 } else { 0u8 };
+            let (contents, fg, fg_rgb, bg, bg_rgb, flags) = match s.cell(r, c) {
+                Some(cell) => {
+                    let raw = cell.contents();
+                    let (fg, fg_rgb) = color_code(cell.fgcolor());
+                    let (bg, bg_rgb) = color_code(cell.bgcolor());
+                    let mut flags = if cell.bold() { 1u8 } else { 0u8 };
+                    if cell.inverse() {
+                        flags |= 2;
+                    }
+                    let text = if raw.is_empty() { " ".to_string() } else { raw };
+                    (text, fg, fg_rgb, bg, bg_rgb, flags)
+                }
+                None => (" ".to_string(), 0, None, 0, None, 0u8),
+            };
             match &mut pending {
-                Some(p) if p.fg == fg && p.bg == bg && p.bold == bold => {
+                Some(p) if p.fg == fg && p.bg == bg && p.flags == flags => {
                     p.text.extend_from_slice(contents.as_bytes());
+                    p.cells += 1;
                 }
                 _ => {
                     if let Some(p) = pending.take() {
@@ -317,7 +669,16 @@ fn serialize_screen(parser: &vt100::Parser) -> Vec<u8> {
                     }
                     let mut text = Vec::with_capacity(contents.len());
                     text.extend_from_slice(contents.as_bytes());
-                    pending = Some(Seg { fg, fg_rgb, bg, bg_rgb, bold, text });
+                    pending = Some(Seg {
+                        fg,
+                        fg_rgb,
+                        bg,
+                        bg_rgb,
+                        flags,
+                        col: c,
+                        cells: 1,
+                        text,
+                    });
                 }
             }
         }
@@ -325,10 +686,10 @@ fn serialize_screen(parser: &vt100::Parser) -> Vec<u8> {
             segs.push(p);
         }
 
-        // 计算本行总字节数：seg_count(1) + 每段头(7B: fg2,bg2,flags1,len2) + RGB 附加 + 文本
+        // 计算本行总字节数：seg_count(1) + 每段头(11B: fg2,bg2,flags1,col2,cells2,len2) + RGB 附加 + 文本
         let mut line_len: usize = 1;
         for seg in &segs {
-            line_len += 7;
+            line_len += 11;
             if seg.fg == 257 {
                 line_len += 3;
             }
@@ -342,7 +703,9 @@ fn serialize_screen(parser: &vt100::Parser) -> Vec<u8> {
         for seg in &segs {
             out.extend_from_slice(&seg.fg.to_le_bytes());
             out.extend_from_slice(&seg.bg.to_le_bytes());
-            out.push(seg.bold);
+            out.push(seg.flags);
+            out.extend_from_slice(&seg.col.to_le_bytes());
+            out.extend_from_slice(&seg.cells.to_le_bytes());
             out.extend_from_slice(&(seg.text.len() as u16).to_le_bytes());
             if seg.fg == 257 {
                 let (r, g, b) = seg.fg_rgb.unwrap_or((255, 255, 255));
@@ -367,6 +730,8 @@ fn serialize_screen(parser: &vt100::Parser) -> Vec<u8> {
 // ---------------------------------------------------------------------------
 
 /// 发起 SSH 连接（异步，立即返回 0）。结果通过 EVT_CONNECTED / EVT_ERROR 上报。
+/// 认证方式：key_path 非空走公钥认证（russh-keys 加载私钥文件，口令可空），
+/// 否则走密码认证。私钥加载失败以 EVT_ERROR 上报中文错误信息。
 #[no_mangle]
 pub extern "C" fn meat_ssh_connect(
     session_id: u64,
@@ -374,10 +739,16 @@ pub extern "C" fn meat_ssh_connect(
     port: u16,
     user: *const c_char,
     password: *const c_char,
+    key_path: *const c_char,
+    key_passphrase: *const c_char,
 ) -> i32 {
     let host = unsafe { CStr::from_ptr(host) }.to_string_lossy().into_owned();
     let user = unsafe { CStr::from_ptr(user) }.to_string_lossy().into_owned();
     let password = unsafe { CStr::from_ptr(password) }.to_string_lossy().into_owned();
+    let key_path = unsafe { CStr::from_ptr(key_path) }.to_string_lossy().into_owned();
+    let key_passphrase = unsafe { CStr::from_ptr(key_passphrase) }
+        .to_string_lossy()
+        .into_owned();
     if host.is_empty() || user.is_empty() {
         return -1;
     }
@@ -399,11 +770,63 @@ pub extern "C" fn meat_ssh_connect(
         let addr = format!("{host}:{port}");
         match client::connect(config, &addr, handler).await {
             Ok(mut handle) => {
-                match handle
-                    .authenticate_password(user.as_str(), password.as_str())
-                    .await
-                {
+                // 认证：私钥（key_path 非空）优先，否则密码
+                let authed = if !key_path.is_empty() {
+                    let pass = if key_passphrase.is_empty() {
+                        None
+                    } else {
+                        Some(key_passphrase.as_str())
+                    };
+                    match russh_keys::load_secret_key(&key_path, pass) {
+                        Ok(key) => {
+                            // RSA 密钥必须显式 SHA-2 签名（对齐 meatshell）；
+                            // 其余密钥类型自带算法，无需覆盖
+                            let hash = key.algorithm().is_rsa()
+                                .then_some(russh_keys::HashAlg::Sha256);
+                            let key = match russh_keys::key::PrivateKeyWithHashAlg::new(
+                                Arc::new(key),
+                                hash,
+                            ) {
+                                Ok(k) => k,
+                                Err(e) => {
+                                    dispatch(
+                                        session_id,
+                                        EVT_ERROR,
+                                        format!("加载私钥失败: {e}").into_bytes(),
+                                    );
+                                    return;
+                                }
+                            };
+                            handle.authenticate_publickey(user.as_str(), key).await
+                        }
+                        Err(e) => {
+                            // Unpad Error 是 OpenSSH 加密私钥解密后的 padding 校验失败，
+                            // 密码学上等价于口令不匹配（或加密算法不受支持）
+                            let hint = if e.to_string().contains("Unpad") {
+                                "（口令不匹配或加密算法不受支持，请核对私钥口令）"
+                            } else {
+                                ""
+                            };
+                            dispatch(
+                                session_id,
+                                EVT_ERROR,
+                                format!("加载私钥失败({}): {}{}", key_path, e, hint).into_bytes(),
+                            );
+                            return;
+                        }
+                    }
+                } else {
+                    handle
+                        .authenticate_password(user.as_str(), password.as_str())
+                        .await
+                };
+                match authed {
                     Ok(true) => {
+                        // shell 类型探测（对齐 meatshell，认证成功后才允许开通道）：
+                        // 堡垒机/受限 shell 跳过注入，避免注入串污染交互菜单、
+                        // 且回显抑制吞掉菜单输出
+                        let prompt_setup_supported =
+                            remote_supports_prompt_setup(&handle).await;
                         match handle.channel_open_session().await {
                             Ok(channel) => {
                                 let pty_ok = channel
@@ -427,9 +850,10 @@ pub extern "C" fn meat_ssh_connect(
                                 let ctx = Arc::new(SessionCtx {
                                     handle,
                                     cmd_tx,
+                                    parser: parser.clone(),
                                 });
                                 SESSIONS.lock().unwrap().insert(session_id, ctx);
-                                rt.spawn(session_loop(session_id, channel, cmd_rx, parser));
+                                rt.spawn(session_loop(session_id, channel, cmd_rx, parser, prompt_setup_supported));
                                 dispatch(session_id, EVT_CONNECTED, Vec::new());
                             }
                             Err(e) => {
@@ -477,6 +901,98 @@ pub extern "C" fn meat_ssh_resize(session_id: u64, cols: u32, rows: u32) -> i32 
         .send(SessionCmd::Resize(cols, rows))
         .map(|_| 0)
         .unwrap_or(-3)
+}
+
+/// 设置回看视口（offset = 距实时屏底部的行数，0 = 实时屏），
+/// 立即序列化并回发一帧 EVT_SCREEN。新输出到达时 vt100 自动保持视口锚点。
+#[no_mangle]
+pub extern "C" fn meat_ssh_view(session_id: u64, offset: u32) -> i32 {
+    let Some(ctx) = SESSIONS.lock().unwrap().get(&session_id).cloned() else {
+        return -2;
+    };
+    let rt = runtime();
+    rt.spawn(async move {
+        let screen = {
+            let mut p = ctx.parser.lock().unwrap();
+            p.set_scrollback(offset as usize); // 内部按实际历史长度 clamp
+            serialize_screen(&mut p)
+        };
+        dispatch(session_id, EVT_SCREEN, screen);
+    });
+    0
+}
+
+/// 终端搜索：单次锁定内扫描全量文本（scrollback + 实时屏）中包含 keyword 的行。
+/// 命中后：① dispatch EVT_TERM_TEXT（JSON {"sm":scroll_max,"hits":[全局行号...]}，0=最老）；
+/// ② 将视口直接定位到第一处命中并 dispatch EVT_SCREEN 回帧（定位与帧同源自洽）。
+#[no_mangle]
+pub extern "C" fn meat_ssh_term_search(session_id: u64, keyword: *const c_char) -> i32 {
+    let Some(ctx) = SESSIONS.lock().unwrap().get(&session_id).cloned() else {
+        return -2;
+    };
+    let kw = unsafe { CStr::from_ptr(keyword) }.to_string_lossy().into_owned();
+    let rt = runtime();
+    rt.spawn(async move {
+        let (payload, screen) = {
+            let mut p = ctx.parser.lock().unwrap();
+            let view = p.screen().scrollback();
+            p.set_scrollback(usize::MAX); // clamp 到最老，测出实际保留的历史行数
+            let scroll_max = p.screen().scrollback();
+            let (rows, cols) = p.screen().size();
+            let total = scroll_max + rows as usize;
+            let mut lines: Vec<String> = Vec::with_capacity(total);
+            for i in 0..total {
+                // 全局行 i 的取回视口：back = scroll_max - i 时该行位于视口顶行（i ≤ scroll_max），
+                // 否则 back = 0、位于实时屏第 i - scroll_max 行。
+                // 必须每次 set_scrollback 后再读，否则视口固定在最老位置、所有历史行都会读成同一行。
+                let back = scroll_max.saturating_sub(i);
+                p.set_scrollback(back);
+                let r = i.saturating_sub(scroll_max) as u16;
+                let mut line = String::new();
+                {
+                    let s = p.screen();
+                    for c in 0..cols {
+                        if let Some(cell) = s.cell(r, c) {
+                            line.push_str(&cell.contents());
+                        }
+                    }
+                }
+                lines.push(line);
+            }
+            let mut hits: Vec<usize> = Vec::new();
+            let mut first_hit_back: usize = 0;
+            for (i, line) in lines.iter().enumerate() {
+                if !kw.is_empty() && line.contains(&kw) {
+                    if hits.is_empty() {
+                        // 让第一处命中落在视口中间（rows/2 居中偏移，clamp 到 [0, scroll_max]）
+                        first_hit_back = scroll_max
+                            .saturating_sub(i)
+                            .saturating_add(rows as usize / 2)
+                            .min(scroll_max);
+                    }
+                    hits.push(i);
+                }
+            }
+            // 命中则把视口定位到第一处命中；未命中恢复原视口
+            p.set_scrollback(if hits.is_empty() { view } else { first_hit_back });
+            let screen = serialize_screen(&mut p);
+            // 诊断样本：实时屏区域前 5 个非空行（确认屏区行内容）
+            let sample: String = lines
+                .iter()
+                .skip(scroll_max)
+                .filter(|l: &&String| !l.trim().is_empty())
+                .take(5)
+                .map(|l: &String| l.trim().replace('\\', "\\\\").replace('"', "'"))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            let sample: String = sample.chars().take(200).collect();
+            let hits_json = format!("[{}]", hits.iter().map(|h| h.to_string()).collect::<Vec<_>>().join(","));
+            (format!("{{\"sm\":{},\"hits\":{},\"sample\":\"{}\"}}", scroll_max, hits_json, sample), screen)
+        };
+        dispatch(session_id, EVT_TERM_TEXT, payload.into_bytes());
+        dispatch(session_id, EVT_SCREEN, screen);
+    });
+    0
 }
 
 /// 断开会话。
@@ -541,17 +1057,117 @@ pub extern "C" fn meat_ssh_monitor_query(session_id: u64) -> i32 {
                     return;
                 }
                 let mut buf: Vec<u8> = Vec::with_capacity(4096);
+                // 只在 Close 时结束：ExitStatus/Eof 之后仍可能有余下 Data（如 df 输出），
+                // 提前 break 会丢掉尾部数据，导致磁盘列为空。
                 while let Some(msg) = mon_channel.wait().await {
                     match msg {
                         ChannelMsg::Data { data } => buf.extend_from_slice(&data),
-                        ChannelMsg::ExitStatus { .. } | ChannelMsg::Close | ChannelMsg::Eof => {
-                            break;
-                        }
+                        ChannelMsg::Close => break,
                         _ => {}
                     }
                 }
                 if !buf.is_empty() {
                     dispatch(session_id, EVT_MONITOR, buf);
+                }
+            }
+            Err(_) => {}
+        }
+    });
+    0
+}
+
+/// 一次性系统信息命令（对齐 meatshell SYS_CMD 全文）：__SYS__ 之前为轻量
+/// 样本节（/proc/stat cpu 行、meminfo、/proc/net/dev、df），供弹窗的
+/// CPU 占用/内存/交换/网卡/文件系统卡；之后为 KEY=VALUE 详情行。
+/// lspci/hostname 在个别主机上可能偏慢，故做成按需手动触发的一次性 exec，
+/// 绝不随监控轮询执行。解析端按 __SYS__ 分节 + split_once('=') 拆键值。
+const SYS_CMD: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
+    awk '/^cpu /{print}' /proc/stat; \
+    awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree|Buffers|Cached):/{print}' /proc/meminfo; \
+    cat /proc/net/dev; \
+    echo __DF__; \
+    df -kP 2>/dev/null; \
+    echo __SYS__; \
+    { . /etc/os-release 2>/dev/null; echo OS=${PRETTY_NAME:-$(uname -o 2>/dev/null)}; }; \
+    echo KERNEL=$(uname -s 2>/dev/null); \
+    echo KERNEL_RELEASE=$(uname -r 2>/dev/null); \
+    echo ARCH=$(uname -m 2>/dev/null); \
+    echo HOSTNAME=$(hostname 2>/dev/null); \
+    echo IPS=$(hostname -I 2>/dev/null); \
+    echo UPTIME=$(uptime -p 2>/dev/null); \
+    echo LOAD=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null); \
+    awk -F: '/model name|Hardware/{gsub(/^[ \\t]+/,\"\",$2); print \"CPU_MODEL=\"$2; exit}' /proc/cpuinfo 2>/dev/null; \
+    echo CPU_CORES=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null); \
+    awk -F: '/cache size/{gsub(/^[ \\t]+/,\"\",$2); print \"CPU_CACHE=\"$2; exit}' /proc/cpuinfo 2>/dev/null; \
+    awk -F: '/bogomips/{gsub(/^[ \\t]+/,\"\",$2); print \"CPU_BOGO=\"$2; exit}' /proc/cpuinfo 2>/dev/null; \
+    lspci 2>/dev/null | awk -F': ' '/VGA|3D|Display/{print \"GPU=\" $2; exit}'\n";
+
+/// 采集一次详细系统信息：打开临时 exec channel 执行 SYS_CMD，收满全部输出
+/// （等 Close，避免 ExitStatus/Eof 早断丢尾部 GPU 行）后经 EVT_SYSINFO 上行。
+/// 与监控轮询分离：lspci 等探测慢时只影响本次弹窗，不拖累 2s 资源采样。
+#[no_mangle]
+pub extern "C" fn meat_ssh_sysinfo_query(session_id: u64) -> i32 {
+    let Some(ctx) = SESSIONS.lock().unwrap().get(&session_id).cloned() else {
+        return -2;
+    };
+    let rt = runtime();
+    rt.spawn(async move {
+        match ctx.handle.channel_open_session().await {
+            Ok(mut sys_channel) => {
+                if sys_channel.exec(true, SYS_CMD).await.is_err() {
+                    return;
+                }
+                let mut buf: Vec<u8> = Vec::with_capacity(2048);
+                while let Some(msg) = sys_channel.wait().await {
+                    match msg {
+                        ChannelMsg::Data { data } => buf.extend_from_slice(&data),
+                        ChannelMsg::Close => break,
+                        _ => {}
+                    }
+                }
+                if !buf.is_empty() {
+                    dispatch(session_id, EVT_SYSINFO, buf);
+                }
+            }
+            Err(_) => {}
+        }
+    });
+    0
+}
+
+/// 进程采样命令（对齐 meatshell PROC_CMD 的一次性版本，轮询由 ArkTS 驱动）：
+/// ps 取 5 列按 CPU% 降序，head 16 = 表头 + top-15，行截 200 字符防超长命令行。
+/// __ME__ 后为有效用户名（id -un），__PS__ 后为 ps 输出。原版用远端 while 循环
+/// + 专用通道，这里与监控采集同构：每 3s 新开临时 exec，防 ps 卡死污染主通道。
+const PROC_CMD: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
+    echo __ME__; id -un 2>/dev/null; \
+    echo __PS__; \
+    ps -eo pid,user:32,pcpu,pmem,args --sort=-pcpu 2>/dev/null | head -n 16 | cut -c -200\n";
+
+/// 采样一次进程列表：临时 exec channel 执行 PROC_CMD，收满全部输出（等 Close）
+/// 后经 EVT_PROC 上行，解析在 ArkTS 侧。
+#[no_mangle]
+pub extern "C" fn meat_ssh_proc_query(session_id: u64) -> i32 {
+    let Some(ctx) = SESSIONS.lock().unwrap().get(&session_id).cloned() else {
+        return -2;
+    };
+    let rt = runtime();
+    rt.spawn(async move {
+        match ctx.handle.channel_open_session().await {
+            Ok(mut proc_channel) => {
+                if proc_channel.exec(true, PROC_CMD).await.is_err() {
+                    return;
+                }
+                let mut buf: Vec<u8> = Vec::with_capacity(8192);
+                while let Some(msg) = proc_channel.wait().await {
+                    match msg {
+                        ChannelMsg::Data { data } => buf.extend_from_slice(&data),
+                        ChannelMsg::Close => break,
+                        _ => {}
+                    }
+                }
+                if !buf.is_empty() {
+                    dispatch(session_id, EVT_PROC, buf);
                 }
             }
             Err(_) => {}

@@ -6,16 +6,23 @@
 
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use russh::client::Handle;
 use russh_sftp::client::SftpSession;
 use tokio::io::AsyncWriteExt;
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::task::JoinHandle;
 
 use crate::ssh::{self, SessionCtx};
 
 /// 会话 ID → SftpSession（操作级互斥：同一时间一个会话只有一个 SFTP 操作）。
 static SFTP_SESSIONS: LazyLock<Mutex<HashMap<u64, Arc<SftpSession>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 会话 ID → 下载取消标志（cancel 置位后 worker 读循环中止）。
+static DOWNLOADS: LazyLock<Mutex<HashMap<u64, Arc<AtomicBool>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// 打开一个新的 SFTP 会话（限时 8s）。
@@ -57,12 +64,14 @@ fn list_to_json(entries: Vec<russh_sftp::client::fs::DirEntry>) -> String {
     for e in entries {
         let name = e.file_name();
         let meta = e.metadata();
-        // 目录判断：直接按 POSIX 文件类型位判断（0x4000 = S_IFDIR）。
-        // Metadata 即 FileAttributes，permissions 字段是 Option<u32> 原始 mode。
-        // 注意：不能用 file_type()——它用 permissions.unwrap_or_default()，
-        // 服务器 readdir 缺 permissions 属性时误判为普通文件。
+        // 目录判断：只认 S_IFDIR（0x4000）。symlink（0xA000）一律按文件处理：
+        // READDIR 返回的是链接自身的 lstat 属性，无法区分"指向目录的链接"与
+        // "指向文件的链接"；把 symlink 当目录会让 /bin 这类链接目录在树里
+        // 展开出大量普通文件（awk/apropos 等 symlink），点击后 read_dir 报
+        // No such file。OpenSSH 的 READDIR 带 permissions 属性，普通目录
+        // 判断不受影响。
         let mode = meta.permissions.unwrap_or(0);
-        let is_dir = (mode & 0xF000) == 0x4000 || (mode & 0xF000) == 0xA000; // S_IFDIR / S_IFLNK
+        let is_dir = (mode & 0xF000) == 0x4000; // S_IFDIR
         let size = meta.size.unwrap_or(0);
         let mtime = meta.mtime.unwrap_or(0) as i64;
         let name_esc = name.replace('\\', "\\\\").replace('"', "\\\"");
@@ -89,7 +98,11 @@ pub extern "C" fn meat_sftp_list(session_id: u64, path: *const c_char) -> i32 {
             Some(sftp) => match sftp.read_dir(&path).await {
                 Ok(rd) => {
                     let entries: Vec<_> = rd.collect();
-                    ssh::dispatch(session_id, ssh::EVT_SFTP_LIST, list_to_json(entries).into_bytes());
+                    // 响应携带请求路径：前端快速连续点击多个节点时，
+                    // "当前路径"状态已变，必须按路径归位目录树数据
+                    let path_esc = path.replace('\\', "\\\\").replace('"', "\\\"");
+                    let json = format!("{{\"path\":\"{}\",\"entries\":{}}}", path_esc, list_to_json(entries));
+                    ssh::dispatch(session_id, ssh::EVT_SFTP_LIST, json.into_bytes());
                 }
                 Err(e) => {
                     ssh::dispatch(session_id, ssh::EVT_ERROR, format!("sftp list {path}: {e}").into_bytes());
@@ -202,6 +215,73 @@ pub extern "C" fn meat_sftp_read_text(session_id: u64, path: *const c_char) -> i
     0
 }
 
+/// 下载文件（流式分块）：`meat_sftp_download(session_id, path)`
+/// → EVT_SFTP_DL_START(JSON{name,total}) → N × EVT_SFTP_FILE(64KB 块) → EVT_SFTP_DONE；
+/// 取消/失败 → EVT_ERROR。ArkTS 侧逐块落盘并计算进度。
+#[no_mangle]
+pub extern "C" fn meat_sftp_download(session_id: u64, path: *const c_char) -> i32 {
+    let Some(ctx) = ssh::get_session(session_id) else {
+        return -2;
+    };
+    let path = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
+    let rt = ssh::runtime();
+    let flag = Arc::new(AtomicBool::new(false));
+    DOWNLOADS.lock().unwrap().insert(session_id, flag.clone());
+    rt.spawn(async move {
+        let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+        match open_sftp_session(&ctx.handle).await {
+            Some(sftp) => match sftp.open(&path).await {
+                Ok(mut file) => {
+                    // 总大小：fstat 失败不阻塞下载（进度按已传字节显示）
+                    let total = file.metadata().await.ok().and_then(|m| m.size).unwrap_or(0);
+                    let start = format!(
+                        "{{\"name\":\"{}\",\"total\":{}}}",
+                        name.replace('\\', "\\\\").replace('"', "\\\""),
+                        total
+                    );
+                    ssh::dispatch(session_id, ssh::EVT_SFTP_DL_START, start.into_bytes());
+                    use tokio::io::AsyncReadExt;
+                    let mut tmp = [0u8; 65536];
+                    loop {
+                        if flag.load(Ordering::Relaxed) {
+                            ssh::dispatch(session_id, ssh::EVT_ERROR, b"download canceled".to_vec());
+                            break;
+                        }
+                        match file.read(&mut tmp).await {
+                            Ok(0) => {
+                                ssh::dispatch(session_id, ssh::EVT_SFTP_DONE, Vec::new());
+                                break;
+                            }
+                            Ok(n) => ssh::dispatch(session_id, ssh::EVT_SFTP_FILE, tmp[..n].to_vec()),
+                            Err(e) => {
+                                ssh::dispatch(session_id, ssh::EVT_ERROR, format!("download {path}: {e}").into_bytes());
+                                break;
+                            }
+                        }
+                    }
+                }
+                Err(e) => ssh::dispatch(session_id, ssh::EVT_ERROR, format!("download {path}: {e}").into_bytes()),
+            },
+            None => ssh::dispatch(session_id, ssh::EVT_ERROR, b"sftp open failed".to_vec()),
+        }
+        DOWNLOADS.lock().unwrap().remove(&session_id);
+    });
+    0
+}
+
+/// 取消下载：`meat_sftp_download_cancel(session_id)` — 置位取消标志，
+/// worker 读循环中止后发 EVT_ERROR("download canceled")。
+#[no_mangle]
+pub extern "C" fn meat_sftp_download_cancel(session_id: u64) -> i32 {
+    match DOWNLOADS.lock().unwrap().get(&session_id) {
+        Some(f) => {
+            f.store(true, Ordering::Relaxed);
+            0
+        }
+        None => -1,
+    }
+}
+
 /// 写入文本文件：`meat_sftp_write_text(session_id, path, data, len)` → EVT_SFTP_DONE
 #[no_mangle]
 pub extern "C" fn meat_sftp_write_text(
@@ -244,9 +324,175 @@ pub extern "C" fn meat_sftp_write_text(
     0
 }
 
-/// 关闭 SFTP 会话（断开连接时调用）。
+// ---------------------------------------------------------------------------
+// 文件上传：begin / chunk / end / cancel（仿 ssh.rs 的 SessionCmd 通道模式）
+// ---------------------------------------------------------------------------
+// ArkTS 侧选择本地文件后分块（64KB）经 NAPI 送上来：
+//   begin  → spawn upload_loop（异步打开 SFTP 会话 + CREATE|WRITE|TRUNCATE 远端文件）
+//   chunk  → 无界通道投递数据块，worker 顺序 write_all（累计已写字节）
+//   end    → flush + 关闭 → EVT_SFTP_DONE(JSON {"name":..,"size":..})
+//   cancel → 关闭并删除远端半成品 → EVT_ERROR
+// 写失败/中断同样删除远端半成品（同 meatshell 行为，不留垃圾文件）。
+
+enum UploadCmd {
+    Chunk(Vec<u8>),
+    End,
+    Cancel,
+}
+
+struct UploadCtx {
+    tx: UnboundedSender<UploadCmd>,
+    #[allow(dead_code)]
+    join: JoinHandle<()>,
+}
+
+/// 会话 ID → 进行中的上传（同一会话同一时间仅一个上传，begin 前检查）。
+static UPLOADS: LazyLock<Mutex<HashMap<u64, UploadCtx>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+async fn upload_loop(session_id: u64, remote_path: String, mut rx: UnboundedReceiver<UploadCmd>) {
+    let Some(ctx) = ssh::get_session(session_id) else {
+        return;
+    };
+    let Some(sftp) = open_sftp_session(&ctx.handle).await else {
+        ssh::dispatch(session_id, ssh::EVT_ERROR, b"sftp open failed (upload)".to_vec());
+        return;
+    };
+    let open = sftp
+        .open_with_flags(
+            &remote_path,
+            russh_sftp::protocol::OpenFlags::CREATE
+                | russh_sftp::protocol::OpenFlags::TRUNCATE
+                | russh_sftp::protocol::OpenFlags::WRITE,
+        )
+        .await;
+    let mut file = match open {
+        Ok(f) => f,
+        Err(e) => {
+            ssh::dispatch(
+                session_id,
+                ssh::EVT_ERROR,
+                format!("upload open {remote_path}: {e}").into_bytes(),
+            );
+            return;
+        }
+    };
+
+    let mut written: u64 = 0;
+    let mut failed: Option<String> = None;
+    let mut cancelled = false;
+    let mut completed = false;
+    while let Some(cmd) = rx.recv().await {
+        match cmd {
+            UploadCmd::Chunk(data) => {
+                if failed.is_some() {
+                    continue; // 已出错，丢弃后续块
+                }
+                match file.write_all(&data).await {
+                    Ok(()) => written += data.len() as u64,
+                    Err(e) => failed = Some(format!("upload write {remote_path}: {e}")),
+                }
+            }
+            UploadCmd::End => {
+                completed = true;
+                break;
+            }
+            UploadCmd::Cancel => {
+                cancelled = true;
+                break;
+            }
+        }
+    }
+
+    // 收尾前立即释放注册（drop tx）：ArkTS 多文件连续上传时，下一个文件
+    // 的 begin 不会因上一个 worker 还在 flush/close 而误判 -4。
+    UPLOADS.lock().unwrap().remove(&session_id);
+
+    if let Err(e) = file.flush().await {
+        failed.get_or_insert(format!("upload flush {remote_path}: {e}"));
+    }
+    drop(file); // drop = 发送 CLOSE（russh-sftp File 自动关闭远端句柄）
+
+    if let Some(msg) = failed {
+        let _ = sftp.remove_file(&remote_path).await; // 清理半成品
+        ssh::dispatch(session_id, ssh::EVT_ERROR, msg.into_bytes());
+    } else if cancelled {
+        let _ = sftp.remove_file(&remote_path).await;
+        ssh::dispatch(session_id, ssh::EVT_ERROR, b"upload cancelled".to_vec());
+    } else if completed {
+        let name = remote_path.rsplit('/').next().unwrap_or(&remote_path);
+        let name_esc = name.replace('\\', "\\\\").replace('"', "\\\"");
+        let json = format!("{{\"name\":\"{}\",\"size\":{}}}", name_esc, written);
+        ssh::dispatch(session_id, ssh::EVT_SFTP_DONE, json.into_bytes());
+    } else {
+        // rx 关闭（如会话断开时 meat_sftp_close 移除注册）：视为中断，清理半成品
+        let _ = sftp.remove_file(&remote_path).await;
+        ssh::dispatch(session_id, ssh::EVT_ERROR, b"upload interrupted".to_vec());
+    }
+}
+
+/// 开始上传：`meat_sftp_upload_begin(session_id, remote_path)` → 0
+/// 返回 -2 会话不存在；-4 已有进行中的上传。
+#[no_mangle]
+pub extern "C" fn meat_sftp_upload_begin(session_id: u64, remote_path: *const c_char) -> i32 {
+    if UPLOADS.lock().unwrap().contains_key(&session_id) {
+        return -4;
+    }
+    if ssh::get_session(session_id).is_none() {
+        return -2;
+    }
+    let path = unsafe { CStr::from_ptr(remote_path) }.to_string_lossy().into_owned();
+    let (tx, rx) = mpsc::unbounded_channel();
+    let join = ssh::runtime().spawn(upload_loop(session_id, path, rx));
+    UPLOADS.lock().unwrap().insert(session_id, UploadCtx { tx, join });
+    0
+}
+
+/// 追加一块数据：`meat_sftp_upload_chunk(session_id, data, len)` → 0
+/// 返回 -2 无进行中的上传；-3 worker 已退出。
+#[no_mangle]
+pub extern "C" fn meat_sftp_upload_chunk(session_id: u64, data: *const u8, len: usize) -> i32 {
+    let guard = UPLOADS.lock().unwrap();
+    let Some(u) = guard.get(&session_id) else {
+        return -2;
+    };
+    let bytes = unsafe { std::slice::from_raw_parts(data, len) }.to_vec();
+    if u.tx.send(UploadCmd::Chunk(bytes)).is_err() {
+        return -3;
+    }
+    0
+}
+
+/// 结束上传：`meat_sftp_upload_end(session_id)` → 0
+#[no_mangle]
+pub extern "C" fn meat_sftp_upload_end(session_id: u64) -> i32 {
+    let guard = UPLOADS.lock().unwrap();
+    let Some(u) = guard.get(&session_id) else {
+        return -2;
+    };
+    if u.tx.send(UploadCmd::End).is_err() {
+        return -3;
+    }
+    0
+}
+
+/// 取消上传：`meat_sftp_upload_cancel(session_id)` → 0（删除远端半成品）
+#[no_mangle]
+pub extern "C" fn meat_sftp_upload_cancel(session_id: u64) -> i32 {
+    let guard = UPLOADS.lock().unwrap();
+    let Some(u) = guard.get(&session_id) else {
+        return -2;
+    };
+    if u.tx.send(UploadCmd::Cancel).is_err() {
+        return -3;
+    }
+    0
+}
+
+/// 关闭 SFTP 会话（断开连接时调用）。同时终止进行中的上传（worker 收尾清理）。
 #[no_mangle]
 pub extern "C" fn meat_sftp_close(session_id: u64) -> i32 {
     SFTP_SESSIONS.lock().unwrap().remove(&session_id);
+    UPLOADS.lock().unwrap().remove(&session_id);
     0
 }

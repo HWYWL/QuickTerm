@@ -1,0 +1,601 @@
+// 欢迎页 —— 一比一复刻 meatshell ui/welcome.slint
+// 结构：标题区 + 快速连接卡片（新建按钮 + 搜索 + 分组会话列表）
+// 交互：单击会话行连接；长按弹出上下文菜单（编辑/复制/删除/移动到分组）；
+//       分组头单击折叠/展开、长按分组菜单（重命名/删除空分组/新建分组）；
+//       垂直拖拽在分组内排序（行交换，松手持久化）；搜索过滤时禁用拖拽
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { Session } from '../model/Session';
+import { WelcomeRow } from '../model/Types';
+import { T_BG_ROOT, T_BG_PANEL, T_BG_ELEVATED, T_BG_HOVER, T_BORDER_SUBTLE, T_BORDER_STRONG,
+  T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DELETE_RED,
+  FS_XS, FS_SM, FS_MD, FS_LG, RADIUS_SM, RADIUS_MD } from '../model/Theme';
+
+const ROW_H: number = 36;
+const LOG_DOMAIN: number = 0x0000;
+
+@Component
+export struct WelcomeView {
+  @Link sessions: Session[];
+  @Link extraGroups: string[];
+  @Link collapsedGroups: string[];
+  // 回调（由 Index 实现）
+  onNewSession: () => void = () => {};
+  onConnectSession: (s: Session) => void = (_s: Session) => {};
+  onEditSession: (s: Session) => void = (_s: Session) => {};
+  onDuplicateSession: (s: Session) => void = (_s: Session) => {};
+  onRemoveSession: (s: Session) => void = (_s: Session) => {};
+  onMoveSession: (s: Session, group: string) => void = (_s: Session, _g: string) => {};
+  onReorder: (id: string, dir: number) => boolean = (_id: string, _dir: number): boolean => false;
+  onReorderEnd: () => void = () => {};
+  onToggleGroup: (g: string) => void = (_g: string) => {};
+  onNewGroup: () => void = () => {};
+  onEditGroup: (g: string) => void = (_g: string) => {};
+  onDeleteGroup: (g: string) => void = (_g: string) => {};
+  // 侧栏模式（对应桌面版 welcome-as-sidebar）：隐藏大标题、双行紧凑条目、
+  // 头部折叠按钮；Index 将本组件常驻在主界面左侧
+  @Prop compact: boolean = false;
+  onCollapse: () => void = () => {};
+
+  // 长按上下文菜单目标
+  @State ctxSession: Session | null = null;
+  @State ctxGroup: string = '';
+  // 菜单打开时刻：防右键 press 打开后同一次操作的合成点击立即关闭
+  private menuOpenedAt: number = 0;
+  // 菜单弹出位置（组件坐标，跟随鼠标；长按打开时保持居中）
+  @StorageProp('topAvoidVp') topAvoidVp: number = 0;
+  @State ctxMenuX: number = 8;
+  @State ctxMenuY: number = 120;
+  @State sidebarW: number = 0;
+  @State sidebarH: number = 0;
+  // 拖拽排序状态（行交换：卡片不跟随指针，与桌面一致）
+  private dragId: string = '';
+  private lastHop: number = 0;
+
+  // ── 列表行计算（对齐桌面版 build_session_rows）─────────────────────────
+  // 未分组会话归入 "default" 组并置顶；命名分组（含空文件夹）按字母序排列；
+  // 空文件夹仅显示占位头
+  buildRows(): WelcomeRow[] {
+    const rows: WelcomeRow[] = [];
+
+    // default 组：未分组会话（group === ''）
+    const ungrouped = this.sessions.filter((s: Session): boolean => s.group === '');
+
+    // 命名分组：有会话的分组 ∪ 空文件夹，字母序去重
+    const named: string[] = [];
+    for (const s of this.sessions) {
+      if (s.group !== '' && !named.includes(s.group)) {
+        named.push(s.group);
+      }
+    }
+    for (const g of this.extraGroups) {
+      if (g !== '' && !named.includes(g)) {
+        named.push(g);
+      }
+    }
+    named.sort((a: string, b: string): number =>
+      a.toLowerCase() < b.toLowerCase() ? -1 : 1);
+
+    if (ungrouped.length > 0) {
+      rows.push(this.headerRow('default', false));
+      if (!this.collapsedGroups.includes('default')) {
+        for (const s of ungrouped) {
+          rows.push(this.sessionRow(s));
+        }
+      }
+    }
+    for (const g of named) {
+      const members = this.sessions.filter((s: Session): boolean => s.group === g);
+      rows.push(this.headerRow(g, members.length === 0));
+      if (!this.collapsedGroups.includes(g)) {
+        for (const s of members) {
+          rows.push(this.sessionRow(s));
+        }
+      }
+    }
+    return rows;
+  }
+
+  private headerRow(group: string, emptyFolder: boolean): WelcomeRow {
+    const r = new WelcomeRow();
+    r.isHeader = true;
+    r.group = group;
+    r.emptyFolder = emptyFolder;
+    return r;
+  }
+
+  private sessionRow(s: Session): WelcomeRow {
+    const r = new WelcomeRow();
+    r.isHeader = false;
+    r.group = s.group;
+    r.session = s;
+    return r;
+  }
+
+  // "移动到"目标列表：default（未分组，group=''）置顶 + 命名分组，排除当前分组
+  // （对应桌面版："default" maps to the empty (ungrouped) group）
+  moveTargets(exclude: string): string[] {
+    const targets: string[] = [];
+    if (exclude !== '') {
+      targets.push('');
+    }
+    for (const s of this.sessions) {
+      if (s.group !== '' && !targets.includes(s.group)) {
+        targets.push(s.group);
+      }
+    }
+    for (const g of this.extraGroups) {
+      if (g !== '' && !targets.includes(g)) {
+        targets.push(g);
+      }
+    }
+    return targets.filter((g: string): boolean => g !== exclude);
+  }
+
+  groupLabel(g: string): string {
+    return g === '' ? 'default' : g;
+  }
+
+  rowKey(r: WelcomeRow): string {
+    if (r.isHeader) {
+      return '#hdr#' + r.group;
+    }
+    return r.session ? r.session.id : '';
+  }
+
+  // ── 上下文菜单项 ────────────────────────────────────────────────────────
+  @Builder
+  MenuItemRow(label: string, glyph: Resource, color: string, action: () => void) {
+    Row() {
+      SymbolGlyph(glyph)
+        .fontSize(FS_SM)
+        .fontColor([color === T_DELETE_RED ? T_DELETE_RED : T_TEXT_SECONDARY])
+        .width(22)
+      Text(label)
+        .fontSize(FS_MD)
+        .fontColor(color)
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .height(36)
+    .padding({ left: 10, right: 10 })
+    .borderRadius(RADIUS_SM)
+    .onClick(() => {
+      action();
+      this.closeCtx();
+    })
+  }
+
+  @Builder
+  ctxMenuOverlay() {
+    // Stack 层叠布局：此前用 Column，遮罩占满 100% 高度后菜单卡片被排挤到可视区外
+    Stack({ alignContent: Alignment.Center }) {
+      // 遮罩：点击关闭（防误关：打开菜单的同一次合成点击不立即关闭）
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#00000080')
+        .onClick(() => {
+          hilog.info(LOG_DOMAIN, 'meatcore', 'welcome ctx overlay clicked');
+          if (Date.now() - this.menuOpenedAt < 350) {
+            return;
+          }
+          this.closeCtx();
+        })
+      Column() {
+        if (this.ctxSession !== null) {
+          this.MenuItemRow('编辑', $r('sys.symbol.square_and_pencil'), T_TEXT_PRIMARY, (): void => {
+            this.onEditSession(this.ctxSession as Session);
+          })
+          this.MenuItemRow('复制副本', $r('sys.symbol.plus_square_on_square'), T_TEXT_PRIMARY, (): void => {
+            this.onDuplicateSession(this.ctxSession as Session);
+          })
+          this.MenuItemRow('删除', $r('sys.symbol.trash'), T_DELETE_RED, (): void => {
+            this.onRemoveSession(this.ctxSession as Session);
+          })
+          Divider().color(T_BORDER_SUBTLE).margin({ top: 2, bottom: 2 })
+          // "移动到" + 分组列表
+          Row() {
+            SymbolGlyph($r('sys.symbol.folder'))
+              .fontSize(FS_XS)
+              .fontColor([T_TEXT_SECONDARY])
+              .width(22)
+            Text('移动到')
+              .fontSize(FS_XS)
+              .fontColor(T_TEXT_MUTED)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .height(24)
+          .padding({ left: 10 })
+          Scroll() {
+            Column() {
+              ForEach(this.moveTargets(this.ctxSession ? this.ctxSession.group : ''),
+                (g: string) => {
+                  Row() {
+                    SymbolGlyph($r('sys.symbol.folder'))
+                      .fontSize(FS_SM)
+                      .fontColor([T_TEXT_SECONDARY])
+                      .width(22)
+                    Text(this.groupLabel(g))
+                      .fontSize(FS_MD)
+                      .fontColor(T_TEXT_PRIMARY)
+                      .layoutWeight(1)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                  .width('100%')
+                  .height(36)
+                  .padding({ left: 10, right: 10 })
+                  .borderRadius(RADIUS_SM)
+                  .onClick(() => {
+                    if (this.ctxSession) {
+                      this.onMoveSession(this.ctxSession, g);
+                    }
+                    this.closeCtx();
+                  })
+                }, (g: string): string => 'mv#' + g)
+            }
+          }
+          .constraintSize({ maxHeight: 160 })
+          .width('100%')
+        } else if (this.ctxGroup !== '') {
+          this.MenuItemRow('重命名分组', $r('sys.symbol.square_and_pencil'), T_TEXT_PRIMARY, (): void => {
+            this.onEditGroup(this.ctxGroup);
+          })
+          if (this.isGroupEmpty(this.ctxGroup)) {
+            this.MenuItemRow('删除分组', $r('sys.symbol.trash'), T_DELETE_RED, (): void => {
+              this.onDeleteGroup(this.ctxGroup);
+            })
+          }
+          Divider().color(T_BORDER_SUBTLE).margin({ top: 2, bottom: 2 })
+          this.MenuItemRow('新建分组', $r('sys.symbol.folder_badge_plus'), T_TEXT_PRIMARY, (): void => {
+            this.onNewGroup();
+          })
+        }
+      }
+      .width(220)
+      .padding(6)
+      .backgroundColor(T_BG_PANEL)
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      // 跟随鼠标位置弹出（右键）；长按打开时为居中位置
+      .position({ x: this.ctxMenuX, y: this.ctxMenuY })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  isGroupEmpty(g: string): boolean {
+    return this.sessions.filter((s: Session): boolean => s.group === g).length === 0;
+  }
+
+  // 计算菜单卡片位置：右键时贴鼠标（右下偏移），长按等无坐标入口保持居中
+  placeMenu(winX: number, winY: number): void {
+    if (winX < 0 || winY < 0 || this.sidebarW <= 0) {
+      this.ctxMenuX = this.sidebarW > 0 ? (this.sidebarW - 220) / 2 : 8;
+      this.ctxMenuY = this.sidebarH > 260 ? (this.sidebarH - 260) / 2 : 120;
+      return;
+    }
+    // 组件起点 = 窗口(0, topAvoidVp)，窗口坐标需换算为组件坐标
+    let tx = winX + 6;
+    let ty = winY - this.topAvoidVp + 6;
+    tx = Math.max(2, Math.min(tx, this.sidebarW - 222));
+    ty = Math.max(2, Math.min(ty, this.sidebarH - 250));
+    this.ctxMenuX = tx;
+    this.ctxMenuY = ty;
+  }
+
+  closeCtx(): void {
+    this.ctxSession = null;
+    this.ctxGroup = '';
+  }
+
+  // ── UI ─────────────────────────────────────────────────────────────────
+  build() {
+    Stack() {
+      Column() {
+        // 大标题区（仅独立欢迎页；侧栏模式隐藏，对应桌面版 !compact）
+        if (!this.compact) {
+          Column() {
+            Text('QuickTerm')
+              .fontSize(28)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(T_TEXT_PRIMARY)
+            Text('轻量级 Rust + Slint SSH 客户端的 HarmonyOS 移植版')
+              .fontSize(FS_MD)
+              .fontColor(T_TEXT_SECONDARY)
+              .margin({ top: 4 })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding({ left: 24, right: 24, top: 24 })
+        }
+
+        // 快速连接卡片
+        Column() {
+          Row() {
+            if (this.compact) {
+              Text('快速连接')
+                .fontSize(FS_LG)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(T_TEXT_PRIMARY)
+                .layoutWeight(1)
+              // 折叠按钮（左停靠 → chevron_left）
+              SymbolGlyph($r('sys.symbol.chevron_left'))
+                .fontSize(20)
+                .fontColor([T_TEXT_SECONDARY])
+                .width(24)
+                .height(24)
+                .borderRadius(RADIUS_SM)
+                .onClick((): void => {
+                  this.onCollapse();
+                })
+            } else {
+              Text('快速连接')
+                .fontSize(FS_LG)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(T_TEXT_PRIMARY)
+                .layoutWeight(1)
+              Button('+ 新建会话')
+                .height(32)
+                .fontSize(FS_MD)
+                .backgroundColor(T_ACCENT)
+                .fontColor(Color.White)
+                .onClick((): void => {
+                  this.onNewSession();
+                })
+            }
+          }
+          .width('100%')
+
+          // 侧栏模式：新建按钮独立占满一行（对应桌面版 compact PrimaryButton）
+          if (this.compact) {
+            Button('+ 新建会话')
+              .width('100%')
+              .height(32)
+              .fontSize(FS_MD)
+              .backgroundColor(T_ACCENT)
+              .fontColor(Color.White)
+              .margin({ top: 12 })
+              .onClick((): void => {
+                this.onNewSession();
+              })
+          }
+
+          // 空状态
+          if (this.sessions.length === 0 && this.extraGroups.length === 0) {
+            Column() {
+              Text('暂无会话')
+                .fontSize(FS_MD)
+                .fontColor(T_TEXT_SECONDARY)
+                .textAlign(TextAlign.Center)
+                .width('100%')
+              Text('使用上方「+ 新建会话」添加第一台服务器')
+                .fontSize(FS_SM)
+                .fontColor(T_TEXT_MUTED)
+                .textAlign(TextAlign.Center)
+                .width('100%')
+                .margin({ top: 6 })
+            }
+            .layoutWeight(1)
+            .width('100%')
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(T_BG_ROOT)
+            .borderRadius(RADIUS_SM)
+            .border({ width: 1, color: T_BORDER_SUBTLE })
+            .margin({ top: 12 })
+          } else {
+            // 会话列表
+            Scroll() {
+              Column() {
+                ForEach(this.buildRows(), (row: WelcomeRow) => {
+                  if (row.isHeader) {
+                    this.groupHeader(row)
+                  } else {
+                    this.sessionLine(row)
+                  }
+                }, (row: WelcomeRow): string => this.rowKey(row))
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+              .padding({ top: 2, bottom: 8 })
+            }
+            .layoutWeight(1)
+            .width('100%')
+            .align(Alignment.Top) // Scroll 默认居中对齐：会话少时上方会留大片空白
+            .margin({ top: 2 })
+            .scrollBar(BarState.Auto)
+            .edgeEffect(EdgeEffect.Spring)
+          }
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .padding(this.compact ? 12 : 16)
+        .backgroundColor(T_BG_PANEL)
+        .borderRadius(RADIUS_MD)
+        .border({ width: 1, color: T_BORDER_SUBTLE })
+        .margin(this.compact
+          ? { left: 2, right: 2, top: 2, bottom: 2 }
+          : { left: 24, right: 24, top: 20, bottom: 24 })
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(T_BG_ROOT)
+      .onAreaChange((_o: Area, n: Area): void => {
+        // 记录侧栏尺寸：菜单弹出位置钳制用
+        this.sidebarW = n.width as number;
+        this.sidebarH = n.height as number;
+      })
+
+        if (this.ctxSession !== null || this.ctxGroup !== '') {
+          this.ctxMenuOverlay()
+        }
+      }
+      .width('100%')
+      .height('100%')
+      }
+
+  // ── 分组头（chevron + 文件夹 + 名称；单击折叠；长按菜单）─────────────────
+  @Builder
+  groupHeader(row: WelcomeRow) {
+    Row() {
+      SymbolGlyph(this.collapsedGroups.includes(row.group) && !row.emptyFolder
+        ? $r('sys.symbol.chevron_right') : $r('sys.symbol.chevron_down'))
+        .fontSize(FS_SM)
+        .fontColor([T_TEXT_MUTED])
+        .width(16)
+      SymbolGlyph($r('sys.symbol.folder'))
+        .fontSize(FS_SM)
+        .fontColor(['#e2c08d'])
+      Text(row.group)
+        .fontSize(FS_XS)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(T_TEXT_MUTED)
+        .layoutWeight(1)
+        .margin({ left: 4 })
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .height(26)
+    .padding({ left: 4, right: 4, top: 6 })
+    .onClick((): void => {
+      this.onToggleGroup(row.group);
+    })
+    // 鼠标右键弹分组菜单（重命名/删除空分组/新建分组）
+    .onMouse((event: MouseEvent): void => {
+      const isRight = event.button === MouseButton.Right || event.button === 2;
+      if (isRight && event.action === MouseAction.Press) {
+        this.placeMenu(event.windowX, event.windowY);
+        this.menuOpenedAt = Date.now();
+        this.ctxSession = null;
+        this.ctxGroup = row.group;
+      }
+    })
+    .gesture(LongPressGesture()
+      .onAction((): void => {
+        this.placeMenu(-1, -1);
+        this.menuOpenedAt = Date.now();
+        this.ctxSession = null;
+        this.ctxGroup = row.group;
+      }))
+  }
+
+  // ── 会话行（图标 + 名称 + host:port + 用户；单击连接；长按菜单；拖拽排序）──
+  @Builder
+  sessionLine(row: WelcomeRow) {
+    Row() {
+      // 彩色主机图标（多色分层渲染，无气泡底）
+      SymbolGlyph($r('sys.symbol.computer_host_fill'))
+        .fontSize(18)
+        .fontColor(['#0a84ff', '#34c759', '#ff9f0a'])
+
+      if (this.compact) {
+        // 侧栏模式：双行（名称 / user@host:port），对应桌面版 SessionRow compact
+        Column() {
+          Text(row.session ? row.session.displayName() : '')
+            .fontSize(FS_SM)
+            .fontColor(T_TEXT_PRIMARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(row.session
+            ? (row.session.user !== '' ? row.session.user + '@' : '') + row.session.displayHost()
+            : '')
+            .fontSize(FS_XS)
+            .fontColor(T_TEXT_MUTED)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        .margin({ left: 8 })
+      } else {
+        Text(row.session ? row.session.displayName() : '')
+          .fontSize(FS_MD)
+          .fontColor(T_TEXT_PRIMARY)
+          .layoutWeight(3)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .margin({ left: 12 })
+
+        Text(row.session ? row.session.displayHost() : '')
+          .fontSize(FS_SM)
+          .fontColor(T_TEXT_SECONDARY)
+          .layoutWeight(3)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+        Text(row.session ? row.session.user : '')
+          .fontSize(FS_SM)
+          .fontColor(T_TEXT_SECONDARY)
+          .layoutWeight(2)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+    }
+    .width('100%')
+    .height(this.compact ? 44 : ROW_H)
+    .padding({ left: 10, right: 10 })
+    .margin({ top: 2 })
+    .borderRadius(RADIUS_SM)
+    .backgroundColor(this.dragId !== '' && row.session && this.dragId === row.session.id
+      ? T_BG_ELEVATED : Color.Transparent)
+    .onClick((): void => {
+      if (row.session) {
+        this.onConnectSession(row.session);
+      }
+    })
+    // 鼠标右键弹上下文菜单（对齐原版右键：编辑/复制副本/删除/移动到；触屏长按同款）
+    // 注意：运行时 button 编码与 SDK 声明不一致（实测星闪鼠标右键=2、触摸板双指=1，
+    // SDK 声明 RIGHT=1），因此兼容 1/2 两种编码，并只在 Press 时触发
+    .onMouse((event: MouseEvent): void => {
+      hilog.info(LOG_DOMAIN, 'meatcore', 'session mouse btn=%{public}d action=%{public}d',
+        event.button, event.action);
+      const isRight = event.button === MouseButton.Right || event.button === 2;
+      if (isRight && event.action === MouseAction.Press && row.session) {
+        this.placeMenu(event.windowX, event.windowY);
+        this.menuOpenedAt = Date.now();
+        this.ctxGroup = '';
+        this.ctxSession = row.session;
+        hilog.info(LOG_DOMAIN, 'meatcore', 'welcome ctx open (session)');
+      }
+    })
+    .gesture(LongPressGesture()
+      .onAction((): void => {
+        if (row.session) {
+          this.placeMenu(-1, -1);
+          this.menuOpenedAt = Date.now();
+          this.ctxGroup = '';
+          this.ctxSession = row.session;
+        }
+      }))
+    .gesture(PanGesture({ direction: PanDirection.Vertical, fingers: 1, distance: 5 })
+      .onActionStart((_e: GestureEvent): void => {
+        if (row.session) {
+          this.dragId = row.session.id;
+          this.lastHop = 0;
+        }
+      })
+      .onActionUpdate((e: GestureEvent): void => {
+        if (this.dragId === '' || !row.session) {
+          return;
+        }
+        const dy = e.offsetY - this.lastHop;
+        if (dy > (ROW_H + 2) / 2) {
+          if (this.onReorder(this.dragId, 1)) {
+            this.lastHop += ROW_H + 2;
+          }
+        } else if (-dy > (ROW_H + 2) / 2) {
+          if (this.onReorder(this.dragId, -1)) {
+            this.lastHop -= ROW_H + 2;
+          }
+        }
+      })
+      .onActionEnd((_e: GestureEvent): void => {
+        if (this.dragId !== '') {
+          this.dragId = '';
+          this.onReorderEnd();
+        }
+      }))
+  }
+}

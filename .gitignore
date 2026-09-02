@@ -12,6 +12,16 @@
 /.appanalyzer
 # Rust meatcore 构建产物
 quick/src/main/cpp/rust/target
+quick/src/main/cpp/rust/target_ohos
 /build-profile.json5.bak_api23
 /.workbuddy
 /.vscode
+# 本地工具目录
+.codebuddy
+.probe
+# 调试/临时文件
+bl5b.txt
+ta.json
+ui_dump.json
+/ui_*.png
+*.jpeg

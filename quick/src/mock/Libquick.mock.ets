@@ -20,6 +20,9 @@ const NativeMock: Record<string, Object> = {
   'resizeTerminal': (sessionId: number, cols: number, rows: number) => {
     return 0;
   },
+  'viewTerminal': (sessionId: number, offset: number) => {
+    return 0;
+  },
   'disconnect': (sessionId: number) => {
     return 0;
   },

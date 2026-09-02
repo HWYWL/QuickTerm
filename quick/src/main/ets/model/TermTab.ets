@@ -1,0 +1,122 @@
+// 终端标签运行时状态：每个标签页独立的连接 / 屏幕 / SFTP / 监控数据
+// @Observed 供 @ObjectLink 组件（MonitorPanel）监听一级属性变化
+import { ScreenFrame, SftpEntry, DiskInfo, NetCounter, ScreenSegment } from './Types';
+import { Session } from './Session';
+
+// 详细系统信息各区块行模型（EVT_SYSINFO 解析结果，对齐 meatshell SystemDetails）
+export interface SysCpuUsage {
+  user: string;   // 用户
+  nice: string;   // Nice
+  system: string; // 系统
+  idle: string;   // 空闲
+  other: string;  // IO / 硬件中断 / 软件中断 / 实时 组合列
+}
+
+export interface SysMemRow {
+  total: string;
+  used: string;
+  free: string;
+  usage: string; // 百分比
+  cache: string; // Buffers + Cached
+}
+
+export interface SysSwapRow {
+  total: string;
+  used: string;
+  free: string;
+  usage: string;
+}
+
+export interface SysNetRow {
+  name: string;
+  sent: string;     // tx 累计
+  recv: string;     // rx 累计
+  sentRate: string; // 一次性快照无速率，固定 '-'
+  recvRate: string;
+}
+
+export interface SysFsRow {
+  name: string;
+  size: string;
+  used: string;
+  avail: string;
+  mount: string;
+}
+
+// 进程行（ps top-40 by CPU，对齐 meatshell ProcInfo）
+export interface ProcRow {
+  pid: string;
+  user: string;
+  cpu: string;   // 百分比，1 位小数
+  mem: string;   // 百分比，1 位小数
+  command: string;
+  cpuV: number;  // 数值（0-100，行底负载色块 / 高亮配色）
+}
+
+@Observed
+export class TermTab {
+  id: string;
+  kind: string; // 'welcome' | 'terminal' | 'none'
+  title: string;
+  sessionId: number = 0;
+  connected: boolean = false;
+  status: string = '未连接';
+  session: Session | null = null;
+
+  // 终端屏幕（切换标签时由 Canvas 重绘）
+  frame: ScreenFrame = new ScreenFrame();
+
+  // 监控轮询状态
+  monitoring: boolean = false;
+  lastMonitorQuery: number = 0;
+  cpuPrev: number[] = [];
+  netPrev: NetCounter = new NetCounter(0, 0);
+  lastMonitorTick: number = 0;
+
+  // 监控数据（MonitorPanel 直接读取）
+  cpuUsage: number = 0;
+  memUsage: number = 0;
+  memUsed: string = '0M';
+  memTotal: string = '0M';
+  swapUsage: number = 0;
+  swapUsed: string = '0M';
+  swapTotal: string = '0M';
+  netUp: string = '0 KB/s';
+  netDown: string = '0 KB/s';
+  netIface: string = '-';
+  netHistory: number[] = [];
+  // 本机（平板自身）网络——仅占位展示，与桌面版"本机"区块对齐
+  localUp: string = '0 KB/s';
+  localDown: string = '0 KB/s';
+  localHistory: number[] = [];
+  diskList: DiskInfo[] = [];
+  // 详细系统信息（EVT_SYSINFO 的 KEY=VALUE，手动触发一次性采集，对齐 meatshell sys）
+  sysKv: Record<string, string> = {};
+  sysCpu: SysCpuUsage | null = null;
+  sysMem: SysMemRow | null = null;
+  sysSwap: SysSwapRow | null = null;
+  sysNets: SysNetRow[] = [];
+  sysFss: SysFsRow[] = [];
+
+  // 进程监控（活动标签每 3s 轮询 EVT_PROC，对齐 meatshell 进程窗口数据）
+  procs: ProcRow[] = [];
+  procUser: string = '';
+  procQuerying: boolean = false;
+  lastProcQuery: number = 0;
+
+  // 本地终端历史（滚入 scrollback 的行，段式带颜色，仅内存，关标签随对象释放）
+  histSegs: ScreenSegment[][] = [];
+
+  // SFTP 状态
+  sftpPath: string = '/';
+  sftpEntries: SftpEntry[] = [];
+  treeDirs: Map<string, SftpEntry[]> = new Map();
+  treeExpanded: Set<string> = new Set();
+  selectedNames: string[] = [];
+
+  constructor(id: string, kind: string, title: string) {
+    this.id = id;
+    this.kind = kind;
+    this.title = title;
+  }
+}

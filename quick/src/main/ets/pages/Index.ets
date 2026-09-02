@@ -2,10 +2,27 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
 import { KeyCode } from '@kit.InputKit';
 import { inputMethod } from '@kit.IMEKit';
-import { preferences } from '@kit.ArkData';
-import { pasteboard } from '@kit.BasicServicesKit';
-import { promptAction } from '@kit.ArkUI';
+import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
+import { promptAction, componentUtils, display } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
+import { fileIo as fs, picker } from '@kit.CoreFileKit';
+import dataPreferences from '@ohos.data.preferences';
+import pointer from '@ohos.multimodalInput.pointer';
+import statistics from '@ohos.net.statistics';
 import testNapi from 'libquick.so';
+
+import { Session } from '../model/Session';
+import { SessionStore } from '../model/SessionStore';
+import { TermTab, SysCpuUsage, SysMemRow, SysSwapRow, SysNetRow, SysFsRow, ProcRow } from '../model/TermTab';
+import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCounter, idxToColor } from '../model/Types';
+import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED,
+  T_BORDER_SUBTLE, T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
+  T_ACCENT, T_SUCCESS, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD, RADIUS_LG } from '../model/Theme';
+import { WelcomeView } from '../view/WelcomeView';
+import { SessionDialogView } from '../view/SessionDialogView';
+import { TextInputDialog } from '../view/TextInputDialog';
+import { TabBarView } from '../view/TabBarView';
+import { MonitorPanel } from '../view/MonitorPanel';
 
 const DOMAIN = 0x0000;
 const EVT_CONNECTED = 1;
@@ -17,137 +34,62 @@ const EVT_MONITOR = 6;
 const EVT_SFTP_LIST = 7;
 const EVT_SFTP_TEXT = 8;
 const EVT_SFTP_DONE = 9;
+const EVT_SFTP_FILE = 10;
+const EVT_SFTP_DL_START = 11;
+const EVT_TERM_TEXT = 12;
+const EVT_TERM_LINES = 13;
+const EVT_SYSINFO = 14;
+const EVT_PROC = 15;
+const EVT_CWD = 16;
 
-// meatshell / FinalShell 风格深色主题
-const COL_BG = '#1e1e24';          // 主背景
-const COL_SIDEBAR = '#252526';     // 面板背景
-const COL_PANEL = '#2d2d30';       // 面板稍浅（输入框/按钮底色）
-const COL_BORDER = '#3a3a3f';      // 分隔线
-const COL_FG = '#cccccc';          // 主文字
-const COL_FG_DIM = '#8a8a93';      // 次要文字
-const COL_ACCENT = '#5c6bc0';      // 主题色 indigo（发送/上传/激活 Tab）
-const COL_GREEN = '#4CAF50';
-const COL_RED = '#E5484D';
-const COL_AMBER = '#EF9F27';
-
-class ScreenSegment {
-  fg: string = '';
-  bg: string = '';
-  bold: boolean = false;
-  text: string = '';
-
-  constructor(fg: string, bg: string, bold: boolean, text: string) {
-    this.fg = fg;
-    this.bg = bg;
-    this.bold = bold;
-    this.text = text;
-  }
-}
-
-class ScreenFrame {
-  rows: number = 24;
-  cols: number = 80;
-  cursorRow: number = 0;
-  cursorChar: number = 0;
-  isAlt: number = 0;
-  lines: string[] = [];
-  segs: ScreenSegment[][] = [];
-}
-
-// ANSI 16 色 + 256 色 → CSS 颜色
-const ANSI16: string[] = [
-  '#000000', '#CD3131', '#0DBC79', '#E5E510', '#2472C8', '#BC3FBC', '#11A8CD', '#E5E5E5',
-  '#666666', '#F14C4C', '#23D18B', '#F5F543', '#3B8EEA', '#D670D6', '#29B8DB', '#FFFFFF',
-];
-
-function idxToColor(n: number): string {
-  if (n < 16) {
-    return ANSI16[n];
-  }
-  if (n < 232) {
-    const v = n - 16;
-    const r = Math.floor(v / 36);
-    const g = Math.floor((v % 36) / 6);
-    const b = v % 6;
-    const rr = r === 0 ? 0 : 55 + r * 40;
-    const gg = g === 0 ? 0 : 55 + g * 40;
-    const bb = b === 0 ? 0 : 55 + b * 40;
-    return '#' + [rr, gg, bb].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
-  }
-  const g = 8 + (n - 232) * 10;
-  const s = g.toString(16).padStart(2, '0');
-  return '#' + s + s + s;
-}
-
-class SessionItem {
+// 传输记录条目（下载/上传历史，对齐 meatshell 传输记录面板）
+interface TransferItem {
   name: string;
-  host: string;
-  port: string;
-  user: string;
-  password: string;
-  group: string;
-
-  constructor(name: string, host: string, port: string, user: string, password: string, group: string) {
-    this.name = name;
-    this.host = host;
-    this.port = port;
-    this.user = user;
-    this.password = password;
-    this.group = group;
-  }
-}
-
-class DiskInfo {
-  path: string;
-  avail: string;
-  size: string;
-
-  constructor(path: string, avail: string, size: string) {
-    this.path = path;
-    this.avail = avail;
-    this.size = size;
-  }
-}
-
-class NetCounter {
-  rx: number;
-  tx: number;
-
-  constructor(rx: number, tx: number) {
-    this.rx = rx;
-    this.tx = tx;
-  }
-}
-
-class SftpEntry {
-  name: string;
-  isDir: boolean;
   size: number;
-  mtime: number;
-
-  constructor(name: string, isDir: boolean, size: number, mtime: number) {
-    this.name = name;
-    this.isDir = isDir;
-    this.size = size;
-    this.mtime = mtime;
-  }
+  time: string;   // 完成时间 HH:mm
+  status: string; // 已完成 | 已取消 | 失败
+  path: string;   // 保存位置（下载=本地路径，上传=远程路径）
+  dir: string;    // 方向：下载 | 上传
 }
 
-class SftpTreeNode {
-  path: string;
+// 下载开始事件负载（Rust EVT_SFTP_DL_START 的 JSON）
+interface DlStartInfo {
   name: string;
-  depth: number;
-  expanded: boolean;
-  hasChildren: boolean;
-
-  constructor(path: string, name: string, depth: number, expanded: boolean, hasChildren: boolean) {
-    this.path = path;
-    this.name = name;
-    this.depth = depth;
-    this.expanded = expanded;
-    this.hasChildren = hasChildren;
-  }
+  total: number;
 }
+
+// 终端搜索结果（Rust EVT_TERM_TEXT 的 JSON）
+interface TermSearchResult {
+  sm: number;
+  hits: number[];
+  sample?: string;
+}
+
+// 快捷键弹窗行/分组（对齐 meatshell ShortcutRow）
+interface ShortcutRowData {
+  keys: string;
+  desc: string;
+}
+
+interface ShortcutGroup {
+  title: string;
+  rows: ShortcutRowData[];
+}
+
+// meatshell 深色主题别名（沿用旧渲染代码中的命名）
+const COL_BG = T_TERM_BG;
+const COL_SIDEBAR = T_BG_PANEL_ALT;
+const COL_PANEL = T_BG_ELEVATED;
+const COL_BORDER = T_BORDER_SUBTLE;
+const COL_FG = T_TEXT_PRIMARY;
+const COL_FG_DIM = T_TEXT_MUTED;
+const COL_ACCENT = T_ACCENT;
+const COL_GREEN = T_SUCCESS;
+const COL_RED = T_DANGER;
+// 终端专用：默认前景 = theme.slint term-fg；画布内边距左 10px / 顶 8px
+const COL_TERM_FG = T_TERM_FG;
+const TERM_PAD_L = 10;
+const TERM_PAD_T = 8;
 
 @Entry
 @Component
@@ -157,87 +99,163 @@ struct Index {
   private decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
   private encoder: util.TextEncoder = new util.TextEncoder();
 
-  @State host: string = '192.168.200.1'
-  @State port: string = '22'
-  @State user: string = 'root'
-  @State password: string = ''
-  @State status: string = '未连接'
-  @State connected: boolean = false
-  @State showConnectDialog: boolean = false
-  // 终端标签页：显示当前会话名称，左侧状态灯（绿=已连接/红=未连接），右侧 x 关闭
-  @State tabName: string = ''
+  // ── 标签页 ─────────────────────────────────────────────────────────────
+  // 标签仅为会话（对齐桌面版）；无标签时中栏显示空提示，从左侧选择连接
+  @State tabs: TermTab[] = [];
+  @State activeTabId: string = '';
+  @State activeTab: TermTab = new TermTab('', 'none', '');
 
-  // SFTP 文件浏览器（双栏：目录树 + 文件列表）
+  // 活动标签镜像（@State 触发渲染；切换标签时与 TermTab 双向同步）
+  @State status: string = '未连接';
   @State sftpEntries: SftpEntry[] = [];
   @State sftpPath: string = '/';
-  @State sftpBusy: boolean = false;
+  @State sftpTreeNodes: SftpTreeNode[] = [];
+  @State selectedNames: string[] = [];
+  private sftpLoading: boolean = false;
+  // loading 期间被守卫挡掉的列目录请求：响应回来后补发（否则快速连点
+  // 两个树节点时第二个请求被吞，表现为"再深一层点了没反应"）
+  private pendingListPath: string = '';
   @State sftpTextContent: string = '';
   @State sftpTextPath: string = '';
   @State showSftpTextEditor: boolean = false;
   @State sftpEditorTitle: string = '';
-  // 目录树：扁平节点列表（path/name/depth/expanded/hasChildren），懒加载
-  @State sftpTreeNodes: SftpTreeNode[] = [];
-  private sftpLoading: boolean = false;
-  private treeDirs: Map<string, SftpEntry[]> = new Map();
-  private treeExpanded: Set<string> = new Set();
+  @State hoveredName: string = '';
+  @State hoveredTree: string = '';
 
-  // ── 新布局状态（meatshell 风格：顶栏 + 路径工具栏 + 左右分栏）──
-  @State showTerminal: boolean = true;      // 终端面板展开/折叠（顶栏 ^ 控制）
-  @State cmdInput: string = '';             // 顶部命令输入框（回车发送到终端）
-  @State cmdFocused: boolean = false;       // 命令框聚焦时不抢终端焦点
-  @State selectedNames: string[] = [];      // 文件列表选中项（name 集合）
-  @State hoveredName: string = '';          // 文件列表 hover 行
-  @State hoveredTree: string = '';          // 目录树 hover 行
-  @State activeTab: number = 0;             // 0=Files 1=Tunnels
-  @State showMonitor: boolean = false;      // 系统监控对话框
+  // ── 会话管理 ───────────────────────────────────────────────────────────
+  @State sessions: Session[] = [];
+  @State extraGroups: string[] = [];
+  @State collapsedGroups: string[] = [];
+  @State showSessionDialog: boolean = false;
+  private editingSession: Session | null = null;
+  // 通用文本输入弹窗（新建/重命名分组、标签重命名）
+  @State showTextInput: boolean = false;
+  private textInputTitle: string = '';
+  private textInputInitial: string = '';
+  private textInputMode: string = '';
+  private textInputTarget: string = '';
 
-  private sessionId: number = 0;
+  // 标签上下文菜单
+  @State ctxTabId: string = '';
+  // 终端长按菜单（粘贴 / 复制选区）
+  @State showTermMenu: boolean = false;
+  // 设置菜单（标签栏齿轮按钮弹出，自绘弹层无系统白边）
+  @State showSettings: boolean = false;
+  // 关于弹窗（对齐原版 About：logo + 名称/版本 + 介绍 + 开源链接 + 许可证）
+  @State showAbout: boolean = false;
+  // 快捷键弹窗（对齐原版 keyboard-shortcuts dialog）
+  @State showShortcuts: boolean = false;
+  // 弹窗锚定坐标（点击时读取齿轮按钮真实窗口坐标，避免估算偏移）
+  @State settingsX: number = 0;
+  @State settingsY: number = 0;
+
+  // ── 布局状态 ───────────────────────────────────────────────────────────
+  @State showTerminal: boolean = true;
+  @State fileTab: number = 0; // 0=Files 1=Tunnels
+  @State showMonitor: boolean = false;
+  // 三栏布局折叠状态（左侧快速连接 / 右侧运行状态）
+  @State sidebarCollapsed: boolean = false;
+  @State monitorCollapsed: boolean = false;
+
+  // ── 终端渲染 ───────────────────────────────────────────────────────────
   private frame: ScreenFrame = new ScreenFrame();
   private canvasW: number = 800;
   private canvasH: number = 480;
   private cellW: number = 9.6;
-  private cellH: number = 20;
+  private cellH: number = 21; // 20px 字体配 21px 行高（20px 字形在 17px 行高内会重叠）
   private cursorVisible: boolean = true;
   private lastResize: number = 0;
   private ctrlDown: boolean = false;
   private shiftDown: boolean = false;
   private lastCtrlTime: number = 0;
   private lastShiftTime: number = 0;
+  // ── 划选状态（可视屏网格坐标；对齐 meatshell select-start/update/end）──
+  private selStartRow: number = -1;
+  private selStartCol: number = -1;
+  private selEndRow: number = -1;
+  private selEndCol: number = -1;
+  private selMoved: boolean = false;
+  private lastTapTime: number = 0;
+  private lastTapRow: number = -1;
+  private lastTapCol: number = -1;
+  // 应用内剪贴板回退：模拟器 PasteboardService 不落盘（setData 成功、读回为空），
+  // 系统剪贴板为空时用最近一次复制内容粘贴，真机上走系统剪贴板
+  private lastCopied: string = '';
+  // ── 滚轮回看（对齐 meatshell terminal-scroll / scrollbar）──────────────
+  private scrollPending: number = -1; // 待请求的视口 offset
+  private scrollTimer: number = -1; // 40ms 合流定时器
+  private scrollPanLast: number = 0; // 双指滑动上次 offsetY
+  private nativeScrolling: boolean = false; // 原生 Scroll 滚动中（抑制划选）
+  private scrollFrac: number = 0; // 轴滚动亚行残量（-1..1，双指手势用）
+  // 终端边界回弹（自绘弹性动画）：overscrollY 为视觉偏移（负=顶部回弹方向）
+  private overscrollY: number = 0;
+  private overscrollAnim: number = -1;
+  // 终端重绘节流：find / 等高频输出时合并同一批事件，避免每 chunk 全量重绘卡死
+  private drawPending: boolean = false;
+  // 透明 Scroll 容器（终端顶层）：触摸拖动/触摸板/滚轮全向滚动，由系统处理方向
+  private termScroller: Scroller = new Scroller();
+  @State termBufferH: number = 0; // Scroll 内容高（缓冲总行高 vp）
+  private termScrollY: number = 0; // 虚拟滚动位置（vp，onDidScroll 为增量需累计）
+  private termScrollSyncing: boolean = false; // 回帧同步滚动层位置时防环
+  private lastTouchY: number = 0; // 滚动条拖拽上次 y
 
-  // 会话列表：从 Preferences 加载（host/port/user/password 持久化）
-  @State sessions: SessionItem[] = [];
-
-  // 系统监控（SSH 命令采集真数据）
-  @State cpuUsage: number = 0;
-  @State memUsage: number = 0;
-  @State memUsed: string = '0M';
-  @State memTotal: string = '0M';
-  @State swapUsage: number = 0;
-  @State swapUsed: string = '0M';
-  @State swapTotal: string = '0M';
-  @State netUp: string = '0 KB/s';
-  @State netDown: string = '0 KB/s';
-  @State netIface: string = '-';
-  @State diskList: DiskInfo[] = [];
-  private cpuPrev: number[] = [];
-  private netPrev: NetCounter = new NetCounter(0, 0);
-  private lastMonitorTick: number = 0;
+  // ── 监控轮询 / 连接测试 ────────────────────────────────────────────────
   private monitorTimer: number = -1;
-  private monitoring: boolean = false;
-  private lastMonitorQuery: number = 0;
+  // 本机流量采样（statistics API，2s 周期）
+  private statTimer: number = -1;
+  private statPrev: number[] = [0, 0];
+  private statPrevTick: number = 0;
+  private testSid: number = -1;
+  private testResolve: ((msg: string) => void) | null = null;
+  private testTimer: number = -1;
+
+  // 全屏沉浸：顶部状态栏避让高度（vp，QuickAbility 启动时写入）
+  @StorageProp('topAvoidVp') topAvoidVp: number = 0;
 
   aboutToAppear(): void {
     testNapi.setEventCallback((sid: number, type: number, data: Uint8Array): void => {
       this.onEvent(sid, type, data);
     });
-    this.loadSessions();
+    const ctx = this.getUIContext().getHostContext();
+    if (ctx) {
+      this.sessions = SessionStore.load(ctx);
+      this.extraGroups = SessionStore.loadExtraGroups(ctx);
+      this.collapsedGroups = SessionStore.loadCollapsed(ctx);
+    }
+    // 监控轮询：对已连接标签发查询（monitorQuery 完成即 flush）。
+    // 3s 周期：服务器流量/CPU 等指标按此频率刷新；超时阈值为 3 个周期
+    this.monitorTimer = setInterval((): void => {
+      const now = Date.now();
+      this.tabs.forEach((t: TermTab): void => {
+        if (t.kind === 'terminal' && t.connected) {
+          if (!t.monitoring) {
+            t.monitoring = true;
+            t.lastMonitorQuery = now;
+            testNapi.monitorQuery(t.sessionId);
+          } else if (now - t.lastMonitorQuery > 10000) {
+            // 超时复位：monitorQuery 偶发失败（未收到 EVT_MONITOR）时防止轮询永久卡死
+            t.monitoring = false;
+          }
+        }
+      });
+      // 进程采样（同一 3s 周期）：仅活动标签，防重叠守卫同监控
+      const at = this.tabs.find((t: TermTab): boolean => t.id === this.activeTabId);
+      if (at && at.kind === 'terminal' && at.connected) {
+        if (!at.procQuerying) {
+          at.procQuerying = true;
+          at.lastProcQuery = now;
+          testNapi.procQuery(at.sessionId);
+        } else if (now - at.lastProcQuery > 10000) {
+          at.procQuerying = false; // 偶发失败防卡死
+        }
+      }
+    }, 3000);
     setInterval((): void => {
       this.cursorVisible = !this.cursorVisible;
-      if (this.connected) {
+      if (this.isTerminalActive() && this.activeTab.connected) {
         this.draw();
       }
-      // 修饰键状态超时复位：物理键盘偶发 Up 事件丢失，导致 ctrl/shift 卡死、
-      // 后续按键被误判为组合键（间歇性"输不进去"的常见根因）
+      // 修饰键状态超时复位：物理键盘偶发 Up 事件丢失导致 ctrl/shift 卡死
       const now = Date.now();
       if (this.ctrlDown && now - this.lastCtrlTime > 3000) {
         this.ctrlDown = false;
@@ -246,181 +264,695 @@ struct Index {
         this.shiftDown = false;
       }
     }, 500);
-    // 定期恢复终端焦点：连接后焦点偶尔会被系统/组件抢走，导致按键收不到。
-    // 注意：打开连接表单 / 命令输入框聚焦 / 终端面板折叠时不抢焦点
+    // 定期恢复终端焦点：连接后焦点偶尔被系统/组件抢走
     setInterval((): void => {
-      if (this.connected && !this.showConnectDialog && this.showTerminal && !this.cmdFocused) {
+      if (this.isTerminalActive() && this.activeTab.connected && this.showTerminal
+        && !this.showSessionDialog && !this.showMonitor
+        && !this.showSftpTextEditor && !this.showTextInput && !this.showSearchBar) {
         this.getUIContext().getFocusController().requestFocus('terminal_area');
       }
     }, 2000);
-    // 页面加载后主动聚焦终端区（defaultFocus 在多组件布局下不可靠）
     setTimeout((): void => {
-      this.getUIContext().getFocusController().requestFocus('terminal_area');
-      hilog.info(DOMAIN, 'meatcore', 'aboutToAppear requestFocus (UIContext)');
-    }, 500);
-  }
-
-  // ── 会话持久化（Preferences）─────────────────────────────────────────────
-  loadSessions(): void {
-    try {
-      const ctx = this.getUIContext().getHostContext();
-      if (!ctx) {
-        return;
-      }
-      const pref = preferences.getPreferencesSync(ctx, { name: 'quickshell' });
-      const raw = pref.getSync('sessions', '[]') as string;
-      const list = JSON.parse(raw) as SessionItem[];
-      this.sessions = Array.isArray(list) ? list : [];
-    } catch (e) {
-      hilog.info(DOMAIN, 'meatcore', 'loadSessions err');
-      this.sessions = [];
-    }
-  }
-
-  saveSessions(): void {
-    try {
-      const ctx = this.getUIContext().getHostContext();
-      if (!ctx) {
-        return;
-      }
-      const pref = preferences.getPreferencesSync(ctx, { name: 'quickshell' });
-      pref.putSync('sessions', JSON.stringify(this.sessions));
-      pref.flush();
-    } catch (e) {
-      hilog.info(DOMAIN, 'meatcore', 'saveSessions err');
-    }
-  }
-
-  // 连接成功后自动保存当前连接（同 host+port 已存在则更新，否则新增）
-  saveCurrentSession(): void {
-    const idx = this.sessions.findIndex((s: SessionItem): boolean =>
-      s.host === this.host && s.port === this.port);
-    const name = this.user + '@' + this.host;
-    const item = new SessionItem(name, this.host, this.port, this.user, this.password, '我的服务器');
-    if (idx >= 0) {
-      const arr = this.sessions.slice();
-      arr.splice(idx, 1, item);
-      this.sessions = arr;
-    } else {
-      this.sessions = this.sessions.concat(item);
-    }
-    this.saveSessions();
-  }
-
-  deleteSession(s: SessionItem): void {
-    this.sessions = this.sessions.filter((item: SessionItem): boolean =>
-      !(item.host === s.host && item.port === s.port));
-    this.saveSessions();
-  }
-
-  // 从会话列表填充连接表单并打开对话框
-  fillFromSession(item: SessionItem): void {
-    this.host = item.host;
-    this.port = item.port;
-    this.user = item.user;
-    this.password = item.password;
-    this.showConnectDialog = true;
-  }
-
-  onEvent(sid: number, type: number, data: Uint8Array): void {
-    if (type === EVT_SCREEN) {
-      this.frame = this.parseScreen(data);
-      const first = this.frame.lines.length > 0 ? this.frame.lines[0] : '';
-      hilog.info(DOMAIN, 'meatcore', 'screen bytes=%{public}d rows=%{public}d cols=%{public}d first=%{public}s',
-        data.length, this.frame.rows, this.frame.cols, first);
-      this.draw();
-    } else if (type === EVT_CONNECTED) {
-      this.status = '已连接';
-      this.connected = true;
-      this.showConnectDialog = false;
-      this.draw();
-      // 连接成功自动保存连接信息，避免每次调试重新输入
-      this.saveCurrentSession();
-      // 加载 SFTP 根目录（目录树 + 文件列表）
-      this.sftpPath = '/';
-      this.treeDirs.clear();
-      this.treeExpanded.clear();
-      this.selectedNames = [];
-      this.rebuildTree();
-      this.sftpList();
-      // 启动系统监控轮询：每 2s 一次性 exec 采集一轮（monitorQuery 执行完退出即 flush，数据可靠）
-      if (this.monitorTimer === -1) {
-        this.monitorTimer = setInterval((): void => {
-          if (this.connected && !this.monitoring) {
-            this.monitoring = true;
-            this.lastMonitorQuery = Date.now();
-            testNapi.monitorQuery(this.sessionId);
-          } else if (this.monitoring && Date.now() - this.lastMonitorQuery > 5000) {
-            // 超时复位：monitorQuery 偶发失败（未收到 EVT_MONITOR）时防止轮询永久卡死
-            this.monitoring = false;
-            hilog.info(DOMAIN, 'meatcore', 'monitor query timeout, reset');
-          }
-        }, 2000);
-        hilog.info(DOMAIN, 'meatcore', 'monitor polling started');
-      }
-      // 收起软键盘，避免输入法框架继续拦截蓝牙物理键盘；再把焦点交给终端
-      setTimeout((): void => {
-        try {
-          inputMethod.getController().hideTextInput();
-          hilog.info(DOMAIN, 'meatcore', 'hideTextInput done');
-        } catch (e) {
-          hilog.info(DOMAIN, 'meatcore', 'hideTextInput err');
-        }
+      if (this.isTerminalActive()) {
         this.getUIContext().getFocusController().requestFocus('terminal_area');
-        hilog.info(DOMAIN, 'meatcore', 'requestFocus (UIContext) after connect');
-      }, 300);
-    } else if (type === EVT_ERROR) {
-      this.status = '错误';
-      hilog.info(DOMAIN, 'meatcore', 'error: %{public}s', this.decoder.decodeToString(data));
-    } else if (type === EVT_DISCONNECTED) {
-      this.status = '已断开';
-      this.connected = false;
-      this.monitoring = false;
+      }
+      hilog.info(DOMAIN, 'meatcore', 'aboutToAppear ready');
+    }, 500);
+    // 本机流量采样：设备自身收发字节（statistics API），2s 周期计算速率入历史
+    this.statTimer = setInterval((): void => {
+      const active = this.tabs.find((t: TermTab): boolean => t.id === this.activeTabId);
+      if (!active || active.kind !== 'terminal' || !active.connected) {
+        return;
+      }
+      const now = Date.now();
+      statistics.getAllRxBytes().then((rx: number): void => {
+        statistics.getAllTxBytes().then((tx: number): void => {
+          const dt = (now - this.statPrevTick) / 1000;
+          if (this.statPrevTick > 0 && dt > 0.5) {
+            const downRate = Math.max(0, (rx - this.statPrev[0]) / dt);
+            const upRate = Math.max(0, (tx - this.statPrev[1]) / dt);
+            active.localDown = this.fmtRate(downRate);
+            active.localUp = this.fmtRate(upRate);
+            active.localHistory = active.localHistory.concat(Math.min(1e6, downRate)).slice(-60);
+          }
+          this.statPrev = [rx, tx];
+          this.statPrevTick = now;
+        });
+      });
+    }, 2000);
+  }
+
+  isTerminalActive(): boolean {
+    return this.activeTab.kind === 'terminal';
+  }
+
+  // ── 标签页切换：镜像状态双向同步 ────────────────────────────────────────
+  flushActive(): void {
+    const t = this.activeTab;
+    if (t.kind !== 'terminal') {
+      return;
+    }
+    t.status = this.status;
+    t.sftpPath = this.sftpPath;
+    t.sftpEntries = this.sftpEntries;
+    t.selectedNames = this.selectedNames;
+  }
+
+  loadActive(): void {
+    const t = this.activeTab;
+    this.hoveredName = '';
+    this.hoveredTree = '';
+    this.selStartRow = -1;
+    this.selStartCol = -1;
+    this.selEndRow = -1;
+    this.selEndCol = -1;
+    this.selMoved = false;
+    if (t.kind !== 'terminal') {
+      return;
+    }
+    this.status = t.status;
+    this.sftpPath = t.sftpPath;
+    this.sftpEntries = t.sftpEntries;
+    this.selectedNames = t.selectedNames;
+    this.frame = t.frame;
+    this.sftpLoading = false;
+    this.rebuildTree();
+    setTimeout((): void => {
+      this.draw();
+      if (t.connected) {
+        this.onTerminalResize();
+      }
+    }, 60);
+  }
+
+  switchTab(id: string): void {
+    if (id === this.activeTabId) {
+      return;
+    }
+    this.flushActive();
+    // 无活动标签（''）：清空中栏镜像状态
+    if (id === '') {
+      this.activeTab = new TermTab('', 'none', '');
+      this.activeTabId = '';
+      this.hoveredName = '';
+      this.hoveredTree = '';
+      this.selStartRow = -1;
+      this.selStartCol = -1;
+      this.selEndRow = -1;
+      this.selEndCol = -1;
+      this.frame = new ScreenFrame();
+      this.status = '未连接';
       this.sftpEntries = [];
       this.selectedNames = [];
-      testNapi.sftpClose(sid);
-      if (this.monitorTimer !== -1) {
-        clearInterval(this.monitorTimer);
-        this.monitorTimer = -1;
+      this.sftpTreeNodes = [];
+      this.sftpPath = '/';
+      this.draw();
+      return;
+    }
+    const tab = this.tabs.find((t: TermTab): boolean => t.id === id);
+    if (!tab) {
+      return;
+    }
+    this.activeTab = tab;
+    this.activeTabId = id;
+    this.loadActive();
+  }
+
+  // ── 连接管理 ───────────────────────────────────────────────────────────
+  // 每次点击会话都新建标签（对齐原版，不复用已连接标签）；
+  // 新标签追加到标签栏末尾：最早的标签在模块最左（"已连接"行上方），
+  // 后续新建的一个一个往后排
+  connectSession(s: Session): void {
+    if (s.auth === 'key' && s.keyPath.trim() === '') {
+      promptAction.showToast({ message: '请先在会话设置中填写私钥路径' });
+      return;
+    }
+    const tab = new TermTab(util.generateRandomUUID(true), 'terminal', s.displayName());
+    tab.session = s;
+    this.tabs = this.tabs.concat(tab);
+    this.switchTab(tab.id);
+    this.startConnect(tab);
+  }
+
+  startConnect(tab: TermTab): void {
+    const s = tab.session;
+    if (!s || tab.connected) {
+      return;
+    }
+    tab.sessionId = Date.now() % 1000000;
+    tab.frame = new ScreenFrame();
+    tab.connected = false;
+    tab.status = '连接中...';
+    if (tab.id === this.activeTabId) {
+      this.frame = tab.frame;
+      this.status = tab.status;
+      this.draw();
+    }
+    const isKey = s.auth === 'key';
+    // 防御：旧持久化数据的 keyPassphrase 可能为 undefined
+    const kp = (s.keyPassphrase ?? '') as string;
+    hilog.info(DOMAIN, 'meatcore', 'connect auth=%{public}s keyPath=%{public}s kpType=%{public}s passLen=%{public}d',
+      s.auth, s.keyPath, typeof s.keyPassphrase, kp.length);
+    let rc = -1;
+    try {
+      rc = testNapi.createSession(tab.sessionId, s.host, parseInt(s.port || '22'), s.user, s.password,
+        isKey ? s.keyPath : '', isKey ? kp : '');
+    } catch (e) {
+      // NAPI 层可能抛 TypeError 等异常（此前未捕获会导致 jscrash 闪退）
+      hilog.error(DOMAIN, 'meatcore', 'createSession threw: %{public}s', JSON.stringify(e));
+      tab.status = '连接失败';
+      if (tab.id === this.activeTabId) {
+        this.status = tab.status;
       }
-    } else if (type === EVT_MONITOR) {
-      this.monitoring = false;
-      const txt = this.decoder.decodeToString(data);
-      hilog.info(DOMAIN, 'meatcore', 'monitor bytes=%{public}d cpu=%{public}d mem=%{public}d df=%{public}d head=%{public}s',
-        data.length,
-        txt.indexOf('cpu ') >= 0 ? 1 : 0,
-        txt.indexOf('MemTotal') >= 0 ? 1 : 0,
-        txt.indexOf('__DF__') >= 0 ? 1 : 0,
-        txt.substring(0, 200).split('\n').join('|'));
-      this.parseMonitor(txt);
-    } else if (type === EVT_SFTP_LIST) {
-      this.sftpLoading = false;
-      const txt = this.decoder.decodeToString(data);
-      this.parseSftpList(txt);
-    } else if (type === EVT_SFTP_TEXT) {
-      this.sftpLoading = false;
-      this.sftpTextContent = this.decoder.decodeToString(data);
-      this.sftpEditorTitle = this.sftpTextPath;
-      this.showSftpTextEditor = true;
-    } else if (type === EVT_SFTP_DONE) {
-      this.sftpLoading = false;
-      // 操作完成 → 刷新当前目录
-      this.sftpList();
+      this.tabs = this.tabs.slice();
+      promptAction.showToast({ message: '连接失败: ' + JSON.stringify(e).substring(0, 100) });
+      return;
+    }
+    hilog.info(DOMAIN, 'meatcore', 'createSession sid=%{public}d rc=%{public}d', tab.sessionId, rc);
+  }
+
+  disconnectActive(): void {
+    if (this.isTerminalActive() && this.activeTab.connected) {
+      testNapi.disconnect(this.activeTab.sessionId);
     }
   }
 
-  // ── 系统监控数据解析 ─────────────────────────────────────────────────────
-  // monitorQuery 一次性输出：/proc/stat + /proc/meminfo + /proc/net/dev
-  // + __DF__ + df -k（__DF__ 之后的行是磁盘数据）。
-  parseMonitor(text: string): void {
-    const lines = text.split('\n');
+  closeTab(id: string): void {
+    const tab = this.tabs.find((t: TermTab): boolean => t.id === id);
+    if (!tab) {
+      return;
+    }
+    if (tab.connected) {
+      testNapi.disconnect(tab.sessionId);
+    }
+    if (tab.sessionId !== 0) {
+      testNapi.sftpClose(tab.sessionId);
+    }
+    const arr = this.tabs.filter((t: TermTab): boolean => t.id !== id);
+    this.tabs = arr;
+    if (this.activeTabId === id) {
+      // 切到相邻标签；无标签则回到空窗格
+      this.switchTab(arr.length > 0 ? arr[arr.length - 1].id : '');
+    }
+  }
 
+  duplicateTab(id: string): void {
+    const tab = this.tabs.find((t: TermTab): boolean => t.id === id);
+    if (tab && tab.session) {
+      this.connectSession(tab.session);
+    }
+  }
+
+  // 释放标签的连接与 SFTP 资源（批量关闭共用）
+  releaseTab(tab: TermTab): void {
+    if (tab.connected) {
+      testNapi.disconnect(tab.sessionId);
+    }
+    if (tab.sessionId !== 0) {
+      testNapi.sftpClose(tab.sessionId);
+    }
+  }
+
+  // 关闭除指定标签外的全部标签（右键菜单：关闭其他）
+  closeOtherTabs(id: string): void {
+    this.tabs.forEach((t: TermTab): void => {
+      if (t.id !== id) {
+        this.releaseTab(t);
+      }
+    });
+    this.tabs = this.tabs.filter((t: TermTab): boolean => t.id === id);
+    this.switchTab(id);
+  }
+
+  // 关闭指定标签右侧的全部标签（右键菜单）
+  closeRightTabs(id: string): void {
+    const idx = this.tabs.findIndex((t: TermTab): boolean => t.id === id);
+    if (idx < 0) {
+      return;
+    }
+    const keep = this.tabs.slice(0, idx + 1);
+    this.tabs.slice(idx + 1).forEach((t: TermTab): void => {
+      this.releaseTab(t);
+    });
+    this.tabs = keep;
+    if (!keep.some((t: TermTab): boolean => t.id === this.activeTabId)) {
+      this.switchTab(id);
+    }
+  }
+
+  // 关闭全部标签（右键菜单），回到欢迎页
+  closeAllTabs(): void {
+    this.tabs.forEach((t: TermTab): void => {
+      this.releaseTab(t);
+    });
+    this.tabs = [];
+    this.switchTab('');
+  }
+
+  reorderTab(id: string, dir: number): boolean {
+    const idx = this.tabs.findIndex((t: TermTab): boolean => t.id === id);
+    const j = idx + dir;
+    if (idx < 0 || j < 0 || j >= this.tabs.length) {
+      return false;
+    }
+    const arr = this.tabs.slice();
+    const tmp = arr[idx];
+    arr[idx] = arr[j];
+    arr[j] = tmp;
+    this.tabs = arr;
+    return true;
+  }
+
+  // ── 事件路由（按 sessionId 找到所属标签）────────────────────────────────
+  // 事件回调来自 native 线程（TSFN），处理链抛出的未捕获异常会导致 jscrash 闪退，
+  // 因此整体兜底捕获并记录
+  onEvent(sid: number, type: number, data: Uint8Array): void {
+    try {
+      this.handleEvent(sid, type, data);
+    } catch (e) {
+      hilog.error(DOMAIN, 'meatcore', 'onEvent err type=%{public}d: %{public}s', type, JSON.stringify(e));
+    }
+  }
+
+  private handleEvent(sid: number, type: number, data: Uint8Array): void {
+    // 连接测试会话
+    if (sid === this.testSid) {
+      if (type === EVT_CONNECTED) {
+        this.finishTest('连接成功', true);
+      } else if (type === EVT_ERROR) {
+        this.finishTest(this.decoder.decodeToString(data), true);
+      } else if (type === EVT_DISCONNECTED && this.testResolve !== null) {
+        this.finishTest('连接失败', false);
+      }
+      return;
+    }
+    const tab = this.tabs.find((t: TermTab): boolean => t.kind === 'terminal' && t.sessionId === sid);
+    if (!tab) {
+      // sid=0 的 EVT_ERROR 来自 Rust panic hook
+      if (sid === 0 && type === EVT_ERROR) {
+        const pmsg = this.decoder.decodeToString(data);
+        hilog.error(DOMAIN, 'meatcore', 'rust panic: %{public}s', pmsg);
+        promptAction.showToast({ message: 'PANIC: ' + pmsg.substring(0, 120), duration: 8000 });
+      }
+      return;
+    }
+    const isActive = tab.id === this.activeTabId;
+    if (type === EVT_TERM_LINES) {
+      // 新增历史行（段式带颜色）：仅入内存缓冲（每标签独立，关标签随对象释放）
+      const active = this.tabs.find((t: TermTab): boolean => t.sessionId === sid);
+      if (active) {
+        const newSegs = this.parseSegLines(data);
+        const added = newSegs.length;
+        active.histSegs.push(...newSegs);
+        if (active.histSegs.length > 22000) {
+          active.histSegs = active.histSegs.slice(-20000);
+        }
+        if (active.id === this.activeTabId) {
+          const sm = active.histSegs.length;
+          this.termBufferH = sm * this.cellH + this.canvasH;
+          // 回看锚点：新行推入历史时视口跟随（保持所见内容不动）
+          if (this.frame.viewOffset > 0) {
+            this.frame.viewOffset = Math.min(sm, this.frame.viewOffset + added);
+          }
+          this.scheduleDraw();
+        }
+      }
+    } else if (type === EVT_SCREEN) {
+      // 本地回看中：保留该标签的本地视口位置（Rust 侧始终回实时屏 view_offset=0）
+      const prevOffset = tab.frame.viewOffset;
+      const newFrame = this.parseScreen(data);
+      if (prevOffset > 0) {
+        newFrame.viewOffset = Math.min(prevOffset, tab.histSegs.length);
+      }
+      tab.frame = newFrame;
+      if (isActive) {
+        this.frame = tab.frame;
+        this.scheduleDraw();
+      }
+    } else if (type === EVT_CONNECTED) {
+      tab.connected = true;
+      tab.status = '已连接';
+      tab.monitoring = false;
+      if (tab.session) {
+        tab.session.lastUsed = new Date().toISOString();
+      }
+      // 初始化该标签的 SFTP 状态
+      tab.sftpPath = '/';
+      tab.treeDirs.clear();
+      tab.treeExpanded.clear();
+      tab.treeExpanded.add('/'); // 登录后目录树默认展开根（对齐 meatshell）
+      tab.selectedNames = [];
+      // 初始化本地终端历史缓冲（仅内存，关标签随对象释放）
+      tab.histSegs = [];
+      this.tabs = this.tabs.slice();
+      if (isActive) {
+        this.status = tab.status;
+        this.sftpPath = '/';
+        this.selectedNames = [];
+        this.rebuildTree();
+        this.sftpList();
+        // 首次连接：Canvas 在连接前已布局完成且之后尺寸不再变化，
+        // 必须在此显式同步 PTY 尺寸（否则远端一直是初始 80x24）
+        this.onTerminalResize();
+        // 收起软键盘，把焦点交给终端
+        setTimeout((): void => {
+          try {
+            inputMethod.getController().hideTextInput();
+          } catch (e) {
+            hilog.info(DOMAIN, 'meatcore', 'hideTextInput err');
+          }
+          if (this.activeTabId === tab.id) {
+            this.getUIContext().getFocusController().requestFocus('terminal_area');
+          }
+        }, 300);
+      }
+    } else if (type === EVT_ERROR) {
+      tab.status = '错误';
+      // 系统信息采集失败（lspci/hostname 卡死等）：复位弹窗 loading
+      if (this.sysInfoLoading) {
+        this.sysInfoLoading = false;
+      }
+      // 下载失败/取消：关闭本地文件、删除半成品、记历史
+      if (this.downloading) {
+        this.failDownload();
+      }
+      // 任何 SFTP/下载错误都可能发生在请求途中，不复位会永久卡死
+      // sftpListPath 的 loading 守卫（表现为"目录树只能点一次"）
+      if (isActive) {
+        this.resumeSftpQueue();
+      }
+      const msg = this.decoder.decodeToString(data);
+      hilog.info(DOMAIN, 'meatcore', 'error sid=%{public}d: %{public}s', sid, msg);
+      if (isActive) {
+        this.status = tab.status;
+        promptAction.showToast({ message: '连接错误: ' + msg.substring(0, 80) });
+      }
+    } else if (type === EVT_DISCONNECTED) {
+      hilog.info(DOMAIN, 'meatcore', 'disconnected sid=%{public}d', sid);
+      tab.connected = false;
+      tab.status = '已断开';
+      tab.monitoring = false;
+      tab.procs = [];
+      tab.procQuerying = false;
+      this.tabs = this.tabs.slice();
+      if (isActive) {
+        this.status = tab.status;
+        this.sftpEntries = [];
+        this.selectedNames = [];
+        this.sftpTreeNodes = [];
+      }
+    } else if (type === EVT_MONITOR) {
+      tab.monitoring = false;
+      this.parseMonitor(tab, this.decoder.decodeToString(data));
+    } else if (type === EVT_SYSINFO) {
+      this.parseSysInfo(tab, this.decoder.decodeToString(data));
+      this.tabs = this.tabs.slice();
+      if (isActive && this.showSysInfo) {
+        this.syncSysInfo(tab);
+      }
+    } else if (type === EVT_PROC) {
+      this.parseProcs(tab, this.decoder.decodeToString(data));
+      tab.procQuerying = false;
+    } else if (type === EVT_CWD) {
+      // 终端 cwd 跟随（shell 集成 OSC 7）：cd 后文件面板自动切到远端当前目录。
+      // 同路径 Rust 端已去重；活动标签直接走 sftpTreeGoto（带 loading 队列守卫）
+      const cwd = this.decoder.decodeToString(data);
+      if (cwd.startsWith('/') && cwd !== tab.sftpPath) {
+        if (isActive) {
+          this.selectedNames = [];
+          this.sftpTreeGoto(cwd);
+        } else {
+          tab.sftpPath = cwd;
+        }
+      }
+    } else if (type === EVT_SFTP_LIST) {
+      this.parseSftpList(tab, this.decoder.decodeToString(data));
+      if (isActive) {
+        this.resumeSftpQueue();
+      }
+    } else if (type === EVT_SFTP_TEXT) {
+      // 仅当发起请求的标签仍是活动标签时才弹出编辑器（防止切标签后误弹）
+      if (isActive) {
+        this.sftpLoading = false;
+        this.sftpTextContent = this.decoder.decodeToString(data);
+        this.sftpTextPath = this.joinPath(this.sftpPath, this.editorTargetName);
+        this.sftpEditorTitle = this.sftpTextPath;
+        this.showSftpTextEditor = true;
+      }
+    } else if (type === EVT_SFTP_DONE) {
+      if (this.downloading) {
+        // 下载完成：关文件 + 记历史 + 复位状态（finishDownload 内部已 resume 队列）
+        this.finishDownload();
+      } else if (isActive) {
+        this.sftpLoading = false;
+        if (this.pendingListPath.length > 0) {
+          // 有排队的列目录请求则优先补发（否则 sftpList 刷新当前目录）
+          this.resumeSftpQueue();
+        } else {
+          this.sftpList();
+        }
+      }
+    } else if (type === EVT_TERM_TEXT) {
+      // 终端搜索结果：JSON {"sm":快照时刻scrollMax,"hits":[全局行号...]}；
+      // Rust 已同时将视口定位到第一处命中（随后的 EVT_SCREEN 会刷新绘制）
+      try {
+        const r = JSON.parse(this.decoder.decodeToString(data)) as TermSearchResult;
+        this.termHitSm = r.sm;
+        this.searchHitRows = r.hits;
+        // 跳到第一个命中（Rust 已定位视口，这里同步高亮索引）
+        this.searchCur = r.hits.length > 0 ? 0 : -1;
+        this.draw();
+      } catch (e) {
+      }
+    } else if (type === EVT_SFTP_DL_START) {
+      // 下载开始：JSON {"name":..,"total":..}，记录总大小供进度显示
+      try {
+        const info = JSON.parse(this.decoder.decodeToString(data)) as DlStartInfo;
+        if (info.total > 0) {
+          this.downloadTotal = info.total;
+        }
+      } catch (e) {
+      }
+    } else if (type === EVT_SFTP_FILE) {
+      // 下载：流式分块追加写入用户所选保存位置（DL_START 之后逐块到达）
+      if (this.downloading && this.downloadFd >= 0) {
+        try {
+          fs.writeSync(this.downloadFd, data.buffer);
+          this.downloadAcc += data.length;
+          // 节流：每 512KB 刷新一次进度渲染
+          if (this.downloadAcc - this.downloadDone >= 512 * 1024) {
+            this.downloadDone = this.downloadAcc;
+          }
+        } catch (err) {
+          hilog.error(DOMAIN, 'meatcore', 'download write err');
+          this.failDownload();
+          if (isActive) {
+            promptAction.showToast({ message: '下载写入失败' });
+          }
+        }
+      }
+    }
+  }
+
+  // ── 连接测试（SessionDialog「测试连接」）────────────────────────────────
+  testSession(s: Session): Promise<string> {
+    return new Promise<string>((resolve: (v: string) => void) => {
+      if (s.auth === 'key') {
+        resolve('私钥认证暂未支持，请使用密码');
+        return;
+      }
+      if (this.testSid !== -1) {
+        resolve('已有测试进行中');
+        return;
+      }
+      const sid = Date.now() % 1000000 + 1;
+      this.testSid = sid;
+      this.testResolve = resolve;
+      this.testTimer = setTimeout((): void => {
+        this.finishTest('连接超时', true);
+      }, 15000);
+      const isKey = s.auth === 'key';
+      testNapi.createSession(sid, s.host, parseInt(s.port || '22'), s.user, s.password,
+        isKey ? s.keyPath : '', isKey ? s.keyPassphrase : '');
+    });
+  }
+
+  finishTest(msg: string, doDisconnect: boolean): void {
+    if (this.testTimer !== -1) {
+      clearTimeout(this.testTimer);
+      this.testTimer = -1;
+    }
+    const r = this.testResolve;
+    this.testResolve = null;
+    if (doDisconnect && this.testSid !== -1) {
+      testNapi.disconnect(this.testSid);
+    }
+    this.testSid = -1;
+    if (r) {
+      r(msg);
+    }
+  }
+
+  // ── 会话 CRUD（欢迎页回调）─────────────────────────────────────────────
+  saveAll(): void {
+    const ctx = this.getUIContext().getHostContext();
+    if (ctx) {
+      SessionStore.save(ctx, this.sessions, this.extraGroups, this.collapsedGroups);
+    }
+  }
+
+  dialogGroups(): string[] {
+    const names: string[] = [];
+    for (const s of this.sessions) {
+      if (s.group !== '' && !names.includes(s.group)) {
+        names.push(s.group);
+      }
+    }
+    for (const g of this.extraGroups) {
+      if (g !== '' && !names.includes(g)) {
+        names.push(g);
+      }
+    }
+    return names;
+  }
+
+  submitSession(s: Session): void {
+    if (this.editingSession) {
+      const idx = this.sessions.findIndex((x: Session): boolean => x.id === s.id);
+      if (idx >= 0) {
+        const arr = this.sessions.slice();
+        arr.splice(idx, 1, s);
+        this.sessions = arr;
+      }
+    } else {
+      this.sessions = this.sessions.concat(s);
+    }
+    this.saveAll();
+    this.showSessionDialog = false;
+    this.editingSession = null;
+  }
+
+  duplicateSession(s: Session): void {
+    const c = s.copy();
+    c.name = s.displayName() + ' 副本';
+    const idx = this.sessions.findIndex((x: Session): boolean => x.id === s.id);
+    const arr = this.sessions.slice();
+    arr.splice(idx + 1, 0, c);
+    this.sessions = arr;
+    this.saveAll();
+  }
+
+  removeSession(s: Session): void {
+    this.sessions = this.sessions.filter((x: Session): boolean => x.id !== s.id);
+    this.saveAll();
+  }
+
+  moveSession(s: Session, group: string): void {
+    s.group = group;
+    this.sessions = this.sessions.slice();
+    this.saveAll();
+  }
+
+  // 分组内拖拽排序：与相邻同分组会话交换
+  reorderSession(id: string, dir: number): boolean {
+    const idx = this.sessions.findIndex((s: Session): boolean => s.id === id);
+    if (idx < 0) {
+      return false;
+    }
+    const g = this.sessions[idx].group;
+    let j = idx + dir;
+    while (j >= 0 && j < this.sessions.length && this.sessions[j].group !== g) {
+      j += dir;
+    }
+    if (j < 0 || j >= this.sessions.length) {
+      return false;
+    }
+    const arr = this.sessions.slice();
+    const tmp = arr[idx];
+    arr[idx] = arr[j];
+    arr[j] = tmp;
+    this.sessions = arr;
+    return true;
+  }
+
+  toggleGroup(g: string): void {
+    if (this.collapsedGroups.includes(g)) {
+      this.collapsedGroups = this.collapsedGroups.filter((x: string): boolean => x !== g);
+    } else {
+      this.collapsedGroups = this.collapsedGroups.concat(g);
+    }
+    this.saveAll();
+  }
+
+  newGroup(name: string): void {
+    if (!this.extraGroups.includes(name) && !this.dialogGroups().includes(name)) {
+      this.extraGroups = this.extraGroups.concat(name);
+      this.saveAll();
+    }
+  }
+
+  renameGroup(oldName: string, newName: string): void {
+    for (const s of this.sessions) {
+      if (s.group === oldName) {
+        s.group = newName;
+      }
+    }
+    this.extraGroups = this.extraGroups.map((g: string): string => g === oldName ? newName : g);
+    this.collapsedGroups = this.collapsedGroups.map((g: string): string => g === oldName ? newName : g);
+    this.sessions = this.sessions.slice();
+    this.saveAll();
+  }
+
+  deleteGroup(g: string): void {
+    this.extraGroups = this.extraGroups.filter((x: string): boolean => x !== g);
+    this.collapsedGroups = this.collapsedGroups.filter((x: string): boolean => x !== g);
+    this.saveAll();
+  }
+
+  // 通用文本输入弹窗确认
+  onTextInputOk(v: string): void {
+    const mode = this.textInputMode;
+    const target = this.textInputTarget;
+    this.showTextInput = false;
+    if (mode === 'new_group') {
+      this.newGroup(v);
+    } else if (mode === 'rename_group') {
+      this.renameGroup(target, v);
+    } else if (mode === 'rename_tab') {
+      const tab = this.tabs.find((t: TermTab): boolean => t.id === target);
+      if (tab) {
+        tab.title = v;
+        this.tabs = this.tabs.slice();
+      }
+    } else if (mode === 'rename_sftp') {
+      // SFTP 重命名：target 为旧文件名
+      this.sftpRenameEntry(this.sftpMenuTarget as SftpEntry, v);
+      this.sftpMenuTarget = null;
+    } else if (mode === 'new_sftp_dir') {
+      testNapi.sftpMkdir(this.activeTab.sessionId, this.joinPath(this.sftpPath, v));
+    } else if (mode === 'new_sftp_file') {
+      this.sftpNewFile(v);
+    } else if (mode === 'term_search') {
+      this.startTermSearch(v);
+    }
+  }
+
+  openTextInput(title: string, initial: string, mode: string, target: string): void {
+    this.textInputTitle = title;
+    this.textInputInitial = initial;
+    this.textInputMode = mode;
+    this.textInputTarget = target;
+    this.showTextInput = true;
+  }
+
+  // ── 系统监控数据解析（写入指定标签）────────────────────────────────────
+  parseMonitor(tab: TermTab, text: string): void {
+    const lines = text.split('\n');
     let cpu: number[] = [];
     const mem: Map<string, number> = new Map();
     const netRxTx: Map<string, number[]> = new Map();
     const disks: DiskInfo[] = [];
     let inDf = false;
-
     for (const raw of lines) {
       const line = raw.trim();
       if (line.length === 0) {
@@ -436,15 +968,16 @@ struct Index {
         continue;
       }
       if (inDf) {
-        // df -k: Filesystem 1024-blocks Used Available Capacity Mounted on
-        // 注意：df 行没有冒号，必须在冒号判断之前处理
         const parts = line.split(/\s+/);
-        if (parts.length >= 6 && parts[0] !== 'Filesystem' && parts[0] !== '') {
+        // 数据行判定：第二列是纯数字（header 的 "1024-blocks"/"1K-blocks" 含非数字字符；
+        // 本地化 header 如 "文件系统" 也非数字，可一并跳过）
+        if (parts.length >= 6 && /^\d+$/.test(parts[1])) {
           const path = parts[parts.length - 1];
           const sizeKb = parseInt(parts[1]) || 0;
           const availKb = parseInt(parts[3]) || 0;
           if (sizeKb > 0) {
-            disks.push(new DiskInfo(path, this.fmtSize(availKb * 1024), this.fmtSize(sizeKb * 1024)));
+            disks.push(new DiskInfo(path, this.fmtSize(availKb * 1024), this.fmtSize(sizeKb * 1024),
+              Math.min(1, Math.max(0, (sizeKb - availKb) / sizeKb))));
           }
         }
         continue;
@@ -455,12 +988,10 @@ struct Index {
       }
       const key = line.substring(0, colon).trim();
       const rest = line.substring(colon + 1).trim();
-      // /proc/meminfo 或 /proc/net/dev
       if (key.startsWith('Mem') || key.startsWith('Swap') || key === 'Buffers' || key === 'Cached') {
         const kv = rest.split(/\s+/);
         mem.set(key, parseInt(kv[0]) || 0);
       } else {
-        // net/dev: iface: rx_bytes ... tx_bytes ...
         const kv = rest.split(/\s+/).map((s: string): number => parseInt(s) || 0);
         if (kv.length >= 9) {
           netRxTx.set(key, [kv[0], kv[8]]);
@@ -468,41 +999,38 @@ struct Index {
       }
     }
 
-    // CPU 使用率（两次采样差值）
     if (cpu.length >= 5) {
       const idleIdx = 3;
       const iowaitIdx = 4;
       const total = cpu.reduce((a: number, b: number): number => a + b, 0);
       const idle = cpu[idleIdx] + (cpu[iowaitIdx] || 0);
-      if (this.cpuPrev.length >= 5) {
-        const prevTotal = this.cpuPrev.reduce((a: number, b: number): number => a + b, 0);
-        const prevIdle = this.cpuPrev[idleIdx] + (this.cpuPrev[iowaitIdx] || 0);
+      if (tab.cpuPrev.length >= 5) {
+        const prevTotal = tab.cpuPrev.reduce((a: number, b: number): number => a + b, 0);
+        const prevIdle = tab.cpuPrev[idleIdx] + (tab.cpuPrev[iowaitIdx] || 0);
         const dt = total - prevTotal;
         const di = idle - prevIdle;
         if (dt > 0) {
-          this.cpuUsage = Math.min(100, Math.max(0, Math.round((dt - di) / dt * 100)));
+          tab.cpuUsage = Math.min(100, Math.max(0, Math.round((dt - di) / dt * 100)));
         }
       }
-      this.cpuPrev = cpu;
+      tab.cpuPrev = cpu;
     }
 
-    // 内存 / 交换
     const memTotal = mem.get('MemTotal') || 0;
     const memAvail = mem.get('MemAvailable') || mem.get('MemFree') || 0;
     if (memTotal > 0) {
-      this.memUsage = Math.min(100, Math.round((memTotal - memAvail) / memTotal * 100));
-      this.memUsed = this.fmtSize((memTotal - memAvail) * 1024);
-      this.memTotal = this.fmtSize(memTotal * 1024);
+      tab.memUsage = Math.min(100, Math.round((memTotal - memAvail) / memTotal * 100));
+      tab.memUsed = this.fmtSize((memTotal - memAvail) * 1024);
+      tab.memTotal = this.fmtSize(memTotal * 1024);
     }
     const swapTotal = mem.get('SwapTotal') || 0;
     const swapFree = mem.get('SwapFree') || 0;
     if (swapTotal > 0) {
-      this.swapUsage = Math.min(100, Math.round((swapTotal - swapFree) / swapTotal * 100));
-      this.swapUsed = this.fmtSize((swapTotal - swapFree) * 1024);
-      this.swapTotal = this.fmtSize(swapTotal * 1024);
+      tab.swapUsage = Math.min(100, Math.round((swapTotal - swapFree) / swapTotal * 100));
+      tab.swapUsed = this.fmtSize((swapTotal - swapFree) * 1024);
+      tab.swapTotal = this.fmtSize(swapTotal * 1024);
     }
 
-    // 网络速率（取第一个非 lo 接口）
     let iface = '';
     let rx = 0;
     let tx = 0;
@@ -515,30 +1043,81 @@ struct Index {
       tx = kv[1];
     });
     if (iface !== '') {
-      this.netIface = iface;
+      tab.netIface = iface;
       const now = Date.now();
-      const dt = (now - this.lastMonitorTick) / 1000;
-      if (this.lastMonitorTick > 0 && dt > 0.5) {
-        this.netDown = this.fmtRate(Math.max(0, (rx - this.netPrev.rx) / dt));
-        this.netUp = this.fmtRate(Math.max(0, (tx - this.netPrev.tx) / dt));
+      const dt = (now - tab.lastMonitorTick) / 1000;
+      if (tab.lastMonitorTick > 0 && dt > 0.5) {
+        const downRate = Math.max(0, (rx - tab.netPrev.rx) / dt);
+        const upRate = Math.max(0, (tx - tab.netPrev.tx) / dt);
+        tab.netDown = this.fmtRate(downRate);
+        tab.netUp = this.fmtRate(upRate);
+        // 采样入历史（保底窗口 60 个点，供 sparkline 渲染）
+        tab.netHistory = tab.netHistory.concat(Math.min(1e6, downRate)).slice(-60);
+        tab.localHistory = tab.localHistory.concat(0).slice(-60);
       }
-      this.lastMonitorTick = now;
-      this.netPrev = new NetCounter(rx, tx);
+      tab.lastMonitorTick = now;
+      tab.netPrev = new NetCounter(rx, tx);
     }
-
-    this.diskList = disks.slice(0, 8);
-    hilog.info(DOMAIN, 'meatcore', 'monitor parsed cpu=%{public}d mem=%{public}d swap=%{public}d disks=%{public}d net=%{public}s',
-      this.cpuUsage, this.memUsage, this.swapUsage, this.diskList.length, this.netIface);
+    tab.diskList = disks.slice(0, 8);
   }
 
-  // ── SFTP 文件管理（双栏：目录树 + 文件列表）─────────────────────────────
-  parseSftpList(txt: string): void {
+  // 解析 EVT_PROC（对齐 meatshell parse_process_block）：__ME__ 后为有效用户名，
+  // __PS__ 后为 ps 行；首列非数字（表头 PID）自动跳过，命令列合并内部空格。
+  private parseProcs(tab: TermTab, text: string): void {
+    const meIdx = text.indexOf('__ME__');
+    const psIdx = text.indexOf('__PS__');
+    if (meIdx >= 0) {
+      const meEnd = psIdx >= 0 ? psIdx : text.length;
+      const meLine = text.substring(meIdx + 6, meEnd).trim().split('\n')[0].trim();
+      if (meLine.length > 0) {
+        tab.procUser = meLine;
+      }
+    }
+    if (psIdx < 0) {
+      return;
+    }
+    const rows: ProcRow[] = [];
+    for (const raw of text.substring(psIdx + 6).split('\n')) {
+      const line = raw.trim();
+      if (line.length === 0) {
+        continue;
+      }
+      const parts = line.split(/\s+/);
+      if (parts.length < 5) {
+        continue;
+      }
+      const pid = parseInt(parts[0]);
+      if (isNaN(pid)) {
+        continue; // 表头行 "PID USER ..."
+      }
+      const cpuV = parseFloat(parts[2]) || 0;
+      rows.push({
+        pid: String(pid),
+        user: parts[1],
+        cpu: cpuV.toFixed(1),
+        mem: (parseFloat(parts[3]) || 0).toFixed(1),
+        command: parts.slice(4).join(' '),
+        cpuV: Math.min(100, Math.max(0, cpuV)),
+      });
+      if (rows.length >= 15) {
+        break; // 远端 head -n 16 已限 top-15，此处兜底
+      }
+    }
+    tab.procs = rows;
+  }
+
+  // ── SFTP 文件管理（按标签操作）─────────────────────────────────────────
+  parseSftpList(tab: TermTab, txt: string): void {
     try {
-      const arr = JSON.parse(txt) as object[];
+      // 响应格式 {"path":"/xx","entries":[...]}：path 是请求路径。
+      // 快速连点多个节点时"当前路径"已变，目录树数据必须按响应携带的
+      // 请求路径归位（treeDirs 的键），否则挂错节点、展开后无内容
+      const wrapper = JSON.parse(txt) as Record<string, Object>;
+      const dirPath = wrapper['path'] as string;
+      const arr = wrapper['entries'] as object[];
       const list: SftpEntry[] = [];
       for (const item of arr) {
         const obj = item as Record<string, Object>;
-        // Rust 侧 JSON 字段是下划线命名（is_dir），需显式读取
         const name = obj['name'] as string;
         const isDir = obj['is_dir'] as boolean;
         const size = obj['size'] as number;
@@ -551,24 +1130,69 @@ struct Index {
         }
         return a.name < b.name ? -1 : 1;
       });
-      // 更新目录树缓存（懒加载：只缓存目录列表）
       const dirsOnly = list.filter((e: SftpEntry): boolean => e.isDir);
-      this.treeDirs.set(this.sftpPath, dirsOnly);
-      this.rebuildTree();
-      this.sftpEntries = list;
+      tab.treeDirs.set(dirPath, dirsOnly);
+      tab.sftpEntries = list;
+      // cd 补全：响应目录与补全目录一致时，填充弹窗的子目录列表
+      if (this.cdPopupOpen && dirPath === this.cdBaseDir) {
+        this.cdEntries = dirsOnly;
+      }
+      if (tab.id === this.activeTabId) {
+        this.sftpEntries = list;
+        this.rebuildTree();
+      }
     } catch (e) {
       hilog.info(DOMAIN, 'meatcore', 'parseSftpList err: %{public}s', txt.substring(0, 100));
-      this.sftpEntries = [];
+      tab.sftpEntries = [];
+      if (tab.id === this.activeTabId) {
+        this.sftpEntries = [];
+      }
     }
   }
 
-  // 从缓存重建扁平树节点（展开的目录递归生成子节点）
+  // 按文件类型着色的图标颜色（对齐终端 ls 配色习惯）
+  entryIconColor(e: SftpEntry): ResourceColor {
+    if (e.isDir) {
+      return '#e2c08d'; // 文件夹：金黄
+    }
+    const name = e.name.toLowerCase();
+    const dot = name.lastIndexOf('.');
+    const ext = dot >= 0 ? name.substring(dot + 1) : '';
+    if (ext === '') {
+      return '#4ade80'; // 无扩展名：可执行 / 二进制
+    }
+    if (['sh', 'bash', 'py', 'pl', 'rb', 'lua', 'js', 'ts', 'run', 'bin', 'exe', 'appimage', 'deb', 'rpm'].includes(ext)) {
+      return '#4ade80'; // 脚本 / 可执行
+    }
+    if (['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'jar', 'war', 'zst'].includes(ext)) {
+      return '#f0883e'; // 压缩包
+    }
+    if (['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'webp', 'ico'].includes(ext)) {
+      return '#d2a8ff'; // 图片
+    }
+    if (['mp3', 'wav', 'flac', 'ogg', 'mp4', 'mkv', 'avi', 'mov', 'webm'].includes(ext)) {
+      return '#f472b6'; // 音视频
+    }
+    if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].includes(ext)) {
+      return '#79c0ff'; // 办公文档
+    }
+    if (['conf', 'config', 'ini', 'json', 'yaml', 'yml', 'toml', 'xml', 'env', 'service'].includes(ext)) {
+      return '#a5b4fc'; // 配置
+    }
+    return T_TEXT_SECONDARY; // 普通文本 / 其他
+  }
+
   rebuildTree(): void {
+    const t = this.activeTab;
+    if (t.kind !== 'terminal') {
+      this.sftpTreeNodes = [];
+      return;
+    }
     const nodes: SftpTreeNode[] = [];
     const walk = (path: string, depth: number): void => {
       const name = path === '/' ? '/' : path.substring(path.lastIndexOf('/') + 1);
-      const dirs = this.treeDirs.get(path) || [];
-      const expanded = this.treeExpanded.has(path);
+      const dirs = t.treeDirs.get(path) || [];
+      const expanded = t.treeExpanded.has(path);
       nodes.push(new SftpTreeNode(path, name, depth, expanded, dirs.length > 0));
       if (expanded) {
         for (const d of dirs) {
@@ -577,8 +1201,7 @@ struct Index {
         }
       }
     };
-    // 确保根目录已加载
-    if (!this.treeDirs.has('/')) {
+    if (!t.treeDirs.has('/')) {
       nodes.push(new SftpTreeNode('/', '/', 0, false, true));
     } else {
       walk('/', 0);
@@ -586,35 +1209,23 @@ struct Index {
     this.sftpTreeNodes = nodes;
   }
 
-  // 单击目录树节点：展开/折叠（懒加载子目录）
   sftpTreeClick(node: SftpTreeNode): void {
-    if (!node.hasChildren) {
-      this.sftpTreeGoto(node.path);
-      return;
-    }
-    if (this.treeExpanded.has(node.path)) {
-      this.treeExpanded.delete(node.path);
-      this.rebuildTree();
-    } else {
-      this.treeExpanded.add(node.path);
-      // 懒加载：目录缓存未命中时发 list 请求（请求返回后走 parseSftpList → rebuildTree）
-      if (!this.treeDirs.has(node.path)) {
+    const t = this.activeTab;
+    // 单击目录：展开（懒加载）并在右侧显示该目录内容（对齐 meatshell）
+    if (!t.treeExpanded.has(node.path)) {
+      t.treeExpanded.add(node.path);
+      if (!t.treeDirs.has(node.path)) {
         this.sftpListPath(node.path);
       } else {
         this.rebuildTree();
       }
     }
+    this.sftpTreeGoto(node.path);
   }
 
-  // 目录树导航：双击或点击叶子 → 右侧显示该目录内容
   sftpTreeGoto(path: string): void {
     this.sftpPath = path;
-    if (!this.treeDirs.has(path)) {
-      this.sftpListPath(path);
-    } else {
-      // 缓存命中：直接用缓存（含子目录），但文件列表仍需刷新
-      this.sftpListPath(path);
-    }
+    this.sftpListPath(path);
   }
 
   sftpList(): void {
@@ -622,16 +1233,34 @@ struct Index {
   }
 
   sftpListPath(path: string): void {
-    if (!this.connected || this.sftpLoading) {
+    const t = this.activeTab;
+    if (t.kind !== 'terminal' || !t.connected) {
       return;
     }
+    if (this.sftpLoading) {
+      // 记录最新意图，当前响应回来后补发
+      this.pendingListPath = path;
+      return;
+    }
+    // 先记录请求路径：parseSftpList 以 tab.sftpPath 为 treeDirs 存储键，
+    // 不同步会导致子目录列表挂到旧节点、目录树展开后看不到内容
+    t.sftpPath = path;
     this.sftpLoading = true;
-    testNapi.sftpList(this.sessionId, path);
+    testNapi.sftpList(t.sessionId, path);
+  }
+
+  // SFTP 操作完成后复位 loading 并补发排队请求
+  resumeSftpQueue(): void {
+    this.sftpLoading = false;
+    if (this.pendingListPath.length > 0) {
+      const next = this.pendingListPath;
+      this.pendingListPath = '';
+      this.sftpListPath(next);
+    }
   }
 
   sftpEnterDir(name: string): void {
-    const p = this.joinPath(this.sftpPath, name);
-    this.sftpPath = p;
+    this.sftpPath = this.joinPath(this.sftpPath, name);
     this.sftpList();
   }
 
@@ -648,11 +1277,453 @@ struct Index {
     if (e.isDir) {
       this.sftpEnterDir(e.name);
     } else {
-      this.sftpTextPath = this.joinPath(this.sftpPath, e.name);
-      this.sftpLoading = true;
-      testNapi.sftpReadText(this.sessionId, this.sftpTextPath);
+      // 双击文件 = 下载（对齐 meatshell）
+      this.downloadEntry(e);
     }
   }
+
+  // 手动双击检测：onClick 与 TapGesture(count:2) 同绑会互斥（多击手势永不
+  // 触发），parallelGesture 实测也不可靠，改为在 onClick 内按 400ms 窗口计数
+  private lastTapEntry: string = '';
+  private lastTapAt: number = 0;
+
+  entryTap(e: SftpEntry): void {
+    const now = Date.now();
+    if (this.lastTapEntry === e.name && now - this.lastTapAt < 400) {
+      // 双击：先抵消两次单击造成的选中态，再执行打开/下载
+      this.lastTapEntry = '';
+      if (this.selectedNames.indexOf(e.name) >= 0) {
+        this.selectedNames = this.selectedNames.filter((n: string): boolean => n !== e.name);
+      }
+      this.sftpOpenEntry(e);
+      return;
+    }
+    this.lastTapEntry = e.name;
+    this.lastTapAt = now;
+    this.toggleSelect(e.name);
+  }
+
+  // ── 下载状态 ────────────────────────────────────────────────────────────
+  // downloading=true 时 SFTP 面板显示下载进度条（文件名 + 百分比 + 取消按钮）
+  @State downloading: boolean = false;
+  @State downloadName: string = '';
+  @State downloadDone: number = 0;
+  @State downloadTotal: number = 0;
+  private downloadAcc: number = 0;
+  private downloadFd: number = -1;
+  private downloadSaveUri: string = '';
+  private downloadCanceled: boolean = false;
+
+  // ── 传输记录（对齐 meatshell 传输记录面板，preferences 持久化）──────────
+  @State transfers: TransferItem[] = [];
+  @State showTransferPanel: boolean = false;
+  private prefStore: dataPreferences.Preferences | null = null;
+
+  // ── 详细系统信息（对齐 meatshell 系统信息窗口，手动触发一次性采集）──────
+  @State showSysInfo: boolean = false;
+  @State sysInfoKv: Record<string, string> = {};
+  // Overview/CPU/GPU 预构建表格数据：@Builder 内禁止用方法读 @State
+  // （ArkUI 不追踪方法内部依赖，会导致首次打开后数据到达不刷新）
+  @State sysOverviewRows: string[][] = [];
+  @State sysCpuCells: string[] = [];
+  @State sysGpuCells: string[] = [];
+  @State sysInfoCpu: SysCpuUsage | null = null;
+  @State sysInfoMem: SysMemRow | null = null;
+  @State sysInfoSwap: SysSwapRow | null = null;
+  @State sysInfoNets: SysNetRow[] = [];
+  @State sysInfoFss: SysFsRow[] = [];
+  @State sysInfoLoading: boolean = false;
+
+  // 下载：DocumentSavePicker 选保存位置 → 流式分块落盘（EVT_SFTP_FILE 逐块到达）
+  async downloadEntry(e: SftpEntry): Promise<void> {
+    const t = this.activeTab;
+    if (t.kind !== 'terminal' || !t.connected) {
+      promptAction.showToast({ message: '请先连接会话' });
+      return;
+    }
+    if (this.downloading) {
+      promptAction.showToast({ message: '已有下载进行中' });
+      return;
+    }
+    this.loadTransfers();
+    // 先选保存位置（默认文件名为远端文件名，重名由系统选择器确认覆盖）
+    let uri = '';
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const savePicker = new picker.DocumentViewPicker(ctx);
+      const opts = new picker.DocumentSaveOptions();
+      opts.newFileNames = [e.name];
+      const uris = await savePicker.save(opts);
+      if (uris.length === 0) {
+        return; // 用户取消选择保存位置
+      }
+      uri = uris[0];
+    } catch (err) {
+      promptAction.showToast({ message: '保存位置选择不可用' });
+      return;
+    }
+    let fd = -1;
+    try {
+      const file = fs.openSync(uri, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fd = file.fd;
+    } catch (err) {
+      promptAction.showToast({ message: '无法写入所选位置' });
+      return;
+    }
+    this.downloadFd = fd;
+    this.downloadSaveUri = uri;
+    this.downloadName = e.name;
+    this.downloadDone = 0;
+    this.downloadAcc = 0;
+    this.downloadTotal = 0;
+    this.downloadCanceled = false;
+    this.downloading = true;
+    this.sftpLoading = true;
+    const rc = testNapi.sftpDownload(t.sessionId, this.joinPath(this.sftpPath, e.name));
+    if (rc !== 0) {
+      this.downloading = false;
+      this.sftpLoading = false;
+      try {
+        fs.closeSync(fd);
+      } catch (e2) {
+      }
+      promptAction.showToast({ message: '下载启动失败(' + rc + ')' });
+    }
+  }
+
+  // 下载完成：关文件 + 记历史 + 复位状态
+  private finishDownload(): void {
+    if (this.downloadFd >= 0) {
+      try {
+        fs.closeSync(this.downloadFd);
+      } catch (e) {
+      }
+      this.downloadFd = -1;
+    }
+    this.downloading = false;
+    this.addTransfer(this.downloadName, this.downloadAcc, '已完成');
+    promptAction.showToast({ message: '下载完成: ' + this.downloadName });
+    this.downloadSaveUri = '';
+    this.resumeSftpQueue();
+  }
+
+  // 下载失败/取消：关文件、删除半成品、记历史、复位状态
+  private failDownload(): void {
+    if (this.downloadFd >= 0) {
+      try {
+        fs.closeSync(this.downloadFd);
+      } catch (e) {
+      }
+      this.downloadFd = -1;
+    }
+    if (this.downloadSaveUri.length > 0) {
+      try {
+        fs.unlinkSync(this.downloadSaveUri);
+      } catch (e) {
+      }
+    }
+    this.downloading = false;
+    this.addTransfer(this.downloadName, this.downloadAcc, this.downloadCanceled ? '已取消' : '失败');
+    this.downloadSaveUri = '';
+    this.resumeSftpQueue();
+  }
+
+  // 追加一条传输记录并持久化（最多保留 50 条）
+  private addTransfer(name: string, size: number, status: string, dir: string = '下载'): void {
+    const now = new Date();
+    const pad = (n: number): string => (n < 10 ? '0' + n : '' + n);
+    const disp = dir === '上传'
+      ? this.joinPath(this.sftpPath, name)
+      : this.downloadSaveUri.replace('file://docs/storage/Users/currentUser', '');
+    const item: TransferItem = {
+      name: name,
+      size: size,
+      time: pad(now.getHours()) + ':' + pad(now.getMinutes()),
+      status: status,
+      path: disp,
+      dir: dir
+    };
+    this.transfers = [item, ...this.transfers].slice(0, 50);
+    this.saveTransfers();
+  }
+
+  // 从 preferences 加载传输记录（懒加载，仅首次）
+  private async loadTransfers(): Promise<void> {
+    if (this.prefStore) {
+      return;
+    }
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const store = await dataPreferences.getPreferences(ctx, 'transfers');
+      this.prefStore = store;
+      const raw = (await store.get('list', '')) as string;
+      if (raw.length > 0) {
+        const arr = JSON.parse(raw) as TransferItem[];
+        // 兼容旧版本记录：补默认方向为「下载」
+        arr.forEach((t: TransferItem): void => {
+          if (!t.dir) {
+            t.dir = '下载';
+          }
+        });
+        this.transfers = arr;
+      }
+    } catch (e) {
+    }
+  }
+
+  private saveTransfers(): void {
+    const write = (): void => {
+      if (this.prefStore) {
+        this.prefStore.put('list', JSON.stringify(this.transfers)).then((): void => {
+          this.prefStore?.flush();
+        });
+      }
+    };
+    if (!this.prefStore) {
+      this.loadTransfers().then((): void => {
+        write();
+      });
+      return;
+    }
+    write();
+  }
+
+  clearTransfers(): void {
+    this.transfers = [];
+    this.saveTransfers();
+  }
+
+  openTransfers(): void {
+    this.loadTransfers();
+    this.showTransferPanel = true;
+  }
+
+  // 取消当前下载：Rust 置位取消标志 → EVT_ERROR → failDownload 删除半成品
+  cancelDownload(): void {
+    this.downloadCanceled = true;
+    testNapi.sftpDownloadCancel(this.activeTab.sessionId);
+  }
+
+  // ── 上传状态 ────────────────────────────────────────────────────────────
+  // uploading=true 时 SFTP 面板显示进度条（文件名 + 百分比 + 取消按钮）
+  @State uploading: boolean = false;
+  @State uploadName: string = '';
+  // 节流渲染：uploadDone 每累计 ~512KB 或最后一块才更新一次（避免每 64KB 触发重绘）
+  @State uploadDone: number = 0;
+  @State uploadTotal: number = 0;
+  private uploadAcc: number = 0;
+  private uploadQueue: string[] = [];
+
+  uploadAction(): void {
+    const t = this.activeTab;
+    if (t.kind !== 'terminal' || !t.connected) {
+      promptAction.showToast({ message: '请先连接会话' });
+      return;
+    }
+    if (this.uploading) {
+      promptAction.showToast({ message: '已有上传进行中' });
+      return;
+    }
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const docPicker = new picker.DocumentViewPicker(ctx);
+      docPicker.select({ maxSelectNumber: 5 }).then((uris: string[]): void => {
+        if (uris.length === 0) {
+          return;
+        }
+        this.uploadQueue = uris.slice();
+        this.uploading = true;
+        this.uploadNext();
+      }).catch((e: BusinessError): void => {
+        hilog.info(DOMAIN, 'meatcore', 'picker select err %{public}d', e.code);
+      });
+    } catch (e) {
+      promptAction.showToast({ message: '文件选择器不可用' });
+    }
+  }
+
+  // 队列串行上传：每个文件完成后自动上传下一个
+  private async uploadNext(): Promise<void> {
+    while (this.uploadQueue.length > 0 && this.uploading) {
+      const uri = this.uploadQueue.shift() as string;
+      await this.uploadOne(uri);
+    }
+    // 队列耗尽：复位上传状态（成功后目录刷新由 EVT_SFTP_DONE 事件驱动）
+    this.uploading = false;
+  }
+
+  // 上传单个文件：fs 分块读取 → NAPI 分块写入远端
+  private async uploadOne(uri: string): Promise<void> {
+    let file: fs.File | null = null;
+    try {
+      file = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+      let size = 0;
+      try {
+        size = fs.statSync(uri).size;
+      } catch (e) {
+        size = 0; // stat 失败时进度只显示已传字节
+      }
+      const name = file.name;
+      this.uploadName = name;
+      this.uploadDone = 0;
+      this.uploadAcc = 0;
+      this.uploadTotal = size;
+      const rc = testNapi.sftpUploadBegin(this.activeTab.sessionId,
+        this.joinPath(this.sftpPath, name));
+      if (rc !== 0) {
+        promptAction.showToast({ message: '上传启动失败(' + rc + ')' });
+        return;
+      }
+      const buf = new ArrayBuffer(65536);
+      const chunk = new Uint8Array(buf);
+      while (true) {
+        const n = await fs.read(file.fd, buf);
+        if (n <= 0) {
+          break;
+        }
+        const view = n === buf.byteLength ? chunk : chunk.subarray(0, n);
+        const rc2 = testNapi.sftpUploadChunk(this.activeTab.sessionId, view);
+        if (rc2 !== 0) {
+          throw new Error('chunk rc=' + rc2);
+        }
+        this.uploadAcc += n;
+        // 节流：每 512KB 或最后一块刷新一次进度渲染
+        if (this.uploadAcc - this.uploadDone >= 512 * 1024 || n < buf.byteLength) {
+          this.uploadDone = this.uploadAcc;
+        }
+      }
+      testNapi.sftpUploadEnd(this.activeTab.sessionId);
+      this.addTransfer(name, size, '已完成', '上传');
+      promptAction.showToast({ message: '上传完成: ' + name });
+    } catch (e) {
+      // 用户取消时 uploading 已复位，不再重复提示
+      if (this.uploading) {
+        testNapi.sftpUploadCancel(this.activeTab.sessionId);
+        const msg = e instanceof Error ? e.message : '';
+        promptAction.showToast({ message: '上传失败: ' + (msg.length > 0 ? msg : '未知错误') });
+      }
+    } finally {
+      if (file) {
+        try {
+          fs.closeSync(file.fd);
+        } catch (e) {
+        }
+      }
+    }
+  }
+
+  // 取消当前上传：清理远端半成品（Rust 侧 remove_file），停止剩余队列
+  cancelUpload(): void {
+    this.uploading = false;
+    this.uploadQueue = [];
+    testNapi.sftpUploadCancel(this.activeTab.sessionId);
+  }
+
+  // 查看/编辑：文本方式打开
+  sftpViewEntry(e: SftpEntry): void {
+    this.editorTargetName = e.name;
+    this.sftpLoading = true;
+    testNapi.sftpReadText(this.activeTab.sessionId, this.joinPath(this.sftpPath, e.name));
+  }
+
+  // 右键/长按菜单目标（null = 关闭）
+  @State fileMenuEntry: SftpEntry | null = null;
+  // 空白处菜单（文件栏空白右键/长按 → 新建/刷新）
+  @State blankMenuOpen: boolean = false;
+  // 右键菜单弹出位置（窗口坐标 vp，跟随鼠标/长按点）
+  @State menuX: number = 0;
+  @State menuY: number = 0;
+  @State menuAreaW: number = 0;
+  @State menuAreaH: number = 0;
+  // 菜单打开时刻：用于遮罩防误关（右键 Press 打开后同一次操作的合成事件不关闭菜单）
+  private menuOpenedAt: number = 0;
+  // 重命名等跨弹窗引用
+  sftpMenuTarget: SftpEntry | null = null;
+  // 目录树宽度（可拖动分隔条调整，160~420px，对齐 meatshell 自由拖放）
+  @State sftpTreeWidth: number = 240;
+  @State treeDragHover: boolean = false;
+  private treeWidthStart: number = 240;
+  // 左侧快速连接栏宽度（可拖动分隔条调整，180~480px）
+  @State sidebarWidth: number = 236;
+  @State sidebarDragHover: boolean = false;
+  private sidebarWidthStart: number = 236;
+  // 右侧运行状态栏宽度（左缘可拖动分隔条调整，180~480px，对齐左侧栏交互）
+  @State monitorWidth: number = 228;
+  @State monitorDragHover: boolean = false;
+  private monitorWidthStart: number = 228;
+  // 终端区高度占主区百分比（与 SFTP 区之间水平分隔条可拖，15~90%）；默认命令行区域最大
+  @State terminalHeightPct: number = 60;
+  @State termVDragHover: boolean = false;
+  private termHStart: number = 36;
+  private mainAreaH: number = 0;
+
+  openFileMenu(e: SftpEntry, x: number, y: number): void {
+    this.fileMenuEntry = e;
+    this.sftpMenuTarget = e;
+    this.blankMenuOpen = false;
+    this.menuOpenedAt = Date.now();
+    this.setMenuPos(x, y);
+  }
+
+  // 文件栏空白处右键/长按：仅目录级操作（新建文件夹/新建文件/刷新）
+  openBlankMenu(x: number, y: number): void {
+    this.fileMenuEntry = null;
+    this.blankMenuOpen = true;
+    this.menuOpenedAt = Date.now();
+    this.setMenuPos(x, y);
+  }
+
+  // 手势触发点 → 窗口 vp 坐标（globalDisplayX/Y 即全局显示 vp 坐标，全屏窗口与窗口坐标一致）
+  private gestureWindowPos(g: GestureEvent): number[] {
+    const f = g.fingerList.length > 0 ? g.fingerList[0] : null;
+    if (f && f.globalDisplayX !== undefined && f.globalDisplayY !== undefined) {
+      return [f.globalDisplayX, f.globalDisplayY];
+    }
+    return [0, 0];
+  }
+
+  // 菜单弹出位置：跟随触发点，并钳制在窗口内（预留菜单尺寸）
+  private menuRawX: number = -1;
+  private menuRawY: number = -1;
+
+  private setMenuPos(x: number, y: number): void {
+    this.menuRawX = Number.isFinite(x) ? x : -1;
+    this.menuRawY = Number.isFinite(y) ? y : -1;
+    this.clampMenuPos();
+  }
+
+  // 依据原始触发点与窗口尺寸计算菜单位置（遮罩 onAreaChange 后会重算一次）
+  private clampMenuPos(): void {
+    if (this.menuRawX < 0 || this.menuRawY < 0 || (this.menuRawX === 0 && this.menuRawY === 0)) {
+      // 触摸长按无窗口坐标时回退居中
+      this.menuX = Math.max(0, this.menuAreaW / 2 - 100);
+      this.menuY = Math.max(0, this.menuAreaH / 2 - 160);
+      return;
+    }
+    // 菜单宽 200，最高约 8 项 ≈ 300vp
+    this.menuX = Math.min(Math.max(0, this.menuRawX), Math.max(0, this.menuAreaW - 212));
+    this.menuY = Math.min(Math.max(0, this.menuRawY), Math.max(0, this.menuAreaH - 300));
+  }
+
+  sftpCopyPath(e: SftpEntry): void {
+    const data = pasteboard.createPlainTextData(this.joinPath(this.sftpPath, e.name));
+    pasteboard.getSystemPasteboard().setData(data);
+    promptAction.showToast({ message: '路径已复制' });
+  }
+
+  sftpRenameEntry(e: SftpEntry, newName: string): void {
+    if (newName.length === 0 || newName === e.name) {
+      return;
+    }
+    testNapi.sftpRename(this.activeTab.sessionId,
+      this.joinPath(this.sftpPath, e.name), this.joinPath(this.sftpPath, newName));
+  }
+
+  sftpNewFile(name: string): void {
+    testNapi.sftpWriteText(this.activeTab.sessionId, this.joinPath(this.sftpPath, name), '');
+  }
+
+  private editorTargetName: string = '';
 
   joinPath(dir: string, name: string): string {
     if (dir === '/') {
@@ -662,16 +1733,15 @@ struct Index {
   }
 
   sftpDelete(e: SftpEntry): void {
-    const p = this.joinPath(this.sftpPath, e.name);
-    testNapi.sftpRm(this.sessionId, p, e.isDir ? 1 : 0);
+    testNapi.sftpRm(this.activeTab.sessionId, this.joinPath(this.sftpPath, e.name), e.isDir ? 1 : 0);
   }
 
   sftpMkdirAction(): void {
-    testNapi.sftpMkdir(this.sessionId, this.joinPath(this.sftpPath, '新建文件夹'));
+    testNapi.sftpMkdir(this.activeTab.sessionId, this.joinPath(this.sftpPath, '新建文件夹'));
   }
 
   sftpSaveText(): void {
-    testNapi.sftpWriteText(this.sessionId, this.sftpTextPath, this.sftpTextContent);
+    testNapi.sftpWriteText(this.activeTab.sessionId, this.sftpTextPath, this.sftpTextContent);
     this.showSftpTextEditor = false;
   }
 
@@ -686,144 +1756,6 @@ struct Index {
       return (size / 1024).toFixed(0) + 'K';
     }
     return size + 'B';
-  }
-
-  sftpFmtTime(t: number): string {
-    if (t <= 0) {
-      return '';
-    }
-    const d = new Date(t * 1000);
-    const mm = (d.getMonth() + 1).toString().padStart(2, '0');
-    const dd = d.getDate().toString().padStart(2, '0');
-    const hh = d.getHours().toString().padStart(2, '0');
-    const mi = d.getMinutes().toString().padStart(2, '0');
-    return mm + '-' + dd + ' ' + hh + ':' + mi;
-  }
-
-  // YYYY-MM-DD HH:mm（文件列表"修改时间"列格式）
-  fmtFullTime(t: number): string {
-    if (t <= 0) {
-      return '';
-    }
-    const d = new Date(t * 1000);
-    const y = d.getFullYear().toString();
-    const mm = (d.getMonth() + 1).toString().padStart(2, '0');
-    const dd = d.getDate().toString().padStart(2, '0');
-    const hh = d.getHours().toString().padStart(2, '0');
-    const mi = d.getMinutes().toString().padStart(2, '0');
-    return y + '-' + mm + '-' + dd + ' ' + hh + ':' + mi;
-  }
-
-  // ── 新布局交互（顶栏命令 / 选择 / 剪贴板 / 会话切换）──────────────────
-  // 顶部命令输入框 → 发送到终端（回车 / 发送按钮）
-  sendCommand(): void {
-    if (!this.connected) {
-      promptAction.showToast({ message: '未连接，无法发送命令' });
-      return;
-    }
-    const cmd = this.cmdInput;
-    if (cmd.trim().length === 0) {
-      return;
-    }
-    testNapi.writeInput(this.sessionId, this.strBytes(cmd + '\n'));
-    this.cmdInput = '';
-    hilog.info(DOMAIN, 'meatcore', 'sendCommand: %{public}s', cmd);
-  }
-
-  // 顶栏 ^ 折叠/展开终端面板
-  toggleTerminal(): void {
-    this.showTerminal = !this.showTerminal;
-    if (this.showTerminal && this.connected) {
-      setTimeout((): void => {
-        this.getUIContext().getFocusController().requestFocus('terminal_area');
-      }, 200);
-    }
-  }
-
-  // "所有会话"菜单：点击会话直接连接（已连接则切换）
-  connectToSession(item: SessionItem): void {
-    if (this.connected && this.host === item.host && this.port === item.port) {
-      return;
-    }
-    this.host = item.host;
-    this.port = item.port;
-    this.user = item.user;
-    this.password = item.password;
-    if (this.connected) {
-      this.disconnect();
-      setTimeout((): void => {
-        this.connect();
-      }, 600);
-    } else {
-      this.connect();
-    }
-  }
-
-  toggleSelect(name: string): void {
-    const idx = this.selectedNames.indexOf(name);
-    if (idx >= 0) {
-      this.selectedNames = this.selectedNames.filter((n: string): boolean => n !== name);
-    } else {
-      this.selectedNames = this.selectedNames.concat(name);
-    }
-  }
-
-  toggleSelectAll(): void {
-    if (this.selectedNames.length === this.sftpEntries.length && this.sftpEntries.length > 0) {
-      this.selectedNames = [];
-    } else {
-      this.selectedNames = this.sftpEntries.map((e: SftpEntry): string => e.name);
-    }
-  }
-
-  // 复制：有选中项复制其绝对路径，否则复制当前目录路径
-  copySelected(): void {
-    if (!this.connected) {
-      return;
-    }
-    const paths = this.selectedNames.length > 0
-      ? this.selectedNames.map((n: string): string => this.joinPath(this.sftpPath, n))
-      : [this.sftpPath];
-    try {
-      const data = pasteboard.createPlainTextData(paths.join('\n'));
-      pasteboard.getSystemPasteboard().setData(data).then((): void => {
-        promptAction.showToast({ message: '已复制 ' + paths.length + ' 个路径' });
-      }).catch((): void => {
-      });
-    } catch (e) {
-      promptAction.showToast({ message: '复制失败' });
-    }
-  }
-
-  // 粘贴：读取剪贴板文本预览（粘贴为文件/上传后续实现）
-  pasteAction(): void {
-    try {
-      pasteboard.getSystemPasteboard().getData().then((data: pasteboard.PasteData): void => {
-        const text = data.getPrimaryText();
-        promptAction.showToast({
-          message: text && text.length > 0 ? '剪贴板: ' + text.substring(0, 30) : '剪贴板为空'
-        });
-      }).catch((): void => {
-      });
-    } catch (e) {
-    }
-  }
-
-  uploadAction(): void {
-    promptAction.showToast({ message: '上传功能开发中（后续接入文件选择器）' });
-  }
-
-  deleteSelected(): void {
-    if (this.selectedNames.length === 0) {
-      return;
-    }
-    for (const n of this.selectedNames) {
-      const e = this.sftpEntries.find((x: SftpEntry): boolean => x.name === n);
-      if (e) {
-        testNapi.sftpRm(this.sessionId, this.joinPath(this.sftpPath, n), e.isDir ? 1 : 0);
-      }
-    }
-    this.selectedNames = [];
   }
 
   fmtSize(bytes: number): string {
@@ -849,6 +1781,82 @@ struct Index {
     return bps.toFixed(0) + ' B/s';
   }
 
+  fmtFullTime(t: number): string {
+    if (t <= 0) {
+      return '';
+    }
+    const d = new Date(t * 1000);
+    const y = d.getFullYear().toString();
+    const mm = (d.getMonth() + 1).toString().padStart(2, '0');
+    const dd = d.getDate().toString().padStart(2, '0');
+    const hh = d.getHours().toString().padStart(2, '0');
+    const mi = d.getMinutes().toString().padStart(2, '0');
+    return y + '-' + mm + '-' + dd + ' ' + hh + ':' + mi;
+  }
+
+  // ── 布局交互（选择 / 剪贴板）────────────────────────────────────────────
+  toggleSelect(name: string): void {
+    const idx = this.selectedNames.indexOf(name);
+    if (idx >= 0) {
+      this.selectedNames = this.selectedNames.filter((n: string): boolean => n !== name);
+    } else {
+      this.selectedNames = this.selectedNames.concat(name);
+    }
+  }
+
+  toggleSelectAll(): void {
+    if (this.selectedNames.length === this.sftpEntries.length && this.sftpEntries.length > 0) {
+      this.selectedNames = [];
+    } else {
+      this.selectedNames = this.sftpEntries.map((e: SftpEntry): string => e.name);
+    }
+  }
+
+  copySelected(): void {
+    if (!this.isTerminalActive() || !this.activeTab.connected) {
+      return;
+    }
+    const paths = this.selectedNames.length > 0
+      ? this.selectedNames.map((n: string): string => this.joinPath(this.sftpPath, n))
+      : [this.sftpPath];
+    try {
+      const data = pasteboard.createPlainTextData(paths.join('\n'));
+      pasteboard.getSystemPasteboard().setData(data).then((): void => {
+        promptAction.showToast({ message: '已复制 ' + paths.length + ' 个路径' });
+      }).catch((): void => {
+      });
+    } catch (e) {
+      promptAction.showToast({ message: '复制失败' });
+    }
+  }
+
+  pasteAction(): void {
+    try {
+      pasteboard.getSystemPasteboard().getData().then((data: pasteboard.PasteData): void => {
+        const text = data.getPrimaryText();
+        promptAction.showToast({
+          message: text && text.length > 0 ? '剪贴板: ' + text.substring(0, 30) : '剪贴板为空'
+        });
+      }).catch((): void => {
+      });
+    } catch (e) {
+    }
+  }
+
+  deleteSelected(): void {
+    if (this.selectedNames.length === 0) {
+      return;
+    }
+    for (const n of this.selectedNames) {
+      const e = this.sftpEntries.find((x: SftpEntry): boolean => x.name === n);
+      if (e) {
+        testNapi.sftpRm(this.activeTab.sessionId, this.joinPath(this.sftpPath, n), e.isDir ? 1 : 0);
+      }
+    }
+    this.selectedNames = [];
+  }
+
+  // ── 终端屏幕解析 / 绘制 ────────────────────────────────────────────────
   parseScreen(data: Uint8Array): ScreenFrame {
     const f = new ScreenFrame();
     const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -859,10 +1867,14 @@ struct Index {
     off += 4;
     f.cursorRow = dv.getUint32(off, true);
     off += 4;
-    f.cursorChar = dv.getUint32(off, true);
+    f.cursorCol = dv.getUint32(off, true);
     off += 4;
     f.isAlt = data[off];
     off += 1;
+    f.scrollMax = dv.getUint32(off, true);
+    off += 4;
+    f.viewOffset = dv.getUint32(off, true);
+    off += 4;
     for (let r = 0; r < f.rows; r++) {
       const lineLen = dv.getUint16(off, true);
       off += 2;
@@ -875,32 +1887,34 @@ struct Index {
         const fgCode = dv.getUint16(off, true);
         const bgCode = dv.getUint16(off + 2, true);
         const flags = data[off + 4];
-        const textLen = dv.getUint16(off + 5, true);
-        off += 7;
+        const col = dv.getUint16(off + 5, true);
+        const cells = dv.getUint16(off + 7, true);
+        const textLen = dv.getUint16(off + 9, true);
+        off += 11;
         let fg = '';
         let bg = '';
         if (fgCode === 257) {
-          const r = data[off];
-          const g = data[off + 1];
-          const b = data[off + 2];
+          const r0 = data[off];
+          const g0 = data[off + 1];
+          const b0 = data[off + 2];
           off += 3;
-          fg = '#' + [r, g, b].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
+          fg = '#' + [r0, g0, b0].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
         } else if (fgCode > 0) {
           fg = idxToColor(fgCode - 1);
         }
         if (bgCode === 257) {
-          const r = data[off];
-          const g = data[off + 1];
-          const b = data[off + 2];
+          const r0 = data[off];
+          const g0 = data[off + 1];
+          const b0 = data[off + 2];
           off += 3;
-          bg = '#' + [r, g, b].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
+          bg = '#' + [r0, g0, b0].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
         } else if (bgCode > 0) {
           bg = idxToColor(bgCode - 1);
         }
         const sub = data.subarray(off, off + textLen);
         off += textLen;
         const text = this.decoder.decodeToString(sub);
-        segs.push(new ScreenSegment(fg, bg, (flags & 1) !== 0, text));
+        segs.push(new ScreenSegment(fg, bg, (flags & 1) !== 0, (flags & 2) !== 0, col, cells, text));
         lineText += text;
       }
       off = lineEnd;
@@ -910,55 +1924,813 @@ struct Index {
     return f;
   }
 
+  // 解析历史行段数据（EVT_TERM_LINES payload）：每行 = lineLen(u16) + segCount(u8) + 段序列，
+  // 段格式与 parseScreen 完全一致，返回每行一段数组。
+  parseSegLines(data: Uint8Array): ScreenSegment[][] {
+    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const rows: ScreenSegment[][] = [];
+    const end = data.byteLength;
+    let off = 0;
+    while (off + 3 <= end) {
+      const lineLen = dv.getUint16(off, true);
+      off += 2;
+      const lineEnd = off + lineLen;
+      const segCount = data[off];
+      off += 1;
+      const segs: ScreenSegment[] = [];
+      for (let i = 0; i < segCount && off < lineEnd; i++) {
+        const fgCode = dv.getUint16(off, true);
+        const bgCode = dv.getUint16(off + 2, true);
+        const flags = data[off + 4];
+        const col = dv.getUint16(off + 5, true);
+        const cells = dv.getUint16(off + 7, true);
+        const textLen = dv.getUint16(off + 9, true);
+        off += 11;
+        let fg = '';
+        let bg = '';
+        if (fgCode === 257) {
+          const r0 = data[off];
+          const g0 = data[off + 1];
+          const b0 = data[off + 2];
+          off += 3;
+          fg = '#' + [r0, g0, b0].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
+        } else if (fgCode > 0) {
+          fg = idxToColor(fgCode - 1);
+        }
+        if (bgCode === 257) {
+          const r0 = data[off];
+          const g0 = data[off + 1];
+          const b0 = data[off + 2];
+          off += 3;
+          bg = '#' + [r0, g0, b0].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
+        } else if (bgCode > 0) {
+          bg = idxToColor(bgCode - 1);
+        }
+        const sub = data.subarray(off, off + textLen);
+        off += textLen;
+        const text = this.decoder.decodeToString(sub);
+        segs.push(new ScreenSegment(fg, bg, (flags & 1) !== 0, (flags & 2) !== 0, col, cells, text));
+      }
+      off = lineEnd;
+      rows.push(segs);
+    }
+    return rows;
+  }
+
+  // 回看视图：用本地历史段缓冲绘制（与实时屏一致带彩色，底部实时屏行也走段渲染）
+  drawHistoryView(): void {
+    const ctx = this.context;
+    const hist = this.activeTab.histSegs;
+    const sb = hist.length;
+    // 防御性 clamp：本地缓存不足时（大量输出省略/裁剪）不越界画空白
+    const back = Math.min(this.frame.viewOffset, sb);
+    const rows = this.frame.rows;
+    ctx.fillStyle = COL_BG;
+    ctx.fillRect(0, 0, this.canvasW, this.canvasH);
+    ctx.font = '20px monospace';
+    ctx.textBaseline = 'top';
+    ctx.save();
+    ctx.translate(0, this.overscrollY);
+    for (let r = 0; r < rows; r++) {
+      const gi = sb - back + r; // 视口行 r ↔ 全局行
+      let segs: ScreenSegment[] = [];
+      if (gi >= 0) {
+        if (gi < sb) {
+          segs = hist[gi] ?? [];
+        } else {
+          segs = this.frame.segs[gi - sb] ?? [];
+        }
+      }
+      const y = r * this.cellH + TERM_PAD_T;
+      for (const seg of segs) {
+        const x = TERM_PAD_L + seg.col * this.cellW;
+        const effFg = seg.inverse ? (seg.bg.length > 0 ? seg.bg : COL_BG)
+          : (seg.fg.length > 0 ? seg.fg : COL_TERM_FG);
+        const effBg = seg.inverse ? (seg.fg.length > 0 ? seg.fg : COL_TERM_FG) : seg.bg;
+        if (effBg.length > 0) {
+          ctx.fillStyle = effBg;
+          ctx.fillRect(x, y, Math.max(1, seg.cells) * this.cellW, this.cellH);
+        }
+        ctx.fillStyle = effFg;
+        ctx.font = seg.bold ? 'bold 20px monospace' : '20px monospace';
+        ctx.fillText(seg.text, x, y + this.cellH / 2 - 1);
+      }
+    }
+    // 滚动条（与实时屏共用样式，历史范围以本地缓存行数为准）
+    if (sb > 0) {
+      const trackX = this.canvasW - 9;
+      const trackTop = TERM_PAD_T + 4;
+      const trackH = this.canvasH - TERM_PAD_T * 2 - 8;
+      const total = sb + this.frame.rows;
+      const thumbH = Math.max(28, Math.floor(trackH * this.frame.rows / total));
+      const maxScroll = Math.max(1, sb);
+      const thumbY = trackTop + (trackH - thumbH) * (1 - back / maxScroll);
+      ctx.fillStyle = T_ACCENT;
+      ctx.fillRect(trackX, trackTop, 6, trackH);
+      ctx.fillStyle = '#b4b9c4';
+      ctx.fillRect(trackX, thumbY, 6, thumbH);
+    }
+    ctx.restore();
+    // 回看角标（提示处于历史视图）
+    ctx.fillStyle = '#5A5A6A';
+    ctx.fillText('-- 历史回看（新输出到达时保持位置，输入可返回实时） --',
+      TERM_PAD_L, this.canvasH - 20);
+  }
+
+  // 合并式重绘：同一事件批次内多次请求只画一次（find / 等高频输出防卡死）
+  scheduleDraw(): void {
+    if (this.drawPending) {
+      return;
+    }
+    this.drawPending = true;
+    setTimeout((): void => {
+      this.drawPending = false;
+      this.draw();
+    }, 0);
+  }
+
+  // 终端绘制 —— 一比一对齐 meatshell terminal_view.slint：
+  // 所有 span 按 (row, col) × cell 网格绝对定位（CJK 宽字符不错位）；
+  // 空白 cell 由 Rust 侧按 " " 归并下发（htop/btop 彩色面板背景完整）；
+  // inverse 反显交换 fg/bg；默认前景 term-fg(#d4d4d4)；左 10px / 顶 8px 内边距
   draw(): void {
     const ctx = this.context;
     ctx.fillStyle = COL_BG;
     ctx.fillRect(0, 0, this.canvasW, this.canvasH);
-    ctx.font = '16px monospace';
-    ctx.textBaseline = 'top';
-    ctx.fillStyle = COL_FG;
+    ctx.font = '20px monospace';
+    ctx.textBaseline = 'middle'; // 字形在行格内垂直居中，消除行底大块空隙
+
+    // 本地回看视图：历史行纯文本绘制（实时屏恢复后回到彩色渲染）
+    if (this.frame.viewOffset > 0) {
+      this.drawHistoryView();
+      return;
+    }
 
     const segsAll = this.frame.segs;
+    ctx.save();
+    ctx.translate(0, this.overscrollY);
+    // 搜索命中行高亮（视口行 r ↔ 全局行 scrollMax-viewOffset+r）
+    if (this.searchHitRows.length > 0 && this.searchTerm.length > 0) {
+      const base = this.frame.scrollMax - this.frame.viewOffset;
+      ctx.fillStyle = '#54e8e85a';
+      for (let r = 0; r < this.frame.rows; r++) {
+        if (this.searchHitRows.includes(base + r)) {
+          ctx.fillRect(TERM_PAD_L, r * this.cellH + TERM_PAD_T,
+            this.canvasW - TERM_PAD_L - 12, this.cellH);
+        }
+      }
+    }
+    // 划选高亮（画在背景之上、文字之下；accent 40%，对齐 meatshell）
+    if (this.hasActiveSelection()) {
+      const box = this.selNormalized();
+      for (let r = box[0]; r <= box[2] && r < this.frame.rows; r++) {
+        const from = r === box[0] ? box[1] : 0;
+        const to = r === box[2] ? box[3] : (this.frame.cols - 1);
+        if (to < from) {
+          continue;
+        }
+        ctx.fillStyle = '#664a90e2';
+        ctx.fillRect(TERM_PAD_L + from * this.cellW, r * this.cellH + TERM_PAD_T,
+          (to - from + 1) * this.cellW, this.cellH);
+      }
+    }
     for (let r = 0; r < segsAll.length; r++) {
       const segs = segsAll[r];
-      let x = 4;
-      const y = r * this.cellH + 2;
+      const y = r * this.cellH + TERM_PAD_T;
       for (const seg of segs) {
-        // 背景色（先画背景再画字）
-        if (seg.bg.length > 0) {
-          const w = ctx.measureText(seg.text).width;
-          ctx.fillStyle = seg.bg;
-          ctx.fillRect(x, y, w, this.cellH);
+        const x = TERM_PAD_L + seg.col * this.cellW;
+        // inverse：交换前景/背景。默认色互换规则对齐 meatshell vt_span_colors：
+        // 文字 = 原bg（默认→term-bg 深色），底色 = 原fg（默认→term-fg 亮色）
+        const effFg = seg.inverse ? (seg.bg.length > 0 ? seg.bg : COL_BG)
+          : (seg.fg.length > 0 ? seg.fg : COL_TERM_FG);
+        const effBg = seg.inverse ? (seg.fg.length > 0 ? seg.fg : COL_TERM_FG) : seg.bg;
+        if (effBg.length > 0) {
+          ctx.fillStyle = effBg;
+          ctx.fillRect(x, y, Math.max(1, seg.cells) * this.cellW, this.cellH);
         }
-        ctx.fillStyle = seg.fg.length > 0 ? seg.fg : COL_FG;
-        if (seg.bold) {
-          ctx.font = 'bold 16px monospace';
-        } else {
-          ctx.font = '16px monospace';
-        }
-        ctx.fillText(seg.text, x, y);
-        x += ctx.measureText(seg.text).width;
+        ctx.fillStyle = effFg;
+        ctx.font = seg.bold ? 'bold 20px monospace' : '20px monospace';
+        ctx.fillText(seg.text, x, y + this.cellH / 2 - 1);
       }
     }
 
-    if (this.connected && this.cursorVisible && this.frame.cursorRow < this.frame.lines.length) {
-      const curLine = this.frame.lines[this.frame.cursorRow];
-      const sub = curLine.substring(0, this.frame.cursorChar);
-      const cx = ctx.measureText(sub).width + 4;
-      const cy = this.frame.cursorRow * this.cellH + 2;
-      ctx.fillStyle = COL_FG;
+    // 光标：term-fg 色块覆盖 + 反色字符（与 meatshell block 光标一致），网格列定位
+    if (this.isTerminalActive() && this.activeTab.connected && this.cursorVisible
+      && this.frame.cursorRow < this.frame.segs.length) {
+      const cx = TERM_PAD_L + this.frame.cursorCol * this.cellW;
+      const cy = this.frame.cursorRow * this.cellH + TERM_PAD_T;
+      ctx.fillStyle = COL_TERM_FG;
       ctx.fillRect(cx, cy, this.cellW, this.cellH);
       ctx.fillStyle = COL_BG;
-      if (this.frame.cursorChar < curLine.length) {
-        ctx.fillText(curLine.charAt(this.frame.cursorChar), cx + 1, cy + 1);
+      const curLine = this.frame.lines[this.frame.cursorRow];
+      if (this.frame.cursorCol < curLine.length) {
+        ctx.fillText(curLine.charAt(this.frame.cursorCol), cx, cy + this.cellH / 2 - 1);
       }
     }
 
-    // 未连接且无内容时显示提示，避免纯黑屏被误认为"窗口关闭"
-    if (!this.connected && this.frame.lines.every((l: string): boolean => l.trim().length === 0)) {
-      ctx.fillStyle = '#5A5A6A';
-      const hint = '未连接 · 点击左侧会话或「＋ 新建会话」开始';
-      ctx.fillText(hint, 12, this.canvasH / 2 - 8);
+    if (!this.isTerminalActive() || !this.activeTab.connected) {
+      const empty = this.frame.lines.every((l: string): boolean => l.trim().length === 0);
+      if (empty) {
+        ctx.fillStyle = '#5A5A6A';
+        const hint = this.activeTab.status === '连接中...' ? '连接中...' : '未连接';
+        ctx.fillText(hint, TERM_PAD_L, this.canvasH / 2 - 8);
+      }
+    }
+
+    // 滚动条（对齐 meatshell：右缘细条，有历史时显示；回看中高亮）
+    if (this.isTerminalActive() && this.frame.scrollMax > 0) {
+      const trackX = this.canvasW - 9;
+      const trackTop = TERM_PAD_T + 4;
+      const trackH = this.canvasH - TERM_PAD_T * 2 - 8;
+      const total = this.frame.scrollMax + this.frame.rows;
+      const thumbH = Math.max(28, Math.floor(trackH * this.frame.rows / total));
+      const maxScroll = Math.max(1, this.frame.scrollMax);
+      const thumbY = trackTop + (trackH - thumbH)
+        * (1 - this.frame.viewOffset / maxScroll);
+      ctx.fillStyle = this.frame.viewOffset > 0 ? T_ACCENT : '#4a4e59';
+      ctx.fillRect(trackX, trackTop, 6, trackH);
+      ctx.fillStyle = '#b4b9c4';
+      ctx.fillRect(trackX, thumbY, 6, thumbH);
+    }
+    ctx.restore();
+  }
+
+  // ── 划选复制（对齐 meatshell：拖拽高亮 → 松手复制；双击选词；按键清除）──
+  private selNormalized(): number[] {
+    let r1 = this.selStartRow;
+    let c1 = this.selStartCol;
+    let r2 = this.selEndRow;
+    let c2 = this.selEndCol;
+    if (r1 > r2 || (r1 === r2 && c1 > c2)) {
+      const tr = r1; const tc = c1;
+      r1 = r2; c1 = c2; r2 = tr; c2 = tc;
+    }
+    return [r1, c1, r2, c2];
+  }
+
+  private hasActiveSelection(): boolean {
+    return this.selStartRow >= 0 && this.selEndRow >= 0
+      && (this.selStartRow !== this.selEndRow || this.selStartCol !== this.selEndCol);
+  }
+
+  clearSelection(): void {
+    if (this.selStartRow < 0 && this.selEndRow < 0) {
+      return;
+    }
+    this.selStartRow = -1;
+    this.selStartCol = -1;
+    this.selEndRow = -1;
+    this.selEndCol = -1;
+    this.selMoved = false;
+    this.draw();
+  }
+
+  copySelection(): void {
+    if (!this.hasActiveSelection()) {
+      return;
+    }
+    const box = this.selNormalized();
+    const r1 = box[0]; const c1 = box[1]; const r2 = box[2]; const c2 = box[3];
+    const lines: string[] = [];
+    for (let r = r1; r <= r2 && r < this.frame.lines.length; r++) {
+      const line = this.frame.lines[r] ?? '';
+      const from = r === r1 ? Math.min(c1, line.length) : 0;
+      const to = r === r2 ? Math.min(c2 + 1, line.length) : line.length;
+      if (to > from) {
+        lines.push(line.substring(from, to).trimEnd());
+      }
+    }
+    const text = lines.join('\n');
+    if (text.length === 0) {
+      return;
+    }
+    const data = pasteboard.createPlainTextData(text);
+    this.lastCopied = text;
+    pasteboard.getSystemPasteboard().setData(data).then((): void => {
+      hilog.info(DOMAIN, 'meatcore', 'copy ok len=%{public}d', text.length);
+      promptAction.showToast({ message: '已复制到剪贴板' });
+    }).catch((e: BusinessError): void => {
+      hilog.error(DOMAIN, 'meatcore', 'copy err %{public}d %{public}s', e.code, e.message);
+      promptAction.showToast({ message: '复制失败' });
+    });
+  }
+
+  // 双击选词：从命中格向两侧扩展单词字符（对齐 meatshell select-word）
+  selectWord(row: number, col: number): void {
+    if (row < 0 || row >= this.frame.lines.length) {
+      return;
+    }
+    const line = this.frame.lines[row];
+    if (col >= line.length) {
+      return;
+    }
+    const isWord = (ch: string): boolean =>
+      /[A-Za-z0-9_.\-/@:~]/.test(ch);
+    if (!isWord(line.charAt(col))) {
+      return;
+    }
+    let from = col;
+    let to = col;
+    while (from > 0 && isWord(line.charAt(from - 1))) {
+      from--;
+    }
+    while (to < line.length - 1 && isWord(line.charAt(to + 1))) {
+      to++;
+    }
+    this.selStartRow = row;
+    this.selStartCol = from;
+    this.selEndRow = row;
+    this.selEndCol = to;
+    this.selMoved = true;
+    this.draw();
+    this.copySelection();
+  }
+
+  // ── 终端粘贴（对齐 meatshell paste-from-clipboard）──────────────────────
+  pasteToTerminal(): void {
+    if (!this.isTerminalActive() || !this.activeTab.connected) {
+      promptAction.showToast({ message: '未连接，无法粘贴' });
+      return;
+    }
+    pasteboard.getSystemPasteboard().getData((err: BusinessError, data: pasteboard.PasteData) => {
+      if (err) {
+        hilog.error(DOMAIN, 'meatcore', 'paste getData err %{public}d %{public}s', err.code, err.message);
+        promptAction.showToast({ message: '读取剪贴板失败' });
+        return;
+      }
+      const text = data?.getPrimaryText() ?? '';
+      if (text.length === 0 && this.lastCopied.length > 0) {
+        // 模拟器剪贴板不落盘的回退：用应用内最近复制内容
+        this.writePaste(this.lastCopied);
+        return;
+      }
+      if (text.length === 0) {
+        promptAction.showToast({ message: '剪贴板为空' });
+        return;
+      }
+      this.writePaste(text);
+    });
+  }
+
+  private writePaste(text: string): void {
+    // 终端粘贴约定：换行统一为 \r（readline 视为回车），与 meatshell 一致
+    const payload = text.replace(/\r\n/g, '\r').replace(/\n/g, '\r');
+    this.sendTermBytes(this.strBytes(payload));
+    promptAction.showToast({ message: '已粘贴' });
+  }
+
+  // 统一的终端发送入口：跟踪输入缓冲（供 cd 补全判断）后写入 PTY
+  private sendTermBytes(bytes: Uint8Array): void {
+    this.trackCdInput(bytes);
+    testNapi.writeInput(this.activeTab.sessionId, bytes);
+  }
+
+  private closeCdPopup(): void {
+    if (this.cdPopupOpen) {
+      this.cdPopupOpen = false;
+      this.cdEntries = [];
+    }
+  }
+
+  // 跟踪终端输入：近似维护当前命令行缓冲（可打印字符 / 退格 / 回车 / Ctrl+C）
+  private trackCdInput(bytes: Uint8Array): void {
+    for (const b of bytes) {
+      if (b === 13) {
+        this.cdBuf = '';
+        this.closeCdPopup();
+      } else if (b === 127 || b === 8) {
+        this.cdBuf = this.cdBuf.substring(0, Math.max(0, this.cdBuf.length - 1));
+        this.closeCdPopup();
+      } else if (b === 3) {
+        this.cdBuf = '';
+        this.closeCdPopup();
+      } else if (b >= 32 && b < 127) {
+        this.cdBuf += String.fromCharCode(b);
+      } else {
+        // 箭头 / Tab / 其他控制序列无法跟踪，清空缓冲
+        this.cdBuf = '';
+        this.closeCdPopup();
+      }
+    }
+    this.maybeCdComplete();
+  }
+
+  // 远端路径归一化（/ 与 .. 处理），返回以 / 开头的绝对路径
+  private normalizeRemote(p: string): string {
+    const parts: string[] = [];
+    for (const seg of p.split('/')) {
+      if (seg === '' || seg === '.') {
+        continue;
+      }
+      if (seg === '..') {
+        parts.pop();
+        continue;
+      }
+      parts.push(seg);
+    }
+    return '/' + parts.join('/');
+  }
+
+  // 输入缓冲匹配 `cd <路径>/`（以 / 结尾）→ 请求该目录列表弹出下一级子目录
+  private maybeCdComplete(): void {
+    const t = this.activeTab;
+    if (!this.isTerminalActive() || !t.connected) {
+      this.closeCdPopup();
+      return;
+    }
+    const m = /^cd\s+(\S*\/)$/.exec(this.cdBuf);
+    if (!m) {
+      this.closeCdPopup();
+      return;
+    }
+    const target = m[1];
+    const abs = target.startsWith('/') ? this.normalizeRemote(target)
+      : this.normalizeRemote(this.joinPath(t.sftpPath, target));
+    if (this.cdPopupOpen && abs === this.cdBaseDir) {
+      return; // 同目录不重复请求
+    }
+    this.cdBaseDir = abs;
+    this.cdEntries = [];
+    this.cdPopupOpen = true;
+    this.sftpListPath(abs);
+  }
+
+  // ── cd 目录补全弹窗（输入 cd <路径>/ 时贴着光标弹出）────────────────────
+  @Builder
+  cdPopup() {
+    Column() {
+      // 进入当前目录（执行当前已输入的 cd 命令）
+      Row() {
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(14)
+          .fontColor([COL_ACCENT])
+          .width(22)
+        Text('进入当前目录')
+          .fontSize(FS_SM)
+          .fontColor(T_TEXT_SECONDARY)
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .height(34)
+      .padding({ left: 8, right: 8 })
+      .borderRadius(RADIUS_SM)
+      .backgroundColor(COL_PANEL)
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        this.closeCdPopup();
+        this.sendTermBytes(Uint8Array.of(13));
+      })
+      List({ space: 0 }) {
+        ForEach(this.cdEntries, (e: SftpEntry) => {
+          ListItem() {
+            Row() {
+              SymbolGlyph($r('sys.symbol.folder'))
+                .fontSize(13)
+                .fontColor(['#5b9bd5'])
+                .width(22)
+              Text(e.name + '/')
+                .fontSize(FS_SM)
+                .fontColor(COL_FG)
+                .layoutWeight(1)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .width('100%')
+            .height(30)
+            .padding({ left: 8, right: 8 })
+            .borderRadius(RADIUS_SM)
+            .onClick((): void => {
+              // 自动补全：发送子目录名到命令行，随后自动列出下一级
+              this.sendTermBytes(this.strBytes(e.name + '/'));
+            })
+          }
+        }, (e: SftpEntry): string => e.name)
+      }
+      .width('100%')
+      .constraintSize({ maxHeight: 176 })
+      .scrollBar(BarState.Off)
+      .margin({ top: 4 })
+    }
+    .width(260)
+    .padding(6)
+    .backgroundColor(COL_SIDEBAR)
+    .borderRadius(RADIUS_SM)
+    .border({ width: 1, color: T_BORDER_STRONG })
+    .shadow({ radius: 12, color: '#000000a0' })
+    .position({
+      x: TERM_PAD_L + this.frame.cursorCol * this.cellW,
+      y: Math.min(
+        TERM_PAD_T + (this.frame.cursorRow + 1) * this.cellH + 2,
+        Math.max(TERM_PAD_T, this.canvasH - 260)
+      ),
+    })
+  }
+
+  // ── 终端清空 / 搜索 ────────────────────────────────────────────────────
+  // 清空：发送 Ctrl+L（0x0C）触发 shell 清屏，不污染当前输入行（vi/less 下为重绘，同样安全）
+  clearTerminal(): void {
+    if (!this.isTerminalActive() || !this.activeTab.connected) {
+      return;
+    }
+    this.sendTermBytes(Uint8Array.of(0x0c));
+    promptAction.showToast({ message: '已清屏' });
+  }
+
+  // 终端搜索状态（命中行号由 Rust 在同一锁定内扫描并定位，坐标自洽）
+  @State searchTerm: string = '';
+  @State searchHitRows: number[] = [];   // 命中行（全局行号，0=最老）
+  private termHitSm: number = 0;          // 快照时刻的 scrollMax（跳转基准，避免漂移）
+  @State searchCur: number = -1;         // 当前命中索引
+  @State showSearchBar: boolean = false; // 顶部内联搜索栏可见
+  private searchDebounce: number = -1;    // 搜索输入防抖定时器
+
+  // ── cd 目录补全弹窗（输入 cd <路径>/ 时列出下一级子目录）───────────────
+  @State cdPopupOpen: boolean = false;
+  @State cdEntries: SftpEntry[] = [];     // 补全目录下的子目录（过滤后）
+  private cdBuf: string = '';             // 当前命令行输入缓冲（可打印字符近似跟踪）
+  private cdBaseDir: string = '';         // 当前补全目录（去重请求）
+
+  // 搜索：Rust 扫描 + 定位视口到第一个命中（EVT_TERM_TEXT 回命中行，EVT_SCREEN 回定位帧）
+  startTermSearch(q: string): void {
+    q = q.trim();
+    if (!this.isTerminalActive() || !this.activeTab.connected) {
+      return;
+    }
+    this.searchTerm = q;
+    this.searchHitRows = [];
+    this.searchCur = -1;
+    if (q.length === 0) {
+      this.draw();
+      return;
+    }
+    testNapi.termSearch(this.activeTab.sessionId, q);
+  }
+
+  // 打开顶部搜索栏（Ctrl+F）
+  openSearchBar(): void {
+    if (!this.isTerminalActive() || !this.activeTab.connected) {
+      return;
+    }
+    this.showSearchBar = true;
+    this.searchTerm = '';
+    this.searchHitRows = [];
+    this.searchCur = -1;
+    this.draw();
+    // 延迟聚焦：等搜索栏挂载完成后再把焦点移到输入框
+    const ctx: UIContext = this.getUIContext();
+    setTimeout((): void => {
+      try {
+        ctx.getFocusController().requestFocus('term_search_input');
+      } catch (e) {
+        // 搜索栏尚未挂载完成时忽略，避免未捕获异常崩溃
+      }
+    }, 60);
+  }
+
+  // 关闭搜索栏：清除命中与高亮
+  closeSearchBar(): void {
+    this.showSearchBar = false;
+    this.searchTerm = '';
+    this.searchHitRows = [];
+    this.searchCur = -1;
+    if (this.searchDebounce >= 0) {
+      clearTimeout(this.searchDebounce);
+      this.searchDebounce = -1;
+    }
+    this.draw();
+    // 焦点还给终端键盘接收层
+    const ctx: UIContext = this.getUIContext();
+    setTimeout((): void => {
+      try {
+        ctx.getFocusController().requestFocus('terminal_area');
+      } catch (e) {
+        // 组件尚未挂载完成时忽略，避免未捕获异常崩溃
+      }
+    }, 60);
+  }
+
+  // 搜索框输入变化：防抖 250ms 触发扫描（每次跳到第一个匹配）
+  onSearchInput(v: string): void {
+    this.searchTerm = v;
+    if (this.searchDebounce >= 0) {
+      clearTimeout(this.searchDebounce);
+    }
+    this.searchDebounce = setTimeout((): void => {
+      this.searchDebounce = -1;
+      this.startTermSearch(this.searchTerm);
+    }, 250);
+  }
+
+  // 回车 → 下一个命中；Shift+回车 → 上一个
+  searchNext(): void {
+    if (this.searchHitRows.length === 0) {
+      return;
+    }
+    this.searchCur = (this.searchCur + 1) % this.searchHitRows.length;
+    this.jumpToSearchHit();
+  }
+
+  searchPrev(): void {
+    if (this.searchHitRows.length === 0) {
+      return;
+    }
+    this.searchCur = (this.searchCur - 1 + this.searchHitRows.length) % this.searchHitRows.length;
+    this.jumpToSearchHit();
+  }
+
+  private jumpToSearchHit(): void {
+    if (this.searchCur < 0 || this.searchCur >= this.searchHitRows.length) {
+      return;
+    }
+    const gi = this.searchHitRows[this.searchCur];
+    // 用「当前」scrollMax 计算偏移（而非搜索快照 termHitSm），避免终端持续输出导致坐标系漂移；
+    // 居中偏移 rows/2 让命中行落在视口中间，确保肉眼可见。
+    const half = Math.floor(this.frame.rows / 2);
+    const off = Math.max(0, Math.min(this.frame.scrollMax, this.frame.scrollMax - gi + half));
+    if (off !== this.frame.viewOffset) {
+      testNapi.viewTerminal(this.activeTab.sessionId, off);
+    } else {
+      this.draw();
+    }
+  }
+
+  // ── 滚轮回看 ───────────────────────────────────────────────────────────
+  // 按像素滚动：dyPx>0 向下（向实时屏），<0 向上（向历史）；40ms 合流请求
+  // 本地设置回看视口（无远端往返，即时重绘）
+  setViewOffset(off: number): void {
+    const sm = this.activeTab.histSegs.length;
+    const target = Math.max(0, Math.min(sm, Math.round(off)));
+    if (target === this.frame.viewOffset) {
+      this.draw();
+      return;
+    }
+    this.frame.viewOffset = target;
+    this.termScrollY = target * this.cellH;
+    this.draw();
+  }
+
+  scrollByPixel(dyPx: number): void {
+    if (!this.isTerminalActive() || !this.activeTab.connected) {
+      return;
+    }
+    const sm = this.activeTab.histSegs.length;
+    if (sm <= 0) {
+      return;
+    }
+    // 像素位移折算行数；超出边界（顶部/底部）时转为回弹偏移，触发弹性衰减动画
+    const cur = this.frame.viewOffset;
+    const raw = cur - dyPx / this.cellH;
+    const clamped = Math.max(0, Math.min(sm, raw));
+    if (raw !== clamped) {
+      // 直接设置超界偏移（带阻尼），不累加，避免与衰减动画叠加产生抖动
+      this.overscrollY = Math.max(-60, Math.min(60, (raw - clamped) * this.cellH * 0.35));
+      this.startOverscrollAnim();
+    } else {
+      // 回到界内：清空回弹残影
+      this.overscrollY = 0;
+    }
+    this.setViewOffset(clamped);
+  }
+
+  // 启动回弹衰减动画（16ms/帧，指数衰减到 0）
+  private startOverscrollAnim(): void {
+    if (this.overscrollAnim >= 0) {
+      return;
+    }
+    this.overscrollAnim = setInterval((): void => {
+      this.overscrollY *= 0.82;
+      if (Math.abs(this.overscrollY) < 0.5) {
+        this.overscrollY = 0;
+        clearInterval(this.overscrollAnim);
+        this.overscrollAnim = -1;
+      }
+      this.draw();
+    }, 16);
+  }
+
+  // 透明 Scroll 的滚动回调：触摸拖动/触摸板/滚轮（系统携带方向）→ 本地回看。
+  // delta 放大 4 倍：原生步长约 3vp/事件（不足 1/6 行），放大后滚动接近终端惯例。
+  // 超出边界时产生回弹偏移（自绘弹性动画）
+  onTermAxisScroll(delta: number): void {
+    if (!this.isTerminalActive() || !this.activeTab.connected) {
+      return;
+    }
+    const sm = Math.max(this.frame.scrollMax, this.activeTab.histSegs.length);
+    if (sm <= 0) {
+      return;
+    }
+    const maxPx = sm * this.cellH;
+    const raw = this.termScrollY + delta * 4;
+    const clamped = Math.max(0, Math.min(maxPx, raw));
+    if (raw !== clamped) {
+      // 超界部分转化为回弹偏移（限幅 60vp，带阻尼），并启动衰减动画
+      this.overscrollY = Math.max(-60, Math.min(60, (raw - clamped) * 0.35));
+      this.startOverscrollAnim();
+    } else {
+      this.overscrollY = 0;
+    }
+    this.termScrollY = clamped;
+    this.setViewOffset(this.termScrollY / this.cellH);
+  }
+
+  // 定位到指定回看 offset（键盘滚动等，clamp 到合法范围）
+  private scrollToOffset(off: number): void {
+    this.setViewOffset(off);
+  }
+
+  // 轴事件（鼠标滚轮 / 触摸板）→ 本地回看，方向对齐目录树 List：
+  // 滚轮向后 / 触摸板下滑 → 看新输出（viewOffset 减小）；向前 / 上滑 → 看旧历史（增大）。
+  // 滚轮按"格数 × 3 行"折算（终端惯例），触摸板 1:1 跟手，保证丝滑。
+  onTermAxisEvent(event: AxisEvent): void {
+    if (!this.isTerminalActive() || !this.activeTab.connected) {
+      return;
+    }
+    const sm = this.activeTab.histSegs.length;
+    if (sm <= 0) {
+      return;
+    }
+    const axis = event.getVerticalAxisValue();
+    const step = event.scrollStep;
+    let dyPx: number;
+    if (step !== undefined && step !== null && step > 0) {
+      // 鼠标滚轮：axis 为像素位移，step 为每格像素。一格滚 1 行（系统常把 1 格
+      // 上报为多个 step，×1 后一格约 3 行，手感适中，避免过快冲顶/冲底）
+      dyPx = (axis / step) * this.cellH;
+    } else {
+      // 触摸板：axis 即像素位移，1:1 跟手
+      dyPx = axis;
+    }
+    this.scrollByPixel(dyPx);
+  }
+
+  termTouch(e: TouchEvent): void {
+    if (!this.isTerminalActive() || !this.activeTab.connected || e.touches.length === 0) {
+      return;
+    }
+    if (e.touches.length > 1) {
+      // 双指滚动中：不参与划选
+      return;
+    }
+    const t = e.touches[0];
+    const x = t.x;
+    const y = t.y;
+    const col = Math.max(0, Math.min(this.frame.cols - 1,
+      Math.floor((x - TERM_PAD_L) / this.cellW)));
+    const row = Math.max(0, Math.min(this.frame.rows - 1,
+      Math.floor((y - TERM_PAD_T) / this.cellH)));
+    if (e.type === TouchType.Down) {
+      this.getUIContext().getFocusController().requestFocus('terminal_area');
+      // 双击选词（350ms 内、命中格相邻）
+      const now = Date.now();
+      if (now - this.lastTapTime < 350
+        && Math.abs(row - this.lastTapRow) <= 1 && Math.abs(col - this.lastTapCol) <= 2) {
+        this.lastTapTime = 0;
+        this.selStartRow = -1;
+        this.selEndRow = -1;
+        this.selectWord(row, col);
+        return;
+      }
+      this.lastTapTime = now;
+      this.lastTapRow = row;
+      this.lastTapCol = col;
+      // 单击：清除旧选区并开始新的潜在划选
+      this.selStartRow = row;
+      this.selStartCol = col;
+      this.selEndRow = row;
+      this.selEndCol = col;
+      this.selMoved = false;
+      this.draw();
+    } else if (e.type === TouchType.Move) {
+      // 原生 Scroll 滚动接管中（大幅拖动=滚动）：不参与划选
+      if (this.nativeScrolling) {
+        return;
+      }
+      if (this.selStartRow < 0) {
+        return;
+      }
+      if (row !== this.selEndRow || col !== this.selEndCol) {
+        if (row !== this.selStartRow || col !== this.selStartCol) {
+          this.selMoved = true;
+        }
+        this.selEndRow = row;
+        this.selEndCol = col;
+        this.draw();
+      }
+    } else if (e.type === TouchType.Up || e.type === TouchType.Cancel) {
+      if (this.nativeScrolling) {
+        return;
+      }
+      if (this.selMoved && this.hasActiveSelection()) {
+        this.copySelection();
+      } else if (!this.selMoved) {
+        // 纯单击：清除选区
+        this.selStartRow = -1;
+        this.selStartCol = -1;
+        this.selEndRow = -1;
+        this.selEndCol = -1;
+        this.draw();
+      }
+      this.selMoved = false;
     }
   }
 
@@ -968,26 +2740,22 @@ struct Index {
 
   encodeKey(e: KeyEvent): Uint8Array {
     const kc = e.keyCode;
-    // Ctrl 组合：Ctrl+A-Z → 控制码 1-26
     if (this.ctrlDown) {
       if (kc >= KeyCode.KEYCODE_A && kc <= KeyCode.KEYCODE_Z) {
         return new Uint8Array([kc - KeyCode.KEYCODE_A + 1]);
       }
       return new Uint8Array([]);
     }
-    // 数字键 0-9（shift 上档标点）
     if (kc >= KeyCode.KEYCODE_0 && kc <= KeyCode.KEYCODE_9) {
       const lower = '0123456789';
       const upper = ')!@#$%^&*(';
       const idx = kc - KeyCode.KEYCODE_0;
       return this.strBytes(this.shiftDown ? upper.charAt(idx) : lower.charAt(idx));
     }
-    // 字母键 A-Z
     if (kc >= KeyCode.KEYCODE_A && kc <= KeyCode.KEYCODE_Z) {
       const base = String.fromCharCode(97 + (kc - KeyCode.KEYCODE_A));
       return this.strBytes(this.shiftDown ? base.toUpperCase() : base);
     }
-    // 标点与特殊键
     switch (kc) {
       case KeyCode.KEYCODE_SPACE:
         return new Uint8Array([32]);
@@ -1052,257 +2820,81 @@ struct Index {
   }
 
   onKey(e: KeyEvent): void {
-    hilog.info(DOMAIN, 'meatcore', 'key type=%{public}d code=%{public}d text=%{public}s ctrl=%{public}d shift=%{public}d',
-      e.type, e.keyCode, e.keyText, this.ctrlDown ? 1 : 0, this.shiftDown ? 1 : 0);
+    if (e.type === KeyType.Down && this.hasActiveSelection()) {
+      // 任意按键清除划选（对齐 meatshell）
+      this.clearSelection();
+    }
     if (e.keyCode === KeyCode.KEYCODE_CTRL_LEFT || e.keyCode === KeyCode.KEYCODE_CTRL_RIGHT) {
       this.ctrlDown = (e.type === KeyType.Down);
       this.lastCtrlTime = Date.now();
       return;
+    }
+    if (e.type === KeyType.Down && this.isTerminalActive() && this.activeTab.connected) {
+      // Ctrl+F → 打开顶部搜索栏（搜索已打印日志）
+      if (this.ctrlDown && e.keyCode === KeyCode.KEYCODE_F) {
+        this.openSearchBar();
+        return;
+      }
+      // Ctrl+V / Shift+Insert → 粘贴剪贴板到终端（对齐 meatshell）
+      if ((this.ctrlDown && e.keyCode === KeyCode.KEYCODE_V)
+        || (this.shiftDown && e.keyCode === KeyCode.KEYCODE_INSERT)) {
+        this.pasteToTerminal();
+        return;
+      }
     }
     if (e.keyCode === KeyCode.KEYCODE_SHIFT_LEFT || e.keyCode === KeyCode.KEYCODE_SHIFT_RIGHT) {
       this.shiftDown = (e.type === KeyType.Down);
       this.lastShiftTime = Date.now();
       return;
     }
-    if (e.type !== KeyType.Down || !this.connected) {
+    // Shift+PageUp/PageDown 翻页、Shift+↑/↓ 按行 → 终端回看滚动（不发往 shell）。
+    // 触摸板轴事件无方向信息（scrollStep 恒正）时的键盘回看通道
+    if (e.type === KeyType.Down && this.shiftDown && this.isTerminalActive()
+      && this.activeTab.connected && this.frame.scrollMax > 0) {
+      if (e.keyCode === KeyCode.KEYCODE_PAGE_UP) {
+        this.scrollToOffset(this.frame.viewOffset + this.frame.rows);
+        return;
+      }
+      if (e.keyCode === KeyCode.KEYCODE_PAGE_DOWN) {
+        this.scrollToOffset(this.frame.viewOffset - this.frame.rows);
+        return;
+      }
+      if (e.keyCode === KeyCode.KEYCODE_DPAD_UP) {
+        this.scrollToOffset(this.frame.viewOffset + 3);
+        return;
+      }
+      if (e.keyCode === KeyCode.KEYCODE_DPAD_DOWN) {
+        this.scrollToOffset(this.frame.viewOffset - 3);
+        return;
+      }
+    }
+    if (e.type !== KeyType.Down || !this.isTerminalActive() || !this.activeTab.connected) {
       return;
     }
     const bytes = this.encodeKey(e);
-    hilog.info(DOMAIN, 'meatcore', 'key code=%{public}d bytes=%{public}d', e.keyCode, bytes.length);
     if (bytes.length > 0) {
-      testNapi.writeInput(this.sessionId, bytes);
+      this.sendTermBytes(bytes);
     }
-  }
-
-  connect(): void {
-    if (this.connected) {
-      return;
-    }
-    this.sessionId = Date.now() % 1000000;
-    this.frame = new ScreenFrame();
-    this.status = '连接中...';
-    this.tabName = this.user + '@' + this.host;
-    const rc = testNapi.createSession(this.sessionId, this.host, parseInt(this.port), this.user, this.password);
-    hilog.info(DOMAIN, 'meatcore', 'createSession rc=%{public}d', rc);
-  }
-
-  disconnect(): void {
-    if (!this.connected) {
-      return;
-    }
-    testNapi.disconnect(this.sessionId);
-    this.monitoring = false;
-    if (this.monitorTimer !== -1) {
-      clearInterval(this.monitorTimer);
-      this.monitorTimer = -1;
-    }
-    this.status = '断开中...';
   }
 
   onTerminalResize(): void {
-    if (!this.connected) {
+    if (!this.isTerminalActive() || !this.activeTab.connected) {
       return;
     }
-    const cols = Math.max(20, Math.floor((this.canvasW - 8) / this.cellW));
-    const rows = Math.max(8, Math.floor((this.canvasH - 4) / this.cellH));
+    const cols = Math.max(20, Math.floor((this.canvasW - TERM_PAD_L * 2) / this.cellW));
+    const rows = Math.max(8, Math.floor((this.canvasH - TERM_PAD_T) / this.cellH));
     const now = Date.now();
     if (now - this.lastResize < 300) {
       return;
     }
     this.lastResize = now;
-    testNapi.resizeTerminal(this.sessionId, cols, rows);
+    testNapi.resizeTerminal(this.activeTab.sessionId, cols, rows);
   }
 
-  // ── 三栏区域：左会话栏 / 中终端+SFTP / 右监控 ──────────────────────────
-
-  // 左栏：快速连接 + 会话列表
-  @Builder
-  sidebar() {
-    Column() {
-      Row() {
-        Text('快速连接')
-          .fontSize(15)
-          .fontColor(COL_FG)
-          .layoutWeight(1)
-        Text('<')
-          .fontSize(14)
-          .fontColor(COL_FG_DIM)
-      }
-      .width('100%')
-      .padding(12)
-
-      Button('＋ 新建会话')
-        .width('90%')
-        .height(36)
-        .fontSize(14)
-        .backgroundColor(COL_ACCENT)
-        .fontColor(Color.White)
-        .onClick((): void => {
-          this.showConnectDialog = true;
-        })
-
-      TextInput({ placeholder: '按名称或主机搜索...' })
-        .width('90%')
-        .height(34)
-        .margin({ top: 8 })
-        .backgroundColor(COL_PANEL)
-        .fontColor(COL_FG)
-        .focusable(false)
-
-      Scroll() {
-        Column() {
-          this.sessionGroup('我的服务器')
-        }
-        .width('100%')
-        .padding(8)
-        .alignItems(HorizontalAlign.Start)
-      }
-      .layoutWeight(1)
-      .width('100%')
-    }
-    .width(200)
-    .height('100%')
-    .backgroundColor(COL_SIDEBAR)
-  }
-
-  @Builder
-  sessionGroup(group: string) {
-    Column() {
-      Text(group)
-        .fontSize(12)
-        .fontColor(COL_FG_DIM)
-        .width('100%')
-        .padding({ left: 8, top: 10, bottom: 4 })
-      if (this.sessions.filter((s: SessionItem): boolean => s.group === group).length === 0) {
-        Text('暂无会话，连接后自动保存')
-          .fontSize(12)
-          .fontColor(COL_FG_DIM)
-          .width('100%')
-          .padding({ left: 12, top: 6 })
-      }
-      ForEach(this.sessions.filter((s: SessionItem): boolean => s.group === group), (item: SessionItem) => {
-        Row() {
-          Text('▸')
-            .fontSize(12)
-            .fontColor(COL_FG_DIM)
-          Text(item.name)
-            .fontSize(13)
-            .fontColor(COL_FG)
-            .layoutWeight(1)
-            .margin({ left: 6 })
-        }
-        .width('100%')
-        .height(30)
-        .padding({ left: 12, right: 8 })
-        .onClick((): void => {
-          this.fillFromSession(item);
-        })
-        .gesture(LongPressGesture()
-          .onAction((): void => {
-            this.deleteSession(item);
-            hilog.info(DOMAIN, 'meatcore', 'deleted session %{public}s', item.host);
-          }))
-      }, (item: SessionItem): string => item.name + item.host + item.port)
-    }
-    .width('100%')
-  }
-
-  // ── 文件管理（SFTP）：meatshell 风格 顶栏 + 路径工具栏 + 左右分栏 ──
-
-  // 顶部操作栏：快捷下拉 | 命令输入框 | 折叠箭头 | 所有会话下拉 | 发送
-  @Builder
-  topBar() {
-    Row() {
-      // 快捷下拉
-      Text('快捷 ▾')
-        .fontSize(13)
-        .fontColor(COL_FG)
-        .padding({ left: 12, right: 12 })
-        .height(32)
-        .borderRadius(6)
-        .backgroundColor(COL_PANEL)
-        .hoverEffect(HoverEffect.None)
-        .bindMenu(this.quickMenu, { placement: Placement.BottomLeft })
-      // 命令输入框（回车发送）
-      TextInput({ text: this.cmdInput, placeholder: '输入命令，回车发送' })
-        .layoutWeight(1)
-        .height(34)
-        .margin({ left: 8 })
-        .backgroundColor(COL_PANEL)
-        .fontColor(COL_FG)
-        .placeholderColor(COL_FG_DIM)
-        .caretColor(COL_ACCENT)
-        .onChange((v: string): void => {
-          this.cmdInput = v;
-        })
-        .onSubmit((enterKey: EnterKeyType, event: SubmitEvent): void => {
-          this.sendCommand();
-        })
-        .onFocus((): void => {
-          this.cmdFocused = true;
-        })
-        .onBlur((): void => {
-          this.cmdFocused = false;
-        })
-      // 折叠/展开终端面板
-      Text(this.showTerminal ? '⌄' : '^')
-        .fontSize(16)
-        .fontColor(COL_FG_DIM)
-        .width(32)
-        .textAlign(TextAlign.Center)
-        .hoverEffect(HoverEffect.None)
-        .onClick((): void => {
-          this.toggleTerminal();
-        })
-      // 所有会话下拉
-      Text('所有会话 ▾')
-        .fontSize(13)
-        .fontColor(COL_FG)
-        .padding({ left: 10, right: 10 })
-        .height(32)
-        .borderRadius(6)
-        .backgroundColor(COL_PANEL)
-        .margin({ left: 4 })
-        .hoverEffect(HoverEffect.None)
-        .bindMenu(this.sessionsMenu, { placement: Placement.BottomRight })
-      // 发送按钮
-      Button('发送')
-        .height(32)
-        .fontSize(13)
-        .backgroundColor(COL_ACCENT)
-        .fontColor(Color.White)
-        .margin({ left: 8 })
-        .onClick((): void => {
-          this.sendCommand();
-        })
-    }
-    .width('100%')
-    .height(46)
-    .padding({ left: 10, right: 10 })
-    .backgroundColor(COL_SIDEBAR)
-    .alignItems(VerticalAlign.Center)
-    .border({ width: { bottom: 1 }, color: COL_BORDER })
-  }
-
-  // 终端面板（顶栏 ^ 控制显示）
+  // ── UI Builders：终端工作区（终端 + SFTP 双栏）──────────────────────────
   @Builder
   terminalPanel() {
     Column() {
-      Row() {
-        Text('终端')
-          .fontSize(11)
-          .fontColor(COL_FG_DIM)
-        Blank()
-        Text(this.status)
-          .fontSize(11)
-          .fontColor(COL_FG_DIM)
-          .margin({ right: 8 })
-      }
-      .width('100%')
-      .height(22)
-      .padding({ left: 10 })
-      .backgroundColor(COL_PANEL)
-      .alignItems(VerticalAlign.Center)
       Stack() {
         Canvas(this.context)
           .width('100%')
@@ -1310,80 +2902,179 @@ struct Index {
           .backgroundColor(COL_BG)
           .onReady((): void => {
             this.cellW = this.context.measureText('M').width;
-            this.cellH = 20;
+            this.cellH = 21;
             this.draw();
           })
-          .onAreaChange((oldValue: Area, newValue: Area): void => {
-            this.canvasW = newValue.width as number;
-            this.canvasH = newValue.height as number;
+          .onAreaChange((_o: Area, n: Area): void => {
+            this.canvasW = n.width as number;
+            this.canvasH = n.height as number;
             this.draw();
             this.onTerminalResize();
           })
-        // 透明键盘接收层：Text 是官方支持焦点控制的组件，能可靠触发 onKeyPreIme
+        // 透明键盘接收层 + 划选手势层
         Text('')
           .width('100%')
           .height('100%')
           .focusable(true)
           .defaultFocus(true)
           .id('terminal_area')
+          .onTouch((e: TouchEvent): void => {
+            this.termTouch(e);
+          })
+          .onMouse((e: MouseEvent): void => {
+            // 鼠标右键 → 终端上下文菜单（复制选区/粘贴，对齐 meatshell 右键菜单）
+            if (e.button === MouseButton.Right && e.action === MouseAction.Press) {
+              this.menuOpenedAt = Date.now();
+              this.setMenuPos(e.windowX, e.windowY);
+              this.showTermMenu = true;
+            }
+          })
+          .gesture(LongPressGesture({ duration: 400 })
+            .onAction((g: GestureEvent): void => {
+              // 长按终端 → 上下文菜单（对齐 meatshell 右键菜单：复制/粘贴）
+              this.menuOpenedAt = Date.now();
+              const p = this.gestureWindowPos(g);
+              this.setMenuPos(p[0], p[1]);
+              this.showTermMenu = true;
+            }))
+          .gesture(PanGesture({ fingers: 2, direction: PanDirection.Vertical, distance: 8 })
+            .onActionStart((_e: GestureEvent): void => {
+              this.scrollPanLast = 0;
+            })
+            .onActionUpdate((e: GestureEvent): void => {
+              // 双指上滑 → 翻看历史；下滑 → 回到新输出
+              this.scrollByPixel(-(e.offsetY - this.scrollPanLast));
+              this.scrollPanLast = e.offsetY;
+            }))
           .onKeyPreIme((e: KeyEvent): boolean => {
             this.onKey(e);
             return true;
           })
+          .onAxisEvent((event: AxisEvent): void => {
+            // 鼠标滚轮 / 触摸板轴事件 → 本地回看（对齐目录树 List 滚动手感）
+            this.onTermAxisEvent(event);
+          })
+        // 顶部内联搜索栏（Ctrl+F 弹出）：搜索已打印日志，回车跳下一个
+        if (this.showSearchBar) {
+          Row({ space: 6 }) {
+            TextInput({ text: this.searchTerm, placeholder: '搜索已打印日志' })
+              .id('term_search_input')
+              .layoutWeight(1)
+              .height(34)
+              .fontSize(14)
+              .fontColor(COL_FG)
+              .backgroundColor('#1b1d23')
+              .placeholderColor(COL_FG_DIM)
+              .defaultFocus(true)
+              .onChange((v: string): void => {
+                this.onSearchInput(v);
+              })
+              .onSubmit((_k: EnterKeyType, _e: SubmitEvent): void => {
+                this.searchNext();
+              })
+              .onKeyEvent((e: KeyEvent): void => {
+                if (e.type === KeyType.Down && e.keyCode === KeyCode.KEYCODE_ESCAPE) {
+                  this.closeSearchBar();
+                }
+              })
+            Text(this.searchHitRows.length > 0
+              ? (this.searchCur + 1) + '/' + this.searchHitRows.length
+              : (this.searchTerm.length > 0 ? '0/0' : ''))
+              .fontSize(13)
+              .fontColor(COL_FG_DIM)
+            Text('↑')
+              .fontSize(16)
+              .fontColor(COL_FG)
+              .width(28)
+              .height(28)
+              .textAlign(TextAlign.Center)
+              .borderRadius(4)
+              .backgroundColor('#30333c')
+              .onClick((): void => {
+                this.searchPrev();
+              })
+            Text('↓')
+              .fontSize(16)
+              .fontColor(COL_FG)
+              .width(28)
+              .height(28)
+              .textAlign(TextAlign.Center)
+              .borderRadius(4)
+              .backgroundColor('#30333c')
+              .onClick((): void => {
+                this.searchNext();
+              })
+            Text('×')
+              .fontSize(16)
+              .fontColor(COL_FG)
+              .width(28)
+              .height(28)
+              .textAlign(TextAlign.Center)
+              .borderRadius(4)
+              .backgroundColor('#30333c')
+              .onClick((): void => {
+                this.closeSearchBar();
+              })
+          }
+          .width('100%')
+          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+          .backgroundColor('#1e2026')
+          .border({ width: { bottom: 1 }, color: COL_BORDER })
+          .position({ x: 0, y: 0 })
+        }
+        // cd 目录补全弹窗（跟随终端光标位置）
+        if (this.cdPopupOpen) {
+          this.cdPopup()
+        }
       }
       .width('100%')
       .layoutWeight(1)
     }
     .width('100%')
-    .height('36%')
+    .height(this.terminalHeightPct + '%')
     .backgroundColor(COL_BG)
     .border({ width: { bottom: 1 }, color: COL_BORDER })
   }
 
-  // 路径与工具栏：Files/Tunnels 标签 + 路径 + 工具按钮组
   @Builder
   pathToolbar() {
     Row() {
       Text('Files')
-        .fontSize(13)
-        .fontColor(this.activeTab === 0 ? Color.White : COL_FG_DIM)
+        .fontSize(FS_MD)
+        .fontColor(this.fileTab === 0 ? Color.White : COL_FG_DIM)
         .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-        .borderRadius(6)
-        .backgroundColor(this.activeTab === 0 ? COL_ACCENT : Color.Transparent)
+        .borderRadius(RADIUS_SM)
+        .backgroundColor(this.fileTab === 0 ? COL_ACCENT : Color.Transparent)
         .hoverEffect(HoverEffect.None)
         .onClick((): void => {
-          this.activeTab = 0;
+          this.fileTab = 0;
         })
       Text('Tunnels')
-        .fontSize(13)
-        .fontColor(this.activeTab === 1 ? Color.White : COL_FG_DIM)
+        .fontSize(FS_MD)
+        .fontColor(this.fileTab === 1 ? Color.White : COL_FG_DIM)
         .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-        .borderRadius(6)
-        .backgroundColor(this.activeTab === 1 ? COL_ACCENT : Color.Transparent)
+        .borderRadius(RADIUS_SM)
+        .backgroundColor(this.fileTab === 1 ? COL_ACCENT : Color.Transparent)
         .margin({ left: 6 })
         .hoverEffect(HoverEffect.None)
         .onClick((): void => {
-          this.activeTab = 1;
+          this.fileTab = 1;
         })
-      // 路径面包屑
       Text(this.sftpPath)
-        .fontSize(12)
+        .fontSize(FS_SM)
         .fontColor(COL_FG)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
         .margin({ left: 10 })
-      // 复制
-      Text('⧉')
+      SymbolGlyph($r('sys.symbol.plus_square_on_square'))
         .fontSize(15)
-        .fontColor(COL_FG_DIM)
+        .fontColor([COL_FG_DIM])
         .width(30)
-        .textAlign(TextAlign.Center)
         .hoverEffect(HoverEffect.None)
         .onClick((): void => {
           this.copySelected();
         })
-      // 粘贴
       Text('📋')
         .fontSize(14)
         .fontColor(COL_FG_DIM)
@@ -1393,7 +3084,6 @@ struct Index {
         .onClick((): void => {
           this.pasteAction();
         })
-      // 返回上一级
       Text('↑')
         .fontSize(15)
         .fontColor(COL_FG_DIM)
@@ -1403,35 +3093,45 @@ struct Index {
         .onClick((): void => {
           this.sftpGoUp();
         })
-      // 上传（主色调按钮）
       Button('上传')
         .height(28)
-        .fontSize(12)
+        .fontSize(FS_SM)
         .backgroundColor(COL_ACCENT)
         .fontColor(Color.White)
         .margin({ left: 2 })
         .onClick((): void => {
           this.uploadAction();
         })
-      // 刷新
-      Text('⟳')
-        .fontSize(15)
-        .fontColor(COL_FG_DIM)
-        .width(30)
-        .textAlign(TextAlign.Center)
-        .margin({ left: 2 })
-        .hoverEffect(HoverEffect.None)
+      Button('记录')
+        .height(28)
+        .fontSize(FS_SM)
+        .backgroundColor(COL_PANEL)
+        .fontColor(COL_FG)
+        .border({ width: 1, color: COL_BORDER })
+        .margin({ left: 4 })
+        .onClick((): void => {
+          this.openTransfers();
+        })
+      Button('刷新')
+        .height(28)
+        .fontSize(FS_SM)
+        .backgroundColor(COL_PANEL)
+        .fontColor(COL_FG)
+        .border({ width: 1, color: COL_BORDER })
+        .margin({ left: 4 })
         .onClick((): void => {
           this.sftpList();
         })
-      // 更多操作
-      Text('▾')
-        .fontSize(15)
-        .fontColor(COL_FG_DIM)
-        .width(30)
-        .textAlign(TextAlign.Center)
-        .hoverEffect(HoverEffect.None)
-        .bindMenu(this.moreMenu, { placement: Placement.BottomRight })
+      Button('新建')
+        .height(28)
+        .fontSize(FS_SM)
+        .backgroundColor(COL_PANEL)
+        .fontColor(COL_FG)
+        .border({ width: 1, color: COL_BORDER })
+        .margin({ left: 4 })
+        .onClick((e: ClickEvent): void => {
+          this.openBlankMenu(e.windowX, e.windowY);
+        })
     }
     .width('100%')
     .height(40)
@@ -1441,18 +3141,17 @@ struct Index {
     .border({ width: { bottom: 1 }, color: COL_BORDER })
   }
 
-  // 左侧目录树
   @Builder
   treePanel() {
     Column() {
       Text('目录树')
-        .fontSize(12)
+        .fontSize(FS_SM)
         .fontColor(COL_FG_DIM)
         .width('100%')
         .padding({ left: 12, top: 8, bottom: 6 })
       if (this.sftpTreeNodes.length === 0) {
-        Text(this.connected ? '加载中...' : '连接后自动加载')
-          .fontSize(12)
+        Text(this.isTerminalActive() && this.activeTab.connected ? '加载中...' : '连接后自动加载')
+          .fontSize(FS_SM)
           .fontColor(COL_FG_DIM)
           .padding({ left: 12, top: 6 })
       } else {
@@ -1460,17 +3159,22 @@ struct Index {
           ForEach(this.sftpTreeNodes, (node: SftpTreeNode) => {
             ListItem() {
               Row() {
-                // 层级缩进
                 Row().width(node.depth * 16)
-                Text(node.hasChildren ? (node.expanded ? '▼' : '▶') : '·')
-                  .fontSize(10)
-                  .fontColor(COL_ACCENT)
-                  .width(14)
-                Text('📁')
+                // 根目录 / 不显示折叠三角（对齐用户要求），有子目录时用原生 chevron
+                if (node.path !== '/' && node.hasChildren) {
+                  SymbolGlyph(node.expanded ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+                    .fontSize(11)
+                    .fontColor([COL_ACCENT])
+                    .width(14)
+                } else {
+                  Row().width(14)
+                }
+                SymbolGlyph($r('sys.symbol.folder'))
                   .fontSize(12)
+                  .fontColor(['#e2c08d'])
                   .margin({ left: 2, right: 6 })
                 Text(node.name)
-                  .fontSize(12)
+                  .fontSize(FS_SM)
                   .fontColor(node.path === this.sftpPath ? Color.White : COL_FG)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1479,22 +3183,17 @@ struct Index {
               .width('100%')
               .height(28)
               .padding({ left: 6, right: 6 })
-              .borderRadius(4)
+              .borderRadius(RADIUS_SM)
               .backgroundColor(node.path === this.sftpPath
-                ? '#5c6bc033'
+                ? '#4a90e233'
                 : (this.hoveredTree === node.path ? COL_PANEL : Color.Transparent))
               .hoverEffect(HoverEffect.None)
               .onHover((isHover: boolean): void => {
                 this.hoveredTree = isHover ? node.path : '';
               })
-              .gesture(TapGesture({ count: 1 })
-                .onAction((): void => {
-                  this.sftpTreeClick(node);
-                }))
-              .gesture(TapGesture({ count: 2 })
-                .onAction((): void => {
-                  this.sftpTreeGoto(node.path);
-                }))
+              .onClick((): void => {
+                this.sftpTreeClick(node);
+              })
             }
           }, (node: SftpTreeNode): string => node.path)
         }
@@ -1502,7 +3201,6 @@ struct Index {
         .width('100%')
         .scrollBar(BarState.Off)
       }
-      // 底部当前绝对路径
       Row() {
         Text(this.sftpPath)
           .fontSize(11)
@@ -1518,19 +3216,122 @@ struct Index {
       .border({ width: { top: 1 }, color: COL_BORDER })
       .alignItems(VerticalAlign.Center)
     }
-    .width(240)
+    .width(this.sftpTreeWidth)
     .height('100%')
-    .backgroundColor('#222226')
+    .backgroundColor(T_BG_ROOT)
     .border({ width: { right: 1 }, color: COL_BORDER })
   }
 
-  // 右侧文件列表
   @Builder
   filePanel() {
     Column() {
-      if (this.activeTab === 0) {
-        // ── Files ──
-        // 表头：全选 + 名称 / 大小 / 修改时间
+      if (this.fileTab === 0) {
+        if (this.uploading) {
+          // 上传进度条：文件名 + 百分比 + 取消
+          Row() {
+            Text('⇪')
+              .fontSize(14)
+              .fontColor(COL_ACCENT)
+              .width(26)
+            Column() {
+              Text(this.uploadName)
+                .fontSize(FS_XS)
+                .fontColor(COL_FG)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+              Row() {
+                Progress({ value: this.uploadTotal > 0 ? this.uploadDone : 0,
+                  total: this.uploadTotal > 0 ? this.uploadTotal : 100,
+                  type: ProgressType.Linear })
+                  .width('100%')
+                  .layoutWeight(1)
+                  .color(COL_ACCENT)
+                Text(this.uploadTotal > 0
+                  ? Math.floor(this.uploadDone * 100 / this.uploadTotal) + '%'
+                  : this.sftpFmtSize(this.uploadDone))
+                  .fontSize(FS_XS)
+                  .fontColor(COL_FG_DIM)
+                  .width(44)
+                  .textAlign(TextAlign.End)
+                  .margin({ left: 6 })
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+            Button('取消')
+              .height(24)
+              .fontSize(FS_XS)
+              .backgroundColor(COL_PANEL)
+              .fontColor(COL_RED)
+              .border({ width: 1, color: COL_BORDER })
+              .margin({ left: 6 })
+              .onClick((): void => {
+                this.cancelUpload();
+              })
+          }
+          .width('100%')
+          .height(44)
+          .padding({ left: 6, right: 6 })
+          .backgroundColor(COL_PANEL)
+          .border({ width: { bottom: 1 }, color: COL_BORDER })
+          .alignItems(VerticalAlign.Center)
+        }
+        if (this.downloading) {
+          // 下载进度条：文件名 + 百分比 + 取消
+          Row() {
+            Text('⇣')
+              .fontSize(14)
+              .fontColor(COL_GREEN)
+              .width(26)
+            Column() {
+              Text(this.downloadName)
+                .fontSize(FS_XS)
+                .fontColor(COL_FG)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+              Row() {
+                Progress({ value: this.downloadTotal > 0 ? this.downloadDone : 0,
+                  total: this.downloadTotal > 0 ? this.downloadTotal : 100,
+                  type: ProgressType.Linear })
+                  .width('100%')
+                  .layoutWeight(1)
+                  .color(COL_GREEN)
+                Text(this.downloadTotal > 0
+                  ? Math.floor(this.downloadDone * 100 / this.downloadTotal) + '%'
+                  : this.sftpFmtSize(this.downloadDone))
+                  .fontSize(FS_XS)
+                  .fontColor(COL_FG_DIM)
+                  .width(44)
+                  .textAlign(TextAlign.End)
+                  .margin({ left: 6 })
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+            Button('取消')
+              .height(24)
+              .fontSize(FS_XS)
+              .backgroundColor(COL_PANEL)
+              .fontColor(COL_RED)
+              .border({ width: 1, color: COL_BORDER })
+              .margin({ left: 6 })
+              .onClick((): void => {
+                this.cancelDownload();
+              })
+          }
+          .width('100%')
+          .height(44)
+          .padding({ left: 6, right: 6 })
+          .backgroundColor(COL_PANEL)
+          .border({ width: { bottom: 1 }, color: COL_BORDER })
+          .alignItems(VerticalAlign.Center)
+        }
         Row() {
           Text(this.selectedNames.length === this.sftpEntries.length && this.sftpEntries.length > 0 ? '☑' : '☐')
             .fontSize(14)
@@ -1541,16 +3342,16 @@ struct Index {
               this.toggleSelectAll();
             })
           Text('名称')
-            .fontSize(12)
+            .fontSize(FS_SM)
             .fontColor(COL_FG_DIM)
             .layoutWeight(1)
           Text('大小')
-            .fontSize(12)
+            .fontSize(FS_SM)
             .fontColor(COL_FG_DIM)
             .width(70)
             .textAlign(TextAlign.End)
           Text('修改时间')
-            .fontSize(12)
+            .fontSize(FS_SM)
             .fontColor(COL_FG_DIM)
             .width(130)
             .textAlign(TextAlign.End)
@@ -1558,14 +3359,14 @@ struct Index {
         .width('100%')
         .height(32)
         .padding({ left: 10, right: 12 })
-        .backgroundColor('#2a2a2e')
+        .backgroundColor(T_BG_PANEL)
         .alignItems(VerticalAlign.Center)
         .border({ width: { bottom: 1 }, color: COL_BORDER })
 
         if (this.sftpEntries.length === 0 && !this.sftpLoading) {
           Column() {
-            Text(this.connected ? '目录为空或加载失败' : '连接后自动加载文件')
-              .fontSize(13)
+            Text(this.isTerminalActive() && this.activeTab.connected ? '目录为空或加载失败' : '连接后自动加载文件')
+              .fontSize(FS_MD)
               .fontColor(COL_FG_DIM)
           }
           .layoutWeight(1)
@@ -1580,22 +3381,25 @@ struct Index {
                     .fontSize(14)
                     .fontColor(COL_ACCENT)
                     .width(26)
-                  Text(e.isDir ? '📁' : '📄')
-                    .fontSize(13)
+                  SymbolGlyph(e.isDir ? $r('sys.symbol.folder') : $r('sys.symbol.doc_text'))
+                    .fontSize(FS_MD)
+                    .fontColor([this.entryIconColor(e)])
                     .margin({ right: 8 })
                   Text(e.name)
-                    .fontSize(13)
-                    .fontColor(this.selectedNames.indexOf(e.name) >= 0 ? Color.White : COL_FG)
+                    .fontSize(FS_MD)
+                    .fontColor(this.selectedNames.indexOf(e.name) >= 0 || this.fileMenuEntry?.name === e.name
+                      ? Color.White
+                      : COL_FG)
                     .layoutWeight(1)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                   Text(e.isDir ? '-' : this.sftpFmtSize(e.size))
-                    .fontSize(12)
+                    .fontSize(FS_SM)
                     .fontColor(COL_FG_DIM)
                     .width(70)
                     .textAlign(TextAlign.End)
                   Text(this.fmtFullTime(e.mtime))
-                    .fontSize(12)
+                    .fontSize(FS_SM)
                     .fontColor(COL_FG_DIM)
                     .width(130)
                     .textAlign(TextAlign.End)
@@ -1603,26 +3407,30 @@ struct Index {
                 .width('100%')
                 .height(34)
                 .padding({ left: 10, right: 12 })
-                .backgroundColor(this.selectedNames.indexOf(e.name) >= 0
-                  ? '#5c6bc02e'
+                .backgroundColor(this.selectedNames.indexOf(e.name) >= 0 || this.fileMenuEntry?.name === e.name
+                  ? '#4a90e22e'
                   : (this.hoveredName === e.name ? COL_PANEL : Color.Transparent))
                 .hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean): void => {
                   this.hoveredName = isHover ? e.name : '';
                 })
-                // 单击选中，双击进入文件夹/打开文件，长按删除
-                .gesture(TapGesture({ count: 1 })
-                  .onAction((): void => {
-                    this.toggleSelect(e.name);
-                  }))
-                .gesture(TapGesture({ count: 2 })
-                  .onAction((): void => {
-                    this.sftpOpenEntry(e);
-                  }))
-                .gesture(LongPressGesture()
-                  .onAction((): void => {
-                    this.sftpDelete(e);
-                    this.toggleSelect(e.name);
+                .onClick((): void => {
+                  // 单击选择 + 400ms 内再次点击同一行 = 双击（进入目录/下载文件）
+                  this.entryTap(e);
+                })
+                .onMouse((e2: MouseEvent): void => {
+                  // 鼠标右键 → 上下文菜单。兼容不同真机的事件序列差异（有的只在 Release
+                  // 上报有效坐标），Press/Release 均处理；重复触发仅重设菜单位置，幂等无害
+                  if (e2.button === MouseButton.Right &&
+                    (e2.action === MouseAction.Press || e2.action === MouseAction.Release)) {
+                    this.openFileMenu(e, e2.windowX, e2.windowY);
+                  }
+                })
+                .gesture(LongPressGesture({ duration: 400 })
+                  .onAction((g: GestureEvent): void => {
+                    // 触屏长按 = 右键等价 → 上下文菜单（400ms，比默认 500ms 更灵敏）
+                    const p = this.gestureWindowPos(g);
+                    this.openFileMenu(e, p[0], p[1]);
                   }))
               }
             }, (e: SftpEntry): string => e.name)
@@ -1632,10 +3440,9 @@ struct Index {
           .scrollBar(BarState.Off)
         }
       } else {
-        // ── Tunnels 占位 ──
         Column() {
-          Text('隧道功能开发中')
-            .fontSize(13)
+          Text('隧道功能开发中（Phase 4）')
+            .fontSize(FS_MD)
             .fontColor(COL_FG_DIM)
         }
         .layoutWeight(1)
@@ -1646,119 +3453,98 @@ struct Index {
     .layoutWeight(1)
     .height('100%')
     .backgroundColor(COL_BG)
-  }
-
-  // ── 下拉菜单 ─────────────────────────────────────────────────────────
-  @Builder
-  quickMenu() {
-    Menu() {
-      MenuItem({ content: '＋ 新建连接' })
-        .onClick((): void => {
-          this.showConnectDialog = true;
-        })
-      MenuItem({ content: '断开连接' })
-        .onClick((): void => {
-          this.disconnect();
-        })
-      MenuItem({ content: '系统监控' })
-        .onClick((): void => {
-          this.showMonitor = true;
-        })
-      MenuItem({ content: '刷新目录' })
-        .onClick((): void => {
-          this.sftpList();
-        })
-    }
-  }
-
-  @Builder
-  sessionsMenu() {
-    Menu() {
-      if (this.sessions.length === 0) {
-        MenuItem({ content: '暂无会话，连接后自动保存' })
-          .enabled(false)
+    .onMouse((e2: MouseEvent): void => {
+      // 文件栏空白处右键 → 目录级菜单（条目自身的右键已先设置 fileMenuEntry，此处跳过）
+      // 兼容只上报 Click 的真机：Press/Click 任一动作均处理
+      if (this.fileTab !== 0 || this.fileMenuEntry !== null) {
+        return;
       }
-      ForEach(this.sessions, (item: SessionItem) => {
-        MenuItem({ content: item.name + (this.tabName === item.name ? '  ●' : '') })
-          .onClick((): void => {
-            this.connectToSession(item);
-          })
-      }, (item: SessionItem): string => item.name + item.host + item.port)
-      MenuItem({ content: '＋ 新建会话' })
-        .onClick((): void => {
-          this.showConnectDialog = true;
-        })
-    }
+      if (e2.button === MouseButton.Right &&
+        (e2.action === MouseAction.Press || e2.action === MouseAction.Release)) {
+        this.openBlankMenu(e2.windowX, e2.windowY);
+      }
+    })
+    .gesture(LongPressGesture({ duration: 400 })
+      .onAction((g: GestureEvent): void => {
+        // 文件栏空白处长按 = 右键等价（条目手势优先，不会误触）
+        if (this.fileTab === 0 && this.fileMenuEntry === null) {
+          const p = this.gestureWindowPos(g);
+          this.openBlankMenu(p[0], p[1]);
+        }
+      }))
   }
 
-  @Builder
-  moreMenu() {
-    Menu() {
-      MenuItem({ content: '新建文件夹' })
-        .onClick((): void => {
-          this.sftpMkdirAction();
-        })
-      MenuItem({ content: this.selectedNames.length > 0
-        ? '删除选中 (' + this.selectedNames.length + ')'
-        : '删除选中' })
-        .onClick((): void => {
-          this.deleteSelected();
-        })
-    }
-  }
-
-  // 中间区：服务器标签页 + 终端（可折叠）+ 文件管理（新 SFTP UI）
   @Builder
   mainArea() {
     Column() {
-      // 服务器标签页：名称 + 状态灯（绿=已连接/红=未连接）+ x 关闭
-      Row() {
-        Row() {
-          Circle({ width: 8, height: 8 })
-            .fill(this.connected ? COL_GREEN : COL_RED)
-            .margin({ right: 8 })
-          Text(this.tabName.length > 0 ? this.tabName : '未连接')
-            .fontSize(13)
-            .fontColor(COL_FG)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          Text('✕')
-            .fontSize(14)
-            .fontColor(COL_FG_DIM)
-            .padding({ left: 8, right: 2 })
-            .onClick((): void => {
-              this.disconnect();
-            })
-        }
-        .width('auto')
-        .constraintSize({ maxWidth: '80%' })
-        .height(32)
-        .padding({ left: 12, right: 10 })
-        .backgroundColor('#2A2F3A')
-        .borderRadius({ topLeft: 8, topRight: 8 })
-        .alignItems(VerticalAlign.Center)
-        .margin({ left: 10, top: 6 })
-        Blank()
-        Text(this.status)
-          .fontSize(12)
-          .fontColor(COL_FG_DIM)
-          .margin({ right: 10 })
-      }
-      .width('100%')
-      .backgroundColor(COL_PANEL)
-
-      // 终端（顶栏 ^ 控制折叠/展开）
       if (this.showTerminal) {
         this.terminalPanel()
+        // 终端与 SFTP 区之间的水平可拖分隔条（上下箭头光标）
+        Row()
+          .width('100%')
+          .height(6)
+          .hoverEffect(HoverEffect.None)
+          .backgroundColor(this.termVDragHover ? '#4a90e255' : Color.Transparent)
+          .onHover((isHover: boolean): void => {
+            this.termVDragHover = isHover;
+            if (isHover) {
+              cursorControl.setCursor(pointer.PointerStyle.RESIZE_UP_DOWN);
+            } else {
+              cursorControl.restoreDefault();
+            }
+          })
+          .gesture(PanGesture({ direction: PanDirection.Vertical, distance: 4 })
+            .onActionStart((_e: GestureEvent): void => {
+              this.termHStart = this.terminalHeightPct;
+              cursorControl.setCursor(pointer.PointerStyle.RESIZE_UP_DOWN);
+            })
+            .onActionUpdate((e: GestureEvent): void => {
+              if (this.mainAreaH <= 0) {
+                return;
+              }
+              const pct = this.termHStart + e.offsetY / this.mainAreaH * 100;
+              this.terminalHeightPct = Math.min(75, Math.max(15, pct));
+            })
+            .onActionEnd((_e: GestureEvent): void => {
+              cursorControl.restoreDefault();
+            })
+            .onActionCancel((): void => {
+              cursorControl.restoreDefault();
+            }))
       }
-
-      // 文件管理（SFTP）：顶部操作栏 + 路径工具栏 + 左右分栏
       Column() {
-        this.topBar()
         this.pathToolbar()
         Row() {
           this.treePanel()
+          // 可拖动分隔条：横向拖动调整目录树宽度（对齐 meatshell 自由拖放）
+          Row()
+            .width(6)
+            .height('100%')
+            .hoverEffect(HoverEffect.None)
+            .backgroundColor(this.treeDragHover ? '#4a90e255' : Color.Transparent)
+            .onHover((isHover: boolean): void => {
+              this.treeDragHover = isHover;
+              // 鼠标悬停显示 Windows 风格左右箭头拖动光标
+              if (isHover) {
+                cursorControl.setCursor(pointer.PointerStyle.RESIZE_LEFT_RIGHT);
+              } else {
+                cursorControl.restoreDefault();
+              }
+            })
+            .gesture(PanGesture({ direction: PanDirection.Horizontal, distance: 4 })
+              .onActionStart((_e: GestureEvent): void => {
+                this.treeWidthStart = this.sftpTreeWidth;
+                cursorControl.setCursor(pointer.PointerStyle.RESIZE_LEFT_RIGHT);
+              })
+              .onActionUpdate((e: GestureEvent): void => {
+                this.sftpTreeWidth = Math.min(420, Math.max(160, this.treeWidthStart + e.offsetX));
+              })
+              .onActionEnd((_e: GestureEvent): void => {
+                cursorControl.restoreDefault();
+              })
+              .onActionCancel((): void => {
+                cursorControl.restoreDefault();
+              }))
           this.filePanel()
         }
         .width('100%')
@@ -1770,369 +3556,1322 @@ struct Index {
     .layoutWeight(1)
     .height('100%')
     .backgroundColor(COL_BG)
+    .onAreaChange((_o: Area, n: Area): void => {
+      // 记录主区高度（vp），用于水平分隔条拖动的百分比换算
+      this.mainAreaH = n.height as number;
+    })
   }
 
-  // 系统监控对话框（快捷菜单 → 系统监控）
+  // 状态行已删除（合并进标签栏状态灯：连接=绿 / 断开=黄），腾出高度给命令行区域
+
+  // ── 设置菜单（对齐原版设置下拉；除「关于」外其余项功能暂未实现）─────────
+  @Builder
+  SettingsItem(icon: Resource, label: string, action: () => void) {
+    Row() {
+      SymbolGlyph(icon)
+        .fontSize(16)
+        .fontColor([T_TEXT_SECONDARY])
+        .width(24)
+      Text(label)
+        .fontSize(FS_MD)
+        .fontColor(COL_FG)
+        .layoutWeight(1)
+        .margin({ left: 8 })
+    }
+    .width('100%')
+    .height(36)
+    .padding({ left: 10, right: 10 })
+    .borderRadius(RADIUS_SM)
+    .onClick((): void => {
+      this.showSettings = false;
+      action();
+    })
+  }
+
+  @Builder
+  settingsMenu() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .onClick((): void => {
+          // 防误关：打开菜单的同一次合成点击不立即关闭（与右键菜单同款）
+          if (Date.now() - this.menuOpenedAt < 350) {
+            return;
+          }
+          this.showSettings = false;
+        })
+      Column() {
+        this.SettingsItem($r('sys.symbol.paintpalette'), '界面', (): void => {})
+        this.SettingsItem($r('sys.symbol.upload'), '导出连接', (): void => {})
+        this.SettingsItem($r('sys.symbol.square_and_arrow_down'), '导入连接', (): void => {})
+        this.SettingsItem($r('sys.symbol.doc_text'), '批量导入(文本)', (): void => {})
+        this.SettingsItem($r('sys.symbol.folder'), '导入 ~/.ssh/config', (): void => {})
+        this.SettingsItem($r('sys.symbol.translate'), 'Switch to English', (): void => {})
+        this.SettingsItem($r('sys.symbol.keyboard'), '快捷键', (): void => {
+          this.showShortcuts = true;
+        })
+        this.SettingsItem($r('sys.symbol.info_circle'), '关于', (): void => {
+          this.showAbout = true;
+        })
+      }
+      .width(240)
+      .padding(6)
+      .backgroundColor(COL_PANEL)
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      // 右缘贴齿轮按钮右缘、向下展开（坐标来自点击时读取的真实窗口位置）
+      .position({ x: this.settingsX, y: this.settingsY })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // ── 关于弹窗（对齐原版 About 卡片：logo + 名称/版本 + 小红书风介绍 + 链接）──
+  openRepoLink(): void {
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      ctx.openLink('https://github.com/HWYWL/QuickTerm');
+    } catch (e) {
+      promptAction.showToast({ message: '无法打开链接' });
+    }
+  }
+
+  @Builder
+  aboutDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      // 暗色遮罩（对齐原版 dim backdrop）
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#00000080')
+        .onClick((): void => {
+          this.showAbout = false;
+        })
+      Stack() {
+        Row() {
+          // 应用 logo
+          Column() {
+            Image($r('app.media.layered_image'))
+              .width(76)
+              .height(76)
+          }
+          .justifyContent(FlexAlign.Center)
+          Column() {
+            Row() {
+              Text('QuickTerm')
+                .fontSize(22)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(COL_FG)
+              Text('v1.0.0')
+                .fontSize(FS_SM)
+                .fontColor(COL_FG_DIM)
+                .margin({ left: 8 })
+            }
+            .alignItems(VerticalAlign.Center)
+            // 小红书风格介绍
+            Text('📱 把 SSH 终端装进平板里！\n✨ Rust 内核轻量到飞起，连接稳如老狗\n🖥️ 多标签终端 / SFTP 文件管理 / 实时监控\n⚡ 密码秒连，摸鱼运维两不误～\n🧡 灵感来自开源项目 meatshell，鸿蒙原味移植')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_SECONDARY)
+              .margin({ top: 8 })
+              .lineHeight(20)
+            Row() {
+              Text('开源')
+                .fontSize(FS_SM)
+                .fontColor(COL_FG_DIM)
+              Text('github.com/HWYWL/QuickTerm')
+                .fontSize(FS_SM)
+                .fontColor(COL_ACCENT)
+                .padding({ left: 4, right: 4 })
+                .borderRadius(RADIUS_SM)
+                .onClick((): void => {
+                  this.openRepoLink();
+                })
+            }
+            .margin({ top: 8 })
+            .alignItems(VerticalAlign.Center)
+            Text('MIT / Apache-2.0')
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .margin({ top: 6 })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          .margin({ left: 20 })
+        }
+        .width(520)
+        .padding(24)
+        .backgroundColor(COL_PANEL)
+        .borderRadius(RADIUS_LG)
+        .border({ width: 1, color: T_BORDER_STRONG })
+        .alignItems(VerticalAlign.Center)
+        // 卡片右上角关闭
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(14)
+          .fontColor([COL_FG_DIM])
+          .width(24)
+          .height(24)
+          .position({ x: 490, y: 6 })
+          .onClick((): void => {
+            this.showAbout = false;
+          })
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // ── 快捷键弹窗（对齐原版 keyboard-shortcuts dialog：键位 chip + 说明 + 分组）──
+  // 仅列出鸿蒙版实际实现的快捷键（Index.onKey / encodeKey）
+  private shortcutGroups: ShortcutGroup[] = [
+    {
+      title: '终端',
+      rows: [
+        { keys: 'Ctrl+F', desc: '查找终端内容' },
+        { keys: 'Ctrl+V / Shift+Insert', desc: '粘贴到终端' },
+        { keys: 'Ctrl+C', desc: '中断当前命令' },
+        { keys: 'Shift+PageUp / PageDown', desc: '上 / 下翻页回看' },
+        { keys: 'Shift+↑ / ↓', desc: '滚动回看' },
+        { keys: '拖动选择', desc: '选中后复制' },
+        { keys: '滚轮 / 拖动', desc: '滚动历史' },
+      ],
+    },
+    {
+      title: 'Shell 控制字符（Ctrl+字母直接发往远端）',
+      rows: [
+        { keys: 'Ctrl+A', desc: '移到行首' },
+        { keys: 'Ctrl+E', desc: '移到行尾' },
+        { keys: 'Ctrl+K', desc: '删除到行尾' },
+        { keys: 'Ctrl+U', desc: '删除到行首' },
+        { keys: 'Ctrl+W', desc: '删除前一个词' },
+        { keys: 'Ctrl+L', desc: '清屏' },
+        { keys: 'Ctrl+R', desc: '搜索历史命令' },
+      ],
+    },
+    {
+      title: '其他',
+      rows: [
+        { keys: 'Esc', desc: '关闭搜索栏' },
+      ],
+    },
+  ];
+
+  @Builder
+  ShortcutRowItem(keys: string, desc: string) {
+    Row() {
+      Row() {
+        Text(keys)
+          .fontSize(FS_XS)
+          .fontColor(COL_FG)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .constraintSize({ minWidth: 96, maxWidth: 190 })
+      .padding({ left: 8, right: 8 })
+      .height(22)
+      .borderRadius(RADIUS_SM)
+      .backgroundColor(T_BG_ROOT)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .alignItems(VerticalAlign.Center)
+      .justifyContent(FlexAlign.Center)
+      Text(desc)
+        .fontSize(FS_SM)
+        .fontColor(T_TEXT_SECONDARY)
+        .layoutWeight(1)
+        .margin({ left: 10 })
+        .maxLines(2)
+    }
+    .width('100%')
+    .height(30)
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  shortcutsDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#00000080')
+        .onClick((): void => {
+          this.showShortcuts = false;
+        })
+      Column() {
+        Row() {
+          Text('快捷键')
+            .fontSize(FS_MD)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_FG)
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(14)
+            .fontColor([COL_FG_DIM])
+            .width(24)
+            .height(24)
+            .onClick((): void => {
+              this.showShortcuts = false;
+            })
+        }
+        .width('100%')
+        .padding({ left: 14, right: 8, bottom: 6 })
+
+        Scroll() {
+          Column() {
+            ForEach(this.shortcutGroups, (g: ShortcutGroup) => {
+              Text(g.title)
+                .fontSize(FS_XS)
+                .fontColor(COL_FG_DIM)
+                .width('100%')
+                .margin({ top: g.title === '终端' ? 0 : 12, bottom: 4 })
+              ForEach(g.rows, (r: ShortcutRowData) => {
+                this.ShortcutRowItem(r.keys, r.desc)
+              }, (r: ShortcutRowData): string => g.title + '|' + r.keys)
+            }, (g: ShortcutGroup): string => g.title)
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+        }
+        .align(Alignment.Top)
+        .layoutWeight(1)
+        .width('100%')
+        .scrollBar(BarState.Auto)
+      }
+      .constraintSize({ maxWidth: 520 })
+      .width('86%')
+      .height('76%')
+      .padding(12)
+      .backgroundColor(COL_PANEL)
+      .borderRadius(RADIUS_LG)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .clip(true)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // 右栏：运行状态监控（220px，可折叠成细条；MonitorPanel @ObjectLink 直读 activeTab）
+  @Builder
+  monitorRail() {
+    if (this.monitorCollapsed) {
+      Column() {
+        SymbolGlyph($r('sys.symbol.chevron_left'))
+          .fontSize(16)
+          .fontColor([T_TEXT_SECONDARY])
+          .width(22)
+          .height(28)
+          .borderRadius(RADIUS_SM)
+          .margin({ top: 8 })
+          .onClick((): void => {
+            this.monitorCollapsed = false;
+          })
+        Text('运行状态')
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_MUTED)
+          .rotate({ angle: -90 })
+          .margin({ top: 20 })
+      }
+      .width(24)
+      .height('100%')
+      .backgroundColor(T_BG_PANEL_ALT)
+      .border({ width: { left: 1 }, color: COL_BORDER })
+      .alignItems(HorizontalAlign.Center)
+    } else {
+      Row() {
+        // 左缘拖拽手柄（与左侧快速连接栏分隔条同款交互）
+        Row()
+          .width(6)
+          .height('100%')
+          .hoverEffect(HoverEffect.None)
+          .backgroundColor(this.monitorDragHover ? '#4a90e255' : Color.Transparent)
+          .onHover((isHover: boolean): void => {
+            this.monitorDragHover = isHover;
+            if (isHover) {
+              cursorControl.setCursor(pointer.PointerStyle.RESIZE_LEFT_RIGHT);
+            } else {
+              cursorControl.restoreDefault();
+            }
+          })
+          .gesture(PanGesture({ direction: PanDirection.Horizontal, distance: 4 })
+            .onActionStart((_e: GestureEvent): void => {
+              this.monitorWidthStart = this.monitorWidth;
+              cursorControl.setCursor(pointer.PointerStyle.RESIZE_LEFT_RIGHT);
+            })
+            .onActionUpdate((e: GestureEvent): void => {
+              // 右栏向左拖 = 变宽
+              this.monitorWidth = Math.min(480, Math.max(180, this.monitorWidthStart - e.offsetX));
+            })
+            .onActionEnd((_e: GestureEvent): void => {
+              cursorControl.restoreDefault();
+            })
+            .onActionCancel((): void => {
+              cursorControl.restoreDefault();
+            }))
+        Column() {
+          MonitorPanel({
+            tab: this.activeTab,
+            onCollapse: (): void => {
+              this.monitorCollapsed = true;
+            },
+            onSysInfo: (): void => {
+              this.openSysInfo();
+            },
+          })
+        }
+        .layoutWeight(1)
+        .height('100%')
+        .padding(2)
+      }
+      .width(this.monitorWidth)
+      .height('100%')
+    }
+  }
+
+  // 文件/目录右键菜单（对齐 meatshell：下载/查看/编辑/重命名/复制路径/删除 + 新建/刷新）
+  @Builder
+  MenuRow(label: string, color: ResourceColor, action: () => void) {
+    Row() {
+      Text(label)
+        .fontSize(FS_MD)
+        .fontColor(color)
+        .width('100%')
+        .height(34)
+        .padding({ left: 12 })
+        .borderRadius(RADIUS_SM)
+        .onClick(() => {
+          this.blankMenuOpen = false;
+          action();
+        })
+    }
+  }
+
+  // 传输记录单行（名称/状态/大小/时间/保存位置）
+  @Builder
+  TransferRow(t: TransferItem) {
+    Row() {
+      Column() {
+        Text(t.name)
+          .fontSize(FS_SM)
+          .fontColor(COL_FG)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+        Text((t.dir === '上传' ? '↑ ' : '↓ ') + t.status +
+          (t.size > 0 ? ' · ' + this.sftpFmtSize(t.size) : '') + ' · ' + t.time +
+          (t.path.length > 0 ? ' · ' + t.path : ''))
+          .fontSize(FS_XS)
+          .fontColor(COL_FG_DIM)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .margin({ top: 2 })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      Text(t.status === '已完成' ? '✓' : (t.status === '已取消' ? '⦸' : '✗'))
+        .fontSize(14)
+        .fontColor(t.status === '已完成' ? COL_GREEN : COL_RED)
+        .margin({ left: 8 })
+    }
+    .width('100%')
+    .padding({ top: 8, bottom: 8, left: 12, right: 12 })
+    .border({ width: { bottom: 1 }, color: COL_BORDER })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  // 传输记录面板（对齐 meatshell 下载设置：记录列表 + 清空）
+  @Builder
+  transferHistoryDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .onClick((): void => {
+          this.showTransferPanel = false;
+        })
+      Column() {
+        Row() {
+          Text('传输记录')
+            .fontSize(FS_MD)
+            .fontColor(COL_FG)
+            .layoutWeight(1)
+          Button('清空')
+            .height(26)
+            .fontSize(FS_XS)
+            .backgroundColor(COL_PANEL)
+            .fontColor(COL_RED)
+            .border({ width: 1, color: COL_BORDER })
+            .onClick((): void => {
+              this.clearTransfers();
+            })
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(14)
+            .fontColor([COL_FG_DIM])
+            .margin({ left: 10 })
+            .onClick((): void => {
+              this.showTransferPanel = false;
+            })
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+        .border({ width: { bottom: 1 }, color: COL_BORDER })
+        .alignItems(VerticalAlign.Center)
+        if (this.transfers.length === 0) {
+          Text('暂无传输记录')
+            .fontSize(FS_SM)
+            .fontColor(COL_FG_DIM)
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .padding(30)
+        } else {
+          List() {
+            ForEach(this.transfers, (t: TransferItem): void => {
+              ListItem() {
+                this.TransferRow(t)
+              }
+            }, (t: TransferItem, i: number): string => i + ':' + t.name + ':' + t.time + ':' + t.status)
+          }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Auto)
+        }
+      }
+      .width(420)
+      .height(480)
+      .backgroundColor(COL_PANEL)
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: COL_BORDER })
+      .clip(true)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // ── 详细系统信息（对齐 meatshell 系统信息窗口：Overview/CPU/GPU 三卡）────
+
+  // 由 KEY=VALUE 构建弹窗表格数据（缺失/空一律 "-"，对齐 meatshell sys_value）
+  private buildSysInfoViews(kv: Record<string, string>): void {
+    const v = (k: string): string => {
+      const x = kv[k];
+      return (x === undefined || x === '') ? '-' : x;
+    };
+    this.sysOverviewRows = [
+      ['操作系统', v('OS'), '内核版本', v('KERNEL_RELEASE')],
+      ['主机名称', v('HOSTNAME'), 'IP', v('IPS')],
+      ['负载', v('LOAD'), '内核', v('KERNEL')],
+      ['硬件架构', v('ARCH'), '连接', v('IPS')],
+      ['运行', v('UPTIME'), '', ''],
+    ];
+    this.sysCpuCells = Object.keys(kv).length > 0
+      ? [v('CPU_MODEL'), v('CPU_CORES'), '-', v('CPU_CACHE'), v('CPU_BOGO')]
+      : [];
+    this.sysGpuCells = (kv['GPU'] !== undefined && kv['GPU'] !== '')
+      ? [kv['GPU'], '-', '-', '-']
+      : [];
+  }
+
+  // 打开弹窗：优先用已缓存详情，否则触发一次性采集（对齐 meatshell 延迟 probe）
+  openSysInfo(): void {
+    const t = this.activeTab;
+    if (t.kind !== 'terminal' || !t.connected) {
+      return;
+    }
+    this.showSysInfo = true;
+    if (Object.keys(t.sysKv).length > 0) {
+      this.syncSysInfo(t);
+      return;
+    }
+    this.sysInfoKv = {};
+    this.sysOverviewRows = [];
+    this.sysCpuCells = [];
+    this.sysGpuCells = [];
+    this.sysInfoCpu = null;
+    this.sysInfoMem = null;
+    this.sysInfoSwap = null;
+    this.sysInfoNets = [];
+    this.sysInfoFss = [];
+    this.sysInfoLoading = true;
+    testNapi.sysinfoQuery(t.sessionId);
+  }
+
+  // 标签缓存 → 弹窗 @State（整体重赋值触发刷新）
+  private syncSysInfo(t: TermTab): void {
+    this.sysInfoKv = t.sysKv;
+    this.buildSysInfoViews(t.sysKv);
+    this.sysInfoCpu = t.sysCpu;
+    this.sysInfoMem = t.sysMem;
+    this.sysInfoSwap = t.sysSwap;
+    this.sysInfoNets = t.sysNets;
+    this.sysInfoFss = t.sysFss;
+    this.sysInfoLoading = false;
+  }
+
+  // 解析 EVT_SYSINFO 全量输出（对齐 meatshell parse_monitor_block 分节）：
+  // __SYS__ 之前为轻量样本（cpu/meminfo/net/dev/df），之后为 KEY=VALUE 详情。
+  private parseSysInfo(tab: TermTab, text: string): void {
+    const sysIdx = text.indexOf('__SYS__');
+    const topText = sysIdx >= 0 ? text.substring(0, sysIdx) : text;
+    const sysText = sysIdx >= 0 ? text.substring(sysIdx + 7) : '';
+
+    let cpu: number[] = [];
+    const mem: Map<string, number> = new Map();
+    const nets: SysNetRow[] = [];
+    const fss: SysFsRow[] = [];
+    let inDf = false;
+    for (const raw of topText.split('\n')) {
+      const line = raw.trim();
+      if (line.length === 0) {
+        continue;
+      }
+      if (line === '__DF__') {
+        inDf = true;
+        continue;
+      }
+      if (line.startsWith('cpu ') || line.startsWith('cpu\t')) {
+        cpu = line.split(/\s+/).slice(1).map((s: string): number => parseInt(s) || 0);
+        continue;
+      }
+      if (inDf) {
+        const parts = line.split(/\s+/);
+        if (parts.length >= 6 && /^\d+$/.test(parts[1])) {
+          fss.push({
+            name: parts[0],
+            size: this.fmtSize((parseInt(parts[1]) || 0) * 1024),
+            used: this.fmtSize((parseInt(parts[2]) || 0) * 1024),
+            avail: this.fmtSize((parseInt(parts[3]) || 0) * 1024),
+            mount: parts[parts.length - 1],
+          });
+        }
+        continue;
+      }
+      const colon = line.indexOf(':');
+      if (colon <= 0) {
+        continue;
+      }
+      const key = line.substring(0, colon).trim();
+      const rest = line.substring(colon + 1).trim();
+      if (key.startsWith('Mem') || key.startsWith('Swap') || key === 'Buffers' || key === 'Cached') {
+        mem.set(key, parseInt(rest.split(/\s+/)[0]) || 0);
+      } else {
+        // /proc/net/dev 数据行（header 行无冒号不会进来）
+        const kv = rest.split(/\s+/).map((s: string): number => parseInt(s) || 0);
+        if (kv.length >= 9) {
+          nets.push({
+            name: key,
+            sent: this.fmtSize(kv[8]),
+            recv: this.fmtSize(kv[0]),
+            sentRate: '-',
+            recvRate: '-',
+          });
+        }
+      }
+    }
+
+    // CPU 占用：一次性 jiffies 快照各分项占比（对齐 meatshell cpu_usage_rows）
+    if (cpu.length >= 5) {
+      const total = cpu.reduce((a: number, b: number): number => a + b, 0);
+      const pct = (i: number): string =>
+        total > 0 ? (cpu[i] / total * 100).toFixed(1) + '%' : '-';
+      tab.sysCpu = {
+        user: pct(0),
+        nice: pct(1),
+        system: pct(2),
+        idle: pct(3),
+        other: 'IO ' + pct(4) + ' / 硬件中断 ' + pct(5) + ' / 软件中断 ' + pct(6) +
+          ' / 实时 ' + (cpu.length > 7 ? pct(7) : '-'),
+      };
+    }
+    const memTotal = mem.get('MemTotal') || 0;
+    const memAvail = mem.get('MemAvailable') || mem.get('MemFree') || 0;
+    if (memTotal > 0) {
+      tab.sysMem = {
+        total: this.fmtSize(memTotal * 1024),
+        used: this.fmtSize((memTotal - memAvail) * 1024),
+        free: this.fmtSize((mem.get('MemFree') || 0) * 1024),
+        usage: Math.round((memTotal - memAvail) / memTotal * 1000) / 10 + '%',
+        cache: this.fmtSize(((mem.get('Buffers') || 0) + (mem.get('Cached') || 0)) * 1024),
+      };
+    }
+    const swapTotal = mem.get('SwapTotal') || 0;
+    const swapFree = mem.get('SwapFree') || 0;
+    if (swapTotal > 0) {
+      tab.sysSwap = {
+        total: this.fmtSize(swapTotal * 1024),
+        used: this.fmtSize((swapTotal - swapFree) * 1024),
+        free: this.fmtSize(swapFree * 1024),
+        usage: Math.round((swapTotal - swapFree) / swapTotal * 1000) / 10 + '%',
+      };
+    }
+    tab.sysNets = nets;
+    tab.sysFss = fss;
+
+    // KEY=VALUE 详情（同 KEY 后值覆盖前值，对齐 meatshell sys_kv HashMap）
+    const kv: Record<string, string> = {};
+    sysText.split('\n').forEach((line: string): void => {
+      const l = line.trim();
+      const eq = l.indexOf('=');
+      if (eq > 0) {
+        kv[l.substring(0, eq)] = l.substring(eq + 1).trim();
+      }
+    });
+    tab.sysKv = kv;
+  }
+
+  @Builder
+  sysInfoCardHead(title: string) {
+    Text(title)
+      .fontSize(FS_SM)
+      .fontWeight(FontWeight.Bold)
+      .fontColor(COL_FG)
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      .backgroundColor(T_BG_ROOT)
+      .border({ width: { bottom: 1 }, color: COL_BORDER })
+  }
+
+  // Overview 双栏单元格：灰色标签 + 白色值（长值最多两行省略）
+  @Builder
+  sysInfoPairCell(k: string, v: string) {
+    Row() {
+      Text(k)
+        .fontSize(FS_XS)
+        .fontColor(COL_FG_DIM)
+        .width(60)
+      Text(v)
+        .fontSize(FS_XS)
+        .fontColor(COL_FG)
+        .layoutWeight(1)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .alignItems(VerticalAlign.Top)
+    .layoutWeight(1)
+  }
+
+  @Builder
+  sysInfoOverviewRow(k1: string, v1: string, k2: string, v2: string) {
+    Row() {
+      this.sysInfoPairCell(k1, v1)
+      this.sysInfoPairCell(k2, v2)
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+    .border({ width: { bottom: 1 }, color: COL_BORDER })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  // 表格行：cells 值数组 + weights 列权重（首列左对齐，其余居中）
+  @Builder
+  sysInfoTableRow(cells: string[], weights: number[], header: boolean) {
+    Row() {
+      ForEach(cells, (c: string, i: number) => {
+        Text(c)
+          .fontSize(FS_XS)
+          .fontColor(header ? COL_FG_DIM : COL_FG)
+          .maxLines(2)
+          .textAlign(i === 0 ? TextAlign.Start : TextAlign.Center)
+          .layoutWeight(weights[i] > 0 ? weights[i] : 1)
+          .padding({ right: i === 0 ? 6 : 2 })
+      }, (c: string, i: number): string => i + '|' + c)
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+    .backgroundColor(header ? T_BG_ROOT : Color.Transparent)
+    .border({ width: { bottom: 1 }, color: COL_BORDER })
+  }
+
+  @Builder
+  sysInfoOverviewCard() {
+    Column() {
+      this.sysInfoCardHead('Overview')
+      ForEach(this.sysOverviewRows, (r: string[]) => {
+        this.sysInfoOverviewRow(r[0], r[1], r[2], r[3])
+      }, (r: string[]): string => 'ov|' + r[0])
+    }
+    .width('100%')
+    .backgroundColor(COL_PANEL)
+    .borderRadius(RADIUS_SM)
+    .border({ width: 1, color: COL_BORDER })
+    .clip(true)
+  }
+
+  @Builder
+  sysInfoCpuCard() {
+    Column() {
+      this.sysInfoCardHead('CPU')
+      this.sysInfoTableRow(['名称', '核心数', '频率', '缓存', 'BogoMips'], [4, 1, 1, 1.5, 1.5], true)
+      ForEach(this.sysCpuCells.length > 0 ? [this.sysCpuCells] : [], (cells: string[]) => {
+        this.sysInfoTableRow(cells, [4, 1, 1, 1.5, 1.5], false)
+      }, (cells: string[]): string => 'cpu|' + cells.join('|'))
+    }
+    .width('100%')
+    .margin({ top: 10 })
+    .backgroundColor(COL_PANEL)
+    .borderRadius(RADIUS_SM)
+    .border({ width: 1, color: COL_BORDER })
+    .clip(true)
+  }
+
+  @Builder
+  sysInfoGpuCard() {
+    Column() {
+      this.sysInfoCardHead('GPU')
+      if (this.sysGpuCells.length === 0) {
+        Text('暂无数据')
+          .fontSize(FS_XS)
+          .fontColor(COL_FG_DIM)
+          .width('100%')
+          .padding(12)
+      } else {
+        this.sysInfoTableRow(['名称', '厂商', '驱动', '内存'], [4, 2, 2, 2], true)
+        ForEach([this.sysGpuCells], (cells: string[]) => {
+          this.sysInfoTableRow(cells, [4, 2, 2, 2], false)
+        }, (cells: string[]): string => 'gpu|' + cells.join('|'))
+      }
+    }
+    .width('100%')
+    .margin({ top: 10 })
+    .backgroundColor(COL_PANEL)
+    .borderRadius(RADIUS_SM)
+    .border({ width: 1, color: COL_BORDER })
+    .clip(true)
+  }
+
+  @Builder
+  sysInfoCpuUsageRows(c: SysCpuUsage) {
+    this.sysInfoTableRow([c.user, c.system, c.nice, c.idle, c.other], [1, 1, 1, 1, 3], false)
+  }
+
+  // CPU 占用分项（一次性 jiffies 快照，对齐 meatshell CPU usage 卡）
+  @Builder
+  sysInfoCpuUsageCard() {
+    Column() {
+      this.sysInfoCardHead('CPU 占用')
+      this.sysInfoTableRow(['用户', 'System', 'Nice', 'Idle', 'IO / IRQ / SoftIRQ / Steal'], [1, 1, 1, 1, 3], true)
+      if (this.sysInfoCpu !== null) {
+        this.sysInfoCpuUsageRows(this.sysInfoCpu as SysCpuUsage)
+      }
+    }
+    .width('100%')
+    .margin({ top: 10 })
+    .backgroundColor(COL_PANEL)
+    .borderRadius(RADIUS_SM)
+    .border({ width: 1, color: COL_BORDER })
+    .clip(true)
+  }
+
+  @Builder
+  sysInfoMemRows(m: SysMemRow) {
+    this.sysInfoTableRow([m.total, m.used, m.free, m.usage, m.cache], [1, 1, 1, 1, 1], false)
+  }
+
+  @Builder
+  sysInfoSwapRows(s: SysSwapRow) {
+    this.sysInfoTableRow([s.total, s.used, s.free, s.usage], [1, 1, 1, 1], false)
+  }
+
+  // 内存 + 交换：双列并排（对齐 meatshell 两张并排 TableCard）
+  @Builder
+  sysInfoMemSwapCard() {
+    Row() {
+      Column() {
+        this.sysInfoCardHead('内存')
+        this.sysInfoTableRow(['总计', '已用', '空闲', '占用', '缓存'], [1, 1, 1, 1, 1], true)
+        if (this.sysInfoMem !== null) {
+          this.sysInfoMemRows(this.sysInfoMem as SysMemRow)
+        }
+      }
+      .layoutWeight(1)
+      .backgroundColor(COL_PANEL)
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: COL_BORDER })
+      .clip(true)
+      Column() {
+        this.sysInfoCardHead('交换')
+        this.sysInfoTableRow(['总计', '已用', '空闲', '占用'], [1, 1, 1, 1], true)
+        if (this.sysInfoSwap !== null) {
+          this.sysInfoSwapRows(this.sysInfoSwap as SysSwapRow)
+        }
+      }
+      .layoutWeight(1)
+      .margin({ left: 10 })
+      .backgroundColor(COL_PANEL)
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: COL_BORDER })
+      .clip(true)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Top)
+    .margin({ top: 10 })
+  }
+
+  // 网络接口：全部网卡收发累计（一次性快照无速率，速率列 '-'）
+  @Builder
+  sysInfoNetCard() {
+    Column() {
+      this.sysInfoCardHead('网络接口')
+      this.sysInfoTableRow(['名称', '发送', '接收', '发送速率', '接收速率'], [1.5, 1, 1, 1, 1], true)
+      ForEach(this.sysInfoNets, (n: SysNetRow) => {
+        this.sysInfoTableRow([n.name, n.sent, n.recv, n.sentRate, n.recvRate], [1.5, 1, 1, 1, 1], false)
+      }, (n: SysNetRow): string => 'net|' + n.name)
+      if (this.sysInfoNets.length === 0 && !this.sysInfoLoading) {
+        Text('暂无数据')
+          .fontSize(FS_XS)
+          .fontColor(COL_FG_DIM)
+          .width('100%')
+          .padding(12)
+      }
+    }
+    .width('100%')
+    .margin({ top: 10 })
+    .backgroundColor(COL_PANEL)
+    .borderRadius(RADIUS_SM)
+    .border({ width: 1, color: COL_BORDER })
+    .clip(true)
+  }
+
+  // 文件系统：df 全量行（设备 / 大小 / 已用 / 可用 / 挂载点）
+  @Builder
+  sysInfoFsCard() {
+    Column() {
+      this.sysInfoCardHead('文件系统')
+      this.sysInfoTableRow(['名称', '大小', '已用', '可用', '挂载点'], [2, 1, 1, 1, 1.5], true)
+      ForEach(this.sysInfoFss, (f: SysFsRow) => {
+        this.sysInfoTableRow([f.name, f.size, f.used, f.avail, f.mount], [2, 1, 1, 1, 1.5], false)
+      }, (f: SysFsRow): string => 'fs|' + f.name + '|' + f.mount)
+      if (this.sysInfoFss.length === 0 && !this.sysInfoLoading) {
+        Text('暂无数据')
+          .fontSize(FS_XS)
+          .fontColor(COL_FG_DIM)
+          .width('100%')
+          .padding(12)
+      }
+    }
+    .width('100%')
+    .margin({ top: 10 })
+    .backgroundColor(COL_PANEL)
+    .borderRadius(RADIUS_SM)
+    .border({ width: 1, color: COL_BORDER })
+    .clip(true)
+  }
+
+  @Builder
+  sysInfoDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .onClick((): void => {
+          this.showSysInfo = false;
+        })
+      Column() {
+        Row() {
+          Text('系统信息' +
+            (this.activeTab.session ? ' - ' + this.activeTab.session.displayHost() : ''))
+            .fontSize(FS_SM)
+            .fontColor(COL_FG_DIM)
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(14)
+            .fontColor([COL_FG_DIM])
+            .width(24)
+            .height(24)
+            .onClick((): void => {
+              this.showSysInfo = false;
+            })
+        }
+        .width('100%')
+        .padding({ left: 14, right: 10, top: 10, bottom: 8 })
+
+        Scroll() {
+          Column() {
+            this.sysInfoOverviewCard()
+            this.sysInfoCpuCard()
+            this.sysInfoGpuCard()
+            this.sysInfoCpuUsageCard()
+            this.sysInfoMemSwapCard()
+            this.sysInfoNetCard()
+            this.sysInfoFsCard()
+            if (this.sysInfoLoading) {
+              Text('采集中...')
+                .fontSize(FS_XS)
+                .fontColor(COL_FG_DIM)
+                .width('100%')
+                .textAlign(TextAlign.Center)
+                .padding(12)
+            } else if (Object.keys(this.sysInfoKv).length === 0) {
+              Text('获取失败')
+                .fontSize(FS_XS)
+                .fontColor(COL_FG_DIM)
+                .width('100%')
+                .textAlign(TextAlign.Center)
+                .padding(12)
+            }
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding(12)
+        }
+        .align(Alignment.Top)
+        .layoutWeight(1)
+        .width('100%')
+        .scrollBar(BarState.Auto)
+      }
+      .constraintSize({ maxWidth: 720 })
+      .width('88%')
+      .height('82%')
+      .backgroundColor(COL_PANEL)
+      .borderRadius(RADIUS_MD)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .clip(true)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  fileCtxMenu() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .onClick((): void => {
+          // 防误关：右键 Press 打开菜单后，同一次操作的抬起/合成事件可能落到遮罩上
+          // （ClickEvent 无按键信息无法区分），350ms 内的点击视为同一次操作直接忽略
+          if (Date.now() - this.menuOpenedAt < 350) {
+            return;
+          }
+          this.fileMenuEntry = null;
+          this.blankMenuOpen = false;
+        })
+        .onAreaChange((_o: Area, n: Area): void => {
+          // 全屏遮罩尺寸 ≈ 窗口尺寸（vp）；首次记录后按原始触发点重新钳制菜单位置
+          this.menuAreaW = n.width as number;
+          this.menuAreaH = n.height as number;
+          this.clampMenuPos();
+        })
+      Column() {
+        if (this.fileMenuEntry !== null) {
+          if (this.fileMenuEntry?.isDir) {
+          this.MenuRow('打开', T_TEXT_PRIMARY, (): void => {
+            const e = this.fileMenuEntry;
+            this.fileMenuEntry = null;
+            if (e) {
+              this.sftpEnterDir(e.name);
+            }
+          })
+        } else {
+          this.MenuRow('下载', T_TEXT_PRIMARY, (): void => {
+            const e = this.fileMenuEntry;
+            this.fileMenuEntry = null;
+            if (e) {
+              this.downloadEntry(e);
+            }
+          })
+          this.MenuRow('查看', T_TEXT_PRIMARY, (): void => {
+            const e = this.fileMenuEntry;
+            this.fileMenuEntry = null;
+            if (e) {
+              this.sftpViewEntry(e);
+            }
+          })
+          this.MenuRow('编辑', T_TEXT_PRIMARY, (): void => {
+            const e = this.fileMenuEntry;
+            this.fileMenuEntry = null;
+            if (e) {
+              this.sftpViewEntry(e);
+            }
+          })
+        }
+        this.MenuRow('重命名', T_TEXT_PRIMARY, (): void => {
+          const e = this.fileMenuEntry;
+          this.fileMenuEntry = null;
+          if (e) {
+            this.openTextInput('重命名', e.name, 'rename_sftp', e.name);
+          }
+        })
+        this.MenuRow('复制路径', T_TEXT_PRIMARY, (): void => {
+          const e = this.fileMenuEntry;
+          this.fileMenuEntry = null;
+          if (e) {
+            this.sftpCopyPath(e);
+          }
+        })
+        this.MenuRow('删除', T_DANGER, (): void => {
+          const e = this.fileMenuEntry;
+          this.fileMenuEntry = null;
+          if (e) {
+            this.sftpDelete(e);
+          }
+        })
+        Divider().color(T_BORDER_SUBTLE).margin({ top: 3, bottom: 3 })
+        }
+        if (this.blankMenuOpen && this.selectedNames.length > 0) {
+          this.MenuRow('删除选中 (' + this.selectedNames.length + ')', T_DANGER, (): void => {
+            this.blankMenuOpen = false;
+            this.deleteSelected();
+          })
+          Divider().color(T_BORDER_SUBTLE).margin({ top: 3, bottom: 3 })
+        }
+        this.MenuRow('新建文件夹', T_TEXT_PRIMARY, (): void => {
+          this.fileMenuEntry = null;
+          this.openTextInput('新建文件夹', '', 'new_sftp_dir', '');
+        })
+        this.MenuRow('新建文件', T_TEXT_PRIMARY, (): void => {
+          this.fileMenuEntry = null;
+          this.openTextInput('新建文件', '', 'new_sftp_file', '');
+        })
+        this.MenuRow('刷新', T_TEXT_PRIMARY, (): void => {
+          this.fileMenuEntry = null;
+          this.sftpList();
+        })
+      }
+      .width(200)
+      .padding(6)
+      .backgroundColor(T_BG_PANEL)
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .alignItems(HorizontalAlign.Start)
+      .position({ x: this.menuX, y: this.menuY })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#00000080')
+  }
+
+  // 终端长按菜单（对齐 meatshell 右键菜单的 粘贴/复制 项）
+  @Builder
+  termCtxMenu() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      // 遮罩：点击关闭
+      Column()
+        .width('100%')
+        .height('100%')
+        .onClick((): void => {
+          // 防误关：右键/长按打开菜单后，同一次操作的合成事件 350ms 内忽略
+          if (Date.now() - this.menuOpenedAt < 350) {
+            return;
+          }
+          this.showTermMenu = false;
+        })
+      Column() {
+        Row() {
+          Text('📋')
+            .fontSize(FS_SM)
+            .width(24)
+          Text('粘贴到终端')
+            .fontSize(FS_MD)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .height(38)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(RADIUS_SM)
+        .onClick((): void => {
+          this.showTermMenu = false;
+          this.pasteToTerminal();
+        })
+        if (this.hasActiveSelection()) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.plus_square_on_square'))
+              .fontSize(FS_SM)
+              .fontColor([T_TEXT_SECONDARY])
+              .width(24)
+            Text('复制选区')
+              .fontSize(FS_MD)
+              .fontColor(T_TEXT_PRIMARY)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .height(38)
+          .padding({ left: 10, right: 10 })
+          .borderRadius(RADIUS_SM)
+          .onClick((): void => {
+            this.showTermMenu = false;
+            this.copySelection();
+          })
+        }
+        Row() {
+          SymbolGlyph($r('sys.symbol.trash'))
+            .fontSize(FS_SM)
+            .fontColor([COL_FG_DIM])
+            .width(24)
+          Text('清空')
+            .fontSize(FS_MD)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .height(38)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(RADIUS_SM)
+        .onClick((): void => {
+          this.showTermMenu = false;
+          this.clearTerminal();
+        })
+        Row() {
+          Text('🔍')
+            .fontSize(FS_SM)
+            .width(24)
+          Text('搜索')
+            .fontSize(FS_MD)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .height(38)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(RADIUS_SM)
+        .onClick((): void => {
+          this.showTermMenu = false;
+          // 延迟打开：同一次点击的合成事件可能落在菜单遮罩上导致其立即关闭
+          setTimeout((): void => {
+            this.openSearchBar();
+          }, 150);
+        })
+      }
+      .width(220)
+      .padding(6)
+      .backgroundColor(T_BG_PANEL)
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .position({ x: this.menuX, y: this.menuY })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#00000080')
+  }
+
+  // 标签长按/右键上下文菜单覆盖层
+  @Builder
+  tabCtxMenu() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .onClick((): void => {
+          // 防误关：打开菜单的同一次合成点击不立即关闭
+          if (Date.now() - this.menuOpenedAt < 350) {
+            return;
+          }
+          this.ctxTabId = '';
+        })
+      Column() {
+        Text('复制连接')
+          .fontSize(FS_MD)
+          .fontColor(T_TEXT_PRIMARY)
+          .width('100%')
+          .height(36)
+          .padding({ left: 12 })
+          .borderRadius(RADIUS_SM)
+          .onClick((): void => {
+            this.duplicateTab(this.ctxTabId);
+            this.ctxTabId = '';
+          })
+        Divider().color(T_BORDER_SUBTLE).margin({ top: 2, bottom: 2 })
+        Text('关闭')
+          .fontSize(FS_MD)
+          .fontColor(T_TEXT_PRIMARY)
+          .width('100%')
+          .height(36)
+          .padding({ left: 12 })
+          .borderRadius(RADIUS_SM)
+          .onClick((): void => {
+            const id = this.ctxTabId;
+            this.ctxTabId = '';
+            this.closeTab(id);
+          })
+        Text('关闭其他')
+          .fontSize(FS_MD)
+          .fontColor(T_TEXT_PRIMARY)
+          .width('100%')
+          .height(36)
+          .padding({ left: 12 })
+          .borderRadius(RADIUS_SM)
+          .onClick((): void => {
+            const id = this.ctxTabId;
+            this.ctxTabId = '';
+            this.closeOtherTabs(id);
+          })
+        Text('关闭右侧标签')
+          .fontSize(FS_MD)
+          .fontColor(T_TEXT_PRIMARY)
+          .width('100%')
+          .height(36)
+          .padding({ left: 12 })
+          .borderRadius(RADIUS_SM)
+          .onClick((): void => {
+            const id = this.ctxTabId;
+            this.ctxTabId = '';
+            this.closeRightTabs(id);
+          })
+        Divider().color(T_BORDER_SUBTLE).margin({ top: 2, bottom: 2 })
+        Text('关闭全部')
+          .fontSize(FS_MD)
+          .fontColor(T_DANGER)
+          .width('100%')
+          .height(36)
+          .padding({ left: 12 })
+          .borderRadius(RADIUS_SM)
+          .onClick((): void => {
+            this.ctxTabId = '';
+            this.closeAllTabs();
+          })
+      }
+      .width(180)
+      .padding(6)
+      .backgroundColor(T_BG_PANEL)
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      // 跟随触发点弹出（右键=鼠标位置；长按=居中回退）
+      .position({ x: this.menuX, y: this.menuY })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#00000001')
+  }
+
   @Builder
   monitorDialog() {
     Column() {
       Column() {
         Row() {
           Text('系统监控')
-            .fontSize(15)
+            .fontSize(FS_MD + 2)
             .fontColor(COL_FG)
             .layoutWeight(1)
-          Text('✕')
+          SymbolGlyph($r('sys.symbol.xmark'))
             .fontSize(16)
-            .fontColor(COL_FG_DIM)
+            .fontColor([COL_FG_DIM])
             .onClick((): void => {
               this.showMonitor = false;
             })
         }
         .width('100%')
-
-        Text(this.host)
-          .fontSize(12)
-          .fontColor(COL_FG_DIM)
-          .width('100%')
-          .padding({ top: 4, bottom: 4 })
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-        // CPU / 内存 / 交换：专用 @Builder 内部直接引用 @State，
-        // 避免传参 @Builder 的状态快照问题（@State 变化不触发重渲染）
-        this.cpuRow()
-        this.memRow()
-        this.swapRow()
-
-        Divider().color(COL_BORDER).margin({ top: 8, bottom: 4 })
-
-        // 网络
         Column() {
-          Row() {
-            Text('网络 ' + this.netIface)
-              .fontSize(12)
-              .fontColor(COL_FG)
-              .layoutWeight(1)
-          }
-          .width('100%')
-          Text('↑ ' + this.netUp + '   ↓ ' + this.netDown)
-            .fontSize(12)
-            .fontColor(COL_FG_DIM)
-            .width('100%')
-            .margin({ top: 4 })
+          MonitorPanel({
+            tab: this.activeTab,
+            onSysInfo: (): void => {
+              this.openSysInfo();
+            },
+          })
         }
         .width('100%')
-        .padding({ left: 12, right: 12 })
-
-        Divider().color(COL_BORDER).margin({ top: 8, bottom: 4 })
-
-        Text('磁盘')
-          .fontSize(12)
-          .fontColor(COL_FG)
-          .width('100%')
-          .padding({ left: 12, bottom: 4 })
-        if (this.diskList.length === 0) {
-          Text('采集磁盘中...')
-            .fontSize(12)
-            .fontColor(COL_FG_DIM)
-            .width('100%')
-            .padding({ left: 12, top: 3, bottom: 3 })
-        }
-        ForEach(this.diskList, (d: DiskInfo) => {
-          this.diskRow(d.path, d.avail + ' / ' + d.size)
-        }, (d: DiskInfo): string => d.path)
+        .height(360)
       }
       .padding(16)
       .width(340)
-      .backgroundColor(COL_SIDEBAR)
-      .borderRadius(12)
+      .backgroundColor(T_BG_PANEL)
+      .borderRadius(RADIUS_LG)
+      .border({ width: 1, color: T_BORDER_STRONG })
       .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
     .height('100%')
     .justifyContent(FlexAlign.Center)
     .backgroundColor('#00000088')
-  }
-
-  // 右栏：系统监控面板
-  @Builder
-  monitorPanel() {
-    Column() {
-      Row() {
-        Text('运行状态')
-          .fontSize(15)
-          .fontColor(COL_FG)
-          .layoutWeight(1)
-        Text('>')
-          .fontSize(14)
-          .fontColor(COL_FG_DIM)
-      }
-      .width('100%')
-      .padding(12)
-
-      Text(this.host)
-        .fontSize(12)
-        .fontColor(COL_FG_DIM)
-        .width('100%')
-        .padding({ left: 12, bottom: 8 })
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-      // CPU / 内存 / 交换：专用 @Builder 内部直接引用 @State，
-      // 避免传参 @Builder 的状态快照问题（@State 变化不触发重渲染）
-      this.cpuRow()
-      this.memRow()
-      this.swapRow()
-
-      Divider().color(COL_BORDER).margin({ top: 10, bottom: 4 })
-
-      // 网络
-      Column() {
-        Row() {
-          Text('网络 ' + this.netIface)
-            .fontSize(12)
-            .fontColor(COL_FG)
-            .layoutWeight(1)
-        }
-        .width('100%')
-        Text('↑ ' + this.netUp + '   ↓ ' + this.netDown)
-          .fontSize(12)
-          .fontColor(COL_FG_DIM)
-          .width('100%')
-          .margin({ top: 4 })
-      }
-      .width('100%')
-      .padding({ left: 12, right: 12 })
-
-      Divider().color(COL_BORDER).margin({ top: 10, bottom: 4 })
-
-      Text('磁盘')
-        .fontSize(12)
-        .fontColor(COL_FG)
-        .width('100%')
-        .padding({ left: 12, bottom: 4 })
-      if (this.diskList.length === 0) {
-        Text('采集磁盘中...')
-          .fontSize(12)
-          .fontColor(COL_FG_DIM)
-          .width('100%')
-          .padding({ left: 12, top: 3, bottom: 3 })
-      }
-      ForEach(this.diskList, (d: DiskInfo) => {
-        this.diskRow(d.path, d.avail + ' / ' + d.size)
-      }, (d: DiskInfo): string => d.path)
-
-      Blank()
-    }
-    .width(280)
-    .height('100%')
-    .backgroundColor(COL_PANEL)
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  cpuRow() {
-    Column() {
-      Row() {
-        Text('CPU')
-          .fontSize(12)
-          .fontColor(COL_FG_DIM)
-          .layoutWeight(1)
-        Text(this.cpuUsage + '%')
-          .fontSize(12)
-          .fontColor(COL_FG)
-      }
-      .width('100%')
-      Progress({ value: this.cpuUsage, total: 100, type: ProgressType.Linear })
-        .width('100%')
-        .height(6)
-        .color(COL_ACCENT)
-        .backgroundColor(COL_BG)
-        .margin({ top: 4 })
-    }
-    .width('100%')
-    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-  }
-
-  @Builder
-  memRow() {
-    Column() {
-      Row() {
-        Text('内存')
-          .fontSize(12)
-          .fontColor(COL_FG_DIM)
-          .layoutWeight(1)
-        Text(this.memUsed + ' / ' + this.memTotal)
-          .fontSize(12)
-          .fontColor(COL_FG)
-      }
-      .width('100%')
-      Progress({ value: this.memUsage, total: 100, type: ProgressType.Linear })
-        .width('100%')
-        .height(6)
-        .color(COL_GREEN)
-        .backgroundColor(COL_BG)
-        .margin({ top: 4 })
-    }
-    .width('100%')
-    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-  }
-
-  @Builder
-  swapRow() {
-    Column() {
-      Row() {
-        Text('交换')
-          .fontSize(12)
-          .fontColor(COL_FG_DIM)
-          .layoutWeight(1)
-        Text(this.swapUsed + ' / ' + this.swapTotal)
-          .fontSize(12)
-          .fontColor(COL_FG)
-      }
-      .width('100%')
-      Progress({ value: this.swapUsage, total: 100, type: ProgressType.Linear })
-        .width('100%')
-        .height(6)
-        .color(COL_FG_DIM)
-        .backgroundColor(COL_BG)
-        .margin({ top: 4 })
-    }
-    .width('100%')
-    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-  }
-
-  @Builder
-  metricRow(label: string, value: number, color: string, detail: string) {
-    Column() {
-      Row() {
-        Text(label)
-          .fontSize(12)
-          .fontColor(COL_FG_DIM)
-          .layoutWeight(1)
-        Text(detail)
-          .fontSize(12)
-          .fontColor(COL_FG)
-      }
-      .width('100%')
-      Progress({ value: value, total: 100, type: ProgressType.Linear })
-        .width('100%')
-        .height(6)
-        .color(color)
-        .backgroundColor(COL_BG)
-        .margin({ top: 4 })
-    }
-    .width('100%')
-    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-  }
-
-  @Builder
-  diskRow(path: string, size: string) {
-    Row() {
-      Text(path)
-        .fontSize(12)
-        .fontColor(COL_FG)
-        .layoutWeight(1)
-      Text(size)
-        .fontSize(12)
-        .fontColor(COL_FG_DIM)
-    }
-    .width('100%')
-    .padding({ left: 12, right: 12, top: 3, bottom: 3 })
-  }
-
-  @Builder
-  connectDialog() {
-    Column() {
-      Column({ space: 8 }) {
-        Text('新建会话')
-          .fontSize(16)
-          .fontColor(COL_FG)
-          .width('100%')
-        TextInput({ text: this.host, placeholder: '主机' })
-          .width('100%')
-          .height(40)
-          .backgroundColor('#FFFFFF')
-          .fontColor('#1A1A1A')
-          .onChange((v: string): void => {
-            this.host = v;
-          })
-        TextInput({ text: this.port, placeholder: '端口' })
-          .width('100%')
-          .height(40)
-          .backgroundColor('#FFFFFF')
-          .fontColor('#1A1A1A')
-          .onChange((v: string): void => {
-            this.port = v;
-          })
-        TextInput({ text: this.user, placeholder: '用户' })
-          .width('100%')
-          .height(40)
-          .backgroundColor('#FFFFFF')
-          .fontColor('#1A1A1A')
-          .onChange((v: string): void => {
-            this.user = v;
-          })
-        TextInput({ text: this.password, placeholder: '密码' })
-          .width('100%')
-          .height(40)
-          .type(InputType.Password)
-          .backgroundColor('#FFFFFF')
-          .fontColor('#1A1A1A')
-          .onChange((v: string): void => {
-            this.password = v;
-          })
-        Row({ space: 12 }) {
-          Button('取消')
-            .layoutWeight(1)
-            .onClick((): void => {
-              this.showConnectDialog = false;
-            })
-          Button('连接')
-            .layoutWeight(1)
-            .backgroundColor(COL_ACCENT)
-            .onClick((): void => {
-              this.connect();
-            })
-        }
-        .width('100%')
-        .margin({ top: 4 })
-      }
-      .padding(20)
-      .width(360)
-      .backgroundColor(COL_SIDEBAR)
-      .borderRadius(12)
-    }
-    .width('100%')
-    .height('100%')
-    .justifyContent(FlexAlign.Center)
-    .backgroundColor('#00000088')
-  }
-
-  build() {
-    Stack() {
-      Row() {
-        this.sidebar()
-        this.mainArea()
-        this.monitorPanel()
-      }
-      .width('100%')
-      .height('100%')
-
-      if (this.showConnectDialog) {
-        this.connectDialog()
-      }
-      if (this.showSftpTextEditor) {
-        this.sftpTextEditorDialog()
-      }
-      if (this.showMonitor) {
-        this.monitorDialog()
-      }
-    }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(COL_BG)
   }
 
   @Builder
@@ -2146,9 +4885,9 @@ struct Index {
             .layoutWeight(1)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text('✕')
+          SymbolGlyph($r('sys.symbol.xmark'))
             .fontSize(16)
-            .fontColor(COL_FG_DIM)
+            .fontColor([COL_FG_DIM])
             .onClick((): void => {
               this.showSftpTextEditor = false;
             })
@@ -2160,7 +4899,7 @@ struct Index {
           .height(280)
           .backgroundColor('#1A1A1A')
           .fontColor(COL_FG)
-          .fontSize(13)
+          .fontSize(FS_MD)
           .onChange((v: string): void => {
             this.sftpTextContent = v;
           })
@@ -2182,12 +4921,274 @@ struct Index {
       }
       .padding(20)
       .width('80%')
-      .backgroundColor(COL_SIDEBAR)
-      .borderRadius(12)
+      .backgroundColor(T_BG_PANEL)
+      .borderRadius(RADIUS_LG)
+      .border({ width: 1, color: T_BORDER_STRONG })
     }
     .width('100%')
     .height('100%')
     .justifyContent(FlexAlign.Center)
     .backgroundColor('#00000088')
+  }
+
+  build() {
+    Stack() {
+      // 全屏沉浸后内容整体避开状态栏（背景色已铺满全屏）
+      // 顶部 padding 由 QuickAbility 记录的状态栏高度（vp）提供
+      // 三栏布局（对应桌面版 app.slint）：左快速连接侧栏 / 中标签+终端+SFTP / 右运行状态
+      Row() {
+        // ── 左：快速连接侧栏（常驻）────────────────────────────────────────
+        if (this.sidebarCollapsed) {
+          // 折叠条：点击展开
+          Column() {
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(16)
+              .fontColor([T_TEXT_SECONDARY])
+              .width(22)
+              .height(28)
+              .borderRadius(RADIUS_SM)
+              .margin({ top: 8 })
+              .onClick((): void => {
+                this.sidebarCollapsed = false;
+              })
+          }
+          .width(24)
+          .height('100%')
+          .backgroundColor(T_BG_PANEL_ALT)
+          .border({ width: { right: 1 }, color: COL_BORDER })
+          .alignItems(HorizontalAlign.Center)
+        } else {
+          Column() {
+            WelcomeView({
+              sessions: $sessions,
+              extraGroups: $extraGroups,
+              collapsedGroups: $collapsedGroups,
+              compact: true,
+              onCollapse: (): void => {
+                this.sidebarCollapsed = true;
+              },
+              onNewSession: (): void => {
+                this.editingSession = null;
+                this.showSessionDialog = true;
+              },
+              onConnectSession: (s: Session): void => {
+                this.connectSession(s);
+              },
+              onEditSession: (s: Session): void => {
+                this.editingSession = s;
+                this.showSessionDialog = true;
+              },
+              onDuplicateSession: (s: Session): void => {
+                this.duplicateSession(s);
+              },
+              onRemoveSession: (s: Session): void => {
+                this.removeSession(s);
+              },
+              onMoveSession: (s: Session, g: string): void => {
+                this.moveSession(s, g);
+              },
+              onReorder: (id: string, dir: number): boolean => this.reorderSession(id, dir),
+              onReorderEnd: (): void => {
+                this.saveAll();
+              },
+              onToggleGroup: (g: string): void => {
+                this.toggleGroup(g);
+              },
+              onNewGroup: (): void => {
+                this.openTextInput('新建分组', '', 'new_group', '');
+              },
+              onEditGroup: (g: string): void => {
+                this.openTextInput('重命名分组', g, 'rename_group', g);
+              },
+              onDeleteGroup: (g: string): void => {
+                this.deleteGroup(g);
+              },
+            })
+          }
+          .width(this.sidebarWidth)
+          .height('100%')
+        }
+
+        // ── 左侧栏可拖动分隔条（仅展开时显示）─────────────────────────────
+        if (!this.sidebarCollapsed) {
+          Row()
+            .width(6)
+            .height('100%')
+            .hoverEffect(HoverEffect.None)
+            .backgroundColor(this.sidebarDragHover ? '#4a90e255' : Color.Transparent)
+            .onHover((isHover: boolean): void => {
+              this.sidebarDragHover = isHover;
+              if (isHover) {
+                cursorControl.setCursor(pointer.PointerStyle.RESIZE_LEFT_RIGHT);
+              } else {
+                cursorControl.restoreDefault();
+              }
+            })
+            .gesture(PanGesture({ direction: PanDirection.Horizontal, distance: 4 })
+              .onActionStart((_e: GestureEvent): void => {
+                this.sidebarWidthStart = this.sidebarWidth;
+                cursorControl.setCursor(pointer.PointerStyle.RESIZE_LEFT_RIGHT);
+              })
+              .onActionUpdate((e: GestureEvent): void => {
+                this.sidebarWidth = Math.min(480, Math.max(180, this.sidebarWidthStart + e.offsetX));
+              })
+              .onActionEnd((_e: GestureEvent): void => {
+                cursorControl.restoreDefault();
+              })
+              .onActionCancel((): void => {
+                cursorControl.restoreDefault();
+              }))
+        }
+
+        // ── 中：标签栏 + 状态行 + 主区 ─────────────────────────────────────
+        Column() {
+          TabBarView({
+            tabs: $tabs,
+            activeId: $activeTabId,
+            onSelect: (id: string): void => {
+              this.switchTab(id);
+            },
+            onClose: (id: string): void => {
+              this.closeTab(id);
+            },
+            onSettings: (): void => {
+              // 读取齿轮按钮真实窗口坐标：弹窗右缘贴按钮右缘、位于其下方
+              let x = 0;
+              let y = 0;
+              let ok = false;
+              try {
+                const rect = componentUtils.getRectangleById('settings_gear');
+                // windowOffset/size 返回物理像素 px，position() 用 vp，必须先除以屏幕密度
+                const density = display.getDefaultDisplaySync().densityPixels;
+                const gxVp = parseFloat(String(rect.windowOffset.x)) / density;
+                const gyVp = parseFloat(String(rect.windowOffset.y)) / density;
+                const gwVp = parseFloat(String(rect.size.width)) / density;
+                const ghVp = parseFloat(String(rect.size.height)) / density;
+                if (!isNaN(gxVp) && !isNaN(gyVp) && !isNaN(gwVp) && !isNaN(ghVp)) {
+                  // 弹层 Stack 起点在状态栏避让之后，窗口 y 坐标需减去避让高度
+                  x = Math.max(8, gxVp + gwVp - 240);
+                  y = gyVp - this.topAvoidVp + ghVp + 4;
+                  ok = true;
+                }
+              } catch (e) {
+              }
+              if (!ok) {
+                // 坐标获取失败时回退到估算位置
+                x = this.menuAreaW - 240 - (this.monitorCollapsed ? 8 : this.monitorWidth + 6);
+                y = this.topAvoidVp + 42;
+              }
+              this.settingsX = x;
+              this.settingsY = y;
+              this.menuOpenedAt = Date.now();
+              this.showSettings = !this.showSettings;
+            },
+            onContextMenu: (id: string, x: number, y: number): void => {
+              this.menuOpenedAt = Date.now();
+              this.setMenuPos(x, y - this.topAvoidVp);
+              this.ctxTabId = id;
+            },
+            onReorder: (id: string, dir: number): boolean => this.reorderTab(id, dir),
+          })
+          if (this.isTerminalActive()) {
+            this.mainArea()
+          } else {
+            // 空窗格：无标签时提示从左侧选择
+            Column() {
+              Text('未打开会话')
+                .fontSize(FS_MD + 2)
+                .fontColor(T_TEXT_MUTED)
+              Text('从左侧选择一个会话连接，或点击「+ 新建会话」')
+                .fontSize(FS_SM)
+                .fontColor(COL_FG_DIM)
+                .margin({ top: 8 })
+            }
+            .layoutWeight(1)
+            .width('100%')
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(COL_BG)
+          }
+        }
+        .layoutWeight(1)
+        .height('100%')
+        .margin({ top: 2, bottom: 2, left: 2, right: 2 })
+        .borderRadius(RADIUS_MD)
+        .border({ width: 1, color: T_BORDER_SUBTLE })
+        .clip(true)
+        .backgroundColor(T_BG_PANEL_ALT)
+
+        // ── 右：运行状态 ───────────────────────────────────────────────────
+        this.monitorRail()
+      }
+      .width('100%')
+      .height('100%')
+
+      if (this.showSessionDialog) {
+        SessionDialogView({
+          editing: this.editingSession,
+          groups: this.dialogGroups(),
+          sessions: this.sessions,
+          onSubmit: (s: Session): void => {
+            this.submitSession(s);
+          },
+          onTest: (s: Session): Promise<string> => this.testSession(s),
+          onCancel: (): void => {
+            this.showSessionDialog = false;
+            this.editingSession = null;
+          },
+        })
+      }
+      if (this.showTextInput) {
+        TextInputDialog({
+          title: this.textInputTitle,
+          initial: this.textInputInitial,
+          placeholder: this.textInputMode === 'new_group' ? '分组名称' : '名称',
+          onOk: (v: string): void => {
+            this.onTextInputOk(v);
+          },
+          onCancel: (): void => {
+            this.showTextInput = false;
+          },
+        })
+      }
+      if (this.ctxTabId !== '') {
+        this.tabCtxMenu()
+      }
+      if (this.showTermMenu) {
+        this.termCtxMenu()
+      }
+      if (this.fileMenuEntry !== null || this.blankMenuOpen) {
+        this.fileCtxMenu()
+      }
+      if (this.showMonitor) {
+        this.monitorDialog()
+      }
+      if (this.showSftpTextEditor) {
+        this.sftpTextEditorDialog()
+      }
+      if (this.showTransferPanel) {
+        this.transferHistoryDialog()
+      }
+      if (this.showSysInfo) {
+        this.sysInfoDialog()
+      }
+      if (this.showSettings) {
+        this.settingsMenu()
+      }
+      if (this.showAbout) {
+        this.aboutDialog()
+      }
+      if (this.showShortcuts) {
+        this.shortcutsDialog()
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(T_BG_ROOT)
+    .padding({ top: this.topAvoidVp })
+    .onAreaChange((_o: Area, n: Area): void => {
+      // 常驻记录窗口 vp 尺寸：右键菜单位置钳制与手势坐标换算（首开即可用）
+      this.menuAreaW = n.width as number;
+      this.menuAreaH = n.height as number;
+    })
   }
 }
