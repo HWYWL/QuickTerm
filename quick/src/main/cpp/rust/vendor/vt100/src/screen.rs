@@ -80,6 +80,15 @@ pub struct Screen {
     visual_bell_count: usize,
 
     errors: usize,
+
+    /// xterm 语义的 wrap-pending：上一次可见字符写入恰好触发自动折行
+    /// （vt100 0.15 写满即折行，光标已在新行行首）。此时紧随的 \n 需要吞掉
+    /// 一次，否则"\r\n"会多余滚动一行（满行后多出空行）。标志只在下一次
+    /// 可见字符写入（text）时清除——中间夹转义序列（如行尾 \x1b[0m）时
+    /// \n 仍应被吞。旧实现用"光标在行首且上一行末列有内容"的启发式判断，
+    /// 满屏滚动的会话（堡垒机满屏服务器列表）里历史满行会让后续所有 \n
+    /// 被永久误吞，输出全部堆叠覆盖在同一行。
+    wrap_pending: bool,
 }
 
 impl Screen {
@@ -107,6 +116,8 @@ impl Screen {
             visual_bell_count: 0,
 
             errors: 0,
+
+            wrap_pending: false,
         }
     }
 
@@ -849,7 +860,11 @@ impl Screen {
                 wrap = true;
             }
         }
+        // 新的可见字符写入会消耗掉之前的 wrap-pending（若本次写入再次
+        // 折行，wrap_pending 会在下面重新置位）
+        self.wrap_pending = false;
         self.grid_mut().col_wrap(width, wrap);
+        self.wrap_pending = wrap;
         let pos = self.grid().pos();
 
         if width == 0 {
@@ -1067,21 +1082,16 @@ impl Screen {
         // soon as a character is written past the last column, and lf() then
         // scrolls again - so a line written exactly up to the last column
         // followed by \r\n produces a spurious blank line (wide `ls` output,
-        // long banner lines). xterm handles this by deferring the wrap: when
-        // the cursor sits at column 0 of an untouched row and the previous
-        // row's last column has contents, the newline is eaten.
-        let pos = self.grid().pos();
-        if pos.col == 0 && pos.row > 0 {
-            let cols = self.grid().size().cols;
-            let prev_last = self
-                .grid()
-                .drawing_cell(crate::grid::Pos {
-                    row: pos.row - 1,
-                    col: cols - 1,
-                });
-            if prev_last.map_or(false, |c| c.has_contents()) {
-                return;
-            }
+        // long banner lines). xterm handles this by deferring the wrap: the
+        // newline right after an auto-wrap is eaten, tracked explicitly via
+        // wrap_pending (set in text()). The previous heuristic here ("cursor
+        // at col 0 && previous row's last column has contents") misfired on
+        // full-screen scrolled sessions (e.g. bastion host server lists):
+        // every subsequent \n was permanently eaten and all output stacked
+        // onto a single line.
+        if self.wrap_pending {
+            self.wrap_pending = false;
+            return;
         }
         self.grid_mut().row_inc_scroll(1);
     }

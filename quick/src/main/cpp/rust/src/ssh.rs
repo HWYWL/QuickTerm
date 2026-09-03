@@ -16,6 +16,37 @@ use russh::{Channel, ChannelMsg, Disconnect};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 // ---------------------------------------------------------------------------
+// hilog 桥接（OpenHarmony NDK）：诊断用，替代 eprintln!（其不进入 hilog）。
+// LOG_APP=0，LOG_INFO=4，DOMAIN 与 ArkTS 侧一致（0x0000）。
+// ---------------------------------------------------------------------------
+extern "C" {
+    fn OH_LOG_PrintMsg(
+        typ: i32,
+        level: i32,
+        domain: u32,
+        tag: *const c_char,
+        message: *const c_char,
+    ) -> i32;
+}
+
+const HILOG_DOMAIN: u32 = 0x0000;
+
+fn meat_log(level: i32, msg: &str) {
+    if let (Ok(cmsg), Ok(ctag)) = (
+        std::ffi::CString::new(msg),
+        std::ffi::CString::new("meatcore"),
+    ) {
+        unsafe {
+            OH_LOG_PrintMsg(0, level, HILOG_DOMAIN, ctag.as_ptr(), cmsg.as_ptr());
+        }
+    }
+}
+
+fn meat_info(msg: &str) {
+    meat_log(4, msg);
+}
+
+// ---------------------------------------------------------------------------
 // C ABI 事件类型
 // ---------------------------------------------------------------------------
 pub const EVT_CONNECTED: i32 = 1; // data = 空
@@ -153,6 +184,18 @@ impl Handler for SshHandler {
 enum SessionCmd {
     Write(Vec<u8>),
     Resize(u32, u32),
+    /// 辅助通道查询（monitor/sysinfo/proc）：必须由主循环 task 打开，
+    /// 不能在 detached task 里 `channel_open_session()`——那会与主通道
+    /// `channel.wait()` 的 poll 并发，让 russh/严格服务器（堡垒机）在主
+    /// monitor 启动时关闭主 PTY（对齐 meatshell #264）。
+    Query(QueryKind),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum QueryKind {
+    Monitor,
+    Sysinfo,
+    Proc,
 }
 
 pub struct SessionCtx {
@@ -194,30 +237,36 @@ const PROMPT_SHELL_PROBE: &[u8] = b"if [ -n \"$BASH_VERSION\" ]; then printf '__
     else printf '__MEATSHELL_SHELL__:other\\n'; fi";
 
 /// 单次探测：exec 探测串并解析 shell 类型。返回 None = 通道/执行失败。
-/// 对齐 meatshell：exec 后立即 eof()（告知 stdin 关闭）、不显式 close
-/// （通道随 future drop 自然关闭）。
+/// 必须 drain 到 Close（含服务器 CHANNEL_CLOSE）再返回，不能看到标记就 break：
+/// 有些服务器激进复用 channel id，探测通道尚未拆除就打开下一个通道（交互 shell）
+/// 会误拆主通道（对齐 meatshell #264）。
 async fn probe_prompt_setup_once(handle: &Handle<SshHandler>) -> Option<bool> {
     let mut channel = handle.channel_open_session().await.ok()?;
     channel.exec(true, PROMPT_SHELL_PROBE).await.ok()?;
     let _ = channel.eof().await;
     let mut output: Vec<u8> = Vec::new();
+    let mut supported: Option<bool> = None;
     while let Some(message) = channel.wait().await {
         match message {
-            ChannelMsg::Data { data } => {
-                output.extend_from_slice(&data);
-                if find_subsequence(&output, b"__MEATSHELL_SHELL__:").is_some() {
-                    break;
-                }
-                if output.len() > 256 {
-                    break;
+            ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
+                if supported.is_none() {
+                    output.extend_from_slice(&data);
+                    if find_subsequence(&output, b"__MEATSHELL_SHELL__:bash").is_some()
+                        || find_subsequence(&output, b"__MEATSHELL_SHELL__:zsh").is_some()
+                    {
+                        supported = Some(true);
+                    } else if find_subsequence(&output, b"__MEATSHELL_SHELL__:other").is_some()
+                        || output.len() > 256
+                    {
+                        supported = Some(false);
+                    }
                 }
             }
             ChannelMsg::Close => break,
             _ => {}
         }
     }
-    Some(find_subsequence(&output, b"__MEATSHELL_SHELL__:bash").is_some()
-        || find_subsequence(&output, b"__MEATSHELL_SHELL__:zsh").is_some())
+    supported
 }
 
 /// 探测远端 shell 是否支持提示符钩子注入（bash/zsh）。
@@ -239,6 +288,85 @@ async fn remote_supports_prompt_setup(handle: &Handle<SshHandler>) -> bool {
     .ok()
     .flatten()
     .unwrap_or(false)
+}
+
+/// 非阻塞 flush 待写输入：只发送当前发送窗口允许的部分，剩余留待下次
+/// （收到 WindowAdjusted 或用户继续输入时）再 flush。
+///
+/// `channel.data()` 在发送窗口耗尽时会阻塞等待远端窗口调整（WindowAdjusted）；
+/// 若在主循环内直接 await 会卡死整个会话（读侧也一并停滞）。因此先查
+/// `writable_packet_size` 只发窗口能容纳的量（<= min(max_packet, window)），
+/// 保证本次 `data()` 绝不阻塞；窗口不足时缓存，窗口恢复后由 WindowAdjusted
+/// 分支再次 flush。
+async fn flush_write_backlog(session_id: u64, channel: &Channel<Msg>, backlog: &mut Vec<u8>) {
+    if backlog.is_empty() {
+        return;
+    }
+    let w = channel.writable_packet_size().await;
+    if w == 0 {
+        meat_info(&format!(
+            "[ssh:{}] write backlog {}b waiting (window 0)",
+            session_id,
+            backlog.len()
+        ));
+        return;
+    }
+    let n = w.min(backlog.len());
+    let chunk: Vec<u8> = backlog.drain(..n).collect();
+    meat_info(&format!("[ssh:{}] flush {}b (window {})", session_id, n, w));
+    if let Err(e) = channel.data(&chunk[..]).await {
+        meat_info(&format!("[ssh:{}] write err: {e}", session_id));
+    }
+}
+
+/// 在主循环 task 内打开辅助通道执行一次采集（对齐 meatshell #264：
+/// 辅助通道必须在主循环 task 打开，不能在 detached task 里并发打开，
+/// 否则严格服务器会在主 PTY 上关闭连接）。整体带 timeout 保护，避免
+/// 堡垒机上通道打开/命令执行卡住时拖死主循环。
+///
+/// 返回 false = 通道打开失败/超时（服务器禁止多通道，如堡垒机
+/// AdministrativelyProhibited，或负载高时超时）。调用方累计连续失败，
+/// 达到阈值后停用该会话的辅助查询——堡垒机场景下重试永远失败，且每次
+/// 尝试都在主循环内占用 1~2 秒，用户按键 write 会在命令队列里排队数秒
+/// （表现为"输入命令 5 秒后才显示/回车没反应"）。
+async fn run_auxiliary_query(session_id: u64, handle: &Handle<SshHandler>, kind: QueryKind) -> bool {
+    let (cmd, evt, timeout) = match kind {
+        QueryKind::Monitor => (MON_CMD_ONCE, EVT_MONITOR, 3),
+        QueryKind::Proc => (PROC_CMD, EVT_PROC, 3),
+        // sysinfo 含 lspci/hostname 等可能偏慢的命令，放宽到 8 秒
+        QueryKind::Sysinfo => (SYS_CMD, EVT_SYSINFO, 8),
+    };
+    let operation = async {
+        let mut channel = handle.channel_open_session().await?;
+        channel.exec(true, cmd).await?;
+        // 只在 Close 时结束：ExitStatus/Eof 之后仍可能有余下 Data（如 df 输出），
+        // 提前 break 会丢掉尾部数据。
+        let mut buf: Vec<u8> = Vec::with_capacity(8192);
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                ChannelMsg::Data { data } => buf.extend_from_slice(&data),
+                ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        Ok::<Vec<u8>, anyhow::Error>(buf)
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(timeout), operation).await {
+        Ok(Ok(buf)) => {
+            if !buf.is_empty() {
+                dispatch(session_id, evt, buf);
+            }
+            true
+        }
+        Ok(Err(e)) => {
+            meat_info(&format!("[ssh:{session_id}] query {kind:?} err: {e}"));
+            false
+        }
+        Err(_) => {
+            meat_info(&format!("[ssh:{session_id}] query {kind:?} timeout"));
+            false
+        }
+    }
 }
 
 /// Shell 集成注入串（对齐 meatshell PROMPT_BODY 的 cwd 部分，简化版）：
@@ -268,8 +396,17 @@ async fn session_loop(
     let mut suppress_echo = false;
     let mut echo_buf: Vec<u8> = Vec::new();
     // 抑制兜底：堡垒机菜单式受限 shell 不执行注入钩子，ready 永不到达。
-    // 用户开始敲键即解除抑制；超时（8s）在数据到达时惰性检查（无 timer 开销）
+    // 用户开始敲键即解除抑制；超时（3s）在数据到达时惰性检查（无 timer 开销）。
+    // ready 由 shell 在注入后毫秒级输出，3s 已非常宽裕；兜底过长会让堡垒机
+    // 会话的开屏输出被多吞数秒（表现为"屏幕长时间无反应"）。
     let mut suppress_deadline = std::time::Instant::now();
+    // 辅助查询熔断：连续 2 次通道打开失败（AdministrativelyProhibited/超时）
+    // 即停用该会话的 monitor/proc/sysinfo 查询。堡垒机只允许单一会话通道，
+    // 重试永远失败；且每次尝试都在主循环占用 1~2 秒（网络往返），用户按键
+    // 的 Write 命令在 cmd_rx 里排队 5~9 秒——"输入 5 秒才显示"的直接根因。
+    // 成功一次即清零，正常服务器的偶发失败不会误熔断。
+    let mut aux_fail: u32 = 0;
+    let mut aux_disabled = false;
     // EVT_SCREEN 节流：刷屏时限 20fps（50ms/帧），避免屏幕帧解析洪流占满
     // ArkTS 主线程拖慢按键响应；用户输入（Write）时总是补发最新屏
     let mut last_screen_at = std::time::Instant::now() - std::time::Duration::from_secs(1);
@@ -277,6 +414,8 @@ async fn session_loop(
     let mut dirty_deadline = tokio::time::Instant::now(); // 节流跳过帧的补发时间
     let mut pending: Option<Vec<u8>> = None; // 跨块的 OSC 7 序列前缀
     let mut last_cwd = String::new(); // 同路径重复报告不上行（去重）
+    // 窗口满时缓存的待写输入（非阻塞写：见 flush_write_backlog）
+    let mut write_backlog: Vec<u8> = Vec::new();
     loop {
         tokio::select! {
             _ = tokio::time::sleep_until(dirty_deadline), if screen_dirty => {
@@ -296,11 +435,13 @@ async fn session_loop(
                         if suppress_echo {
                             suppress_echo = false;
                             echo_buf.clear();
+                            meat_info(&format!("[ssh:{}] suppress off by input", session_id));
                         }
-                        eprintln!("[meatcore] write {} bytes", bytes.len());
-                        if let Err(e) = channel.data(&bytes[..]).await {
-                            eprintln!("[meatcore] write err: {e}");
-                        }
+                        meat_info(&format!("[ssh:{}] write {}b", session_id, bytes.len()));
+                        // 非阻塞写：缓存输入并只 flush 窗口允许的部分，
+                        // 绝不阻塞主循环（堡垒机跳转后不读输入时发送窗口会耗尽）
+                        write_backlog.extend_from_slice(&bytes);
+                        flush_write_backlog(session_id, &channel, &mut write_backlog).await;
                         // 用户输入时若有被节流跳过的屏幕帧，立即补发最新屏
                         if screen_dirty {
                             let screen = serialize_screen(&mut parser.lock().unwrap());
@@ -313,6 +454,30 @@ async fn session_loop(
                         parser.lock().unwrap().set_size(rows as u16, cols as u16);
                         let _ = channel.window_change(cols, rows, 0, 0).await;
                     }
+                    Some(SessionCmd::Query(kind)) => {
+                        // 辅助通道查询必须在主循环 task 内打开（对齐 meatshell #264）：
+                        // detached task 并发打开辅助通道会让严格服务器（堡垒机）
+                        // 在主 monitor/proc 启动时关闭主 PTY，表现为跳转后卡死。
+                        if aux_disabled {
+                            // 已熔断：服务器禁止多通道（堡垒机），重试只会反复
+                            // 阻塞主循环、拖延用户输入。直接丢弃查询。
+                            continue;
+                        }
+                        if let Some(ctx) = get_session(session_id) {
+                            if run_auxiliary_query(session_id, &ctx.handle, kind).await {
+                                aux_fail = 0;
+                            } else {
+                                aux_fail += 1;
+                                if aux_fail >= 2 {
+                                    aux_disabled = true;
+                                    meat_info(&format!(
+                                        "[ssh:{session_id}] aux queries disabled: server rejects extra channels ({} consecutive failures)",
+                                        aux_fail
+                                    ));
+                                }
+                            }
+                        }
+                    }
                     None => {
                         // 命令通道关闭（会话被移除）
                         let _ = channel.eof().await;
@@ -323,13 +488,19 @@ async fn session_loop(
             msg = channel.wait() => {
                 match msg {
                     Some(ChannelMsg::Data { data }) => {
-                        eprintln!("[meatcore] data recv {} bytes", data.len());
+                        meat_info(&format!(
+                            "[ssh:{}] data {}b suppress={}",
+                            session_id,
+                            data.len(),
+                            suppress_echo
+                        ));
                         let mut data = data.to_vec();
                         // 抑制超时惰性检查：堡垒机菜单 shell 等钩子未执行、ready 永不到达时，
                         // 数据/输入到达即解除（无 timer 常驻开销）
                         if suppress_echo && std::time::Instant::now() >= suppress_deadline {
                             suppress_echo = false;
                             echo_buf.clear();
+                            meat_info(&format!("[ssh:{}] suppress off by timeout", session_id));
                         }
                         // 首屏输出先正常上屏（对齐 meatshell：首屏不等集成），
                         // 本块处理完后再注入钩子并进入回显抑制
@@ -345,11 +516,13 @@ async fn session_loop(
                                 suppress_echo = false;
                                 echo_buf.clear();
                                 data = tail;
+                                meat_info(&format!("[ssh:{}] suppress off by ready, tail {}b", session_id, data.len()));
                             } else {
                                 // 缓冲上限：超限说明钩子未执行（标记不会再来），清空并解除抑制
                                 if echo_buf.len() > 65536 {
                                     suppress_echo = false;
                                     echo_buf.clear();
+                                    meat_info(&format!("[ssh:{}] suppress off by 64k", session_id));
                                 }
                                 continue;
                             }
@@ -432,9 +605,15 @@ async fn session_loop(
                             suppress_echo = true;
                             echo_buf.clear();
                             suppress_deadline = std::time::Instant::now()
-                                + std::time::Duration::from_millis(8000);
+                                + std::time::Duration::from_millis(3000);
+                            meat_info(&format!("[ssh:{}] inject -> suppress on", session_id));
                             let _ = channel.data(PROMPT_SETUP.as_bytes()).await;
                         }
+                    }
+                    Some(ChannelMsg::WindowAdjusted { new_size }) => {
+                        // 远端补充发送窗口 → flush 因窗口满而缓存的输入
+                        meat_info(&format!("[ssh:{}] window adjusted {new_size}", session_id));
+                        flush_write_backlog(session_id, &channel, &mut write_backlog).await;
                     }
                     Some(ChannelMsg::ExitStatus { .. }) | None => {
                         // 远端关闭通道或进程退出 → 会话结束
@@ -1113,39 +1292,18 @@ const MON_CMD_ONCE: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
     echo __DF__; \
     df -kP 2>/dev/null || df -k 2>/dev/null || df 2>/dev/null\n";
 
-/// 采集一轮系统监控：打开临时 exec channel 执行 MON_CMD_ONCE，
-/// 收集全部输出（命令退出时缓冲 flush），经 EVT_MONITOR 一次性上行。
+/// 采集一轮系统监控：经主循环 task 打开临时 exec channel 执行 MON_CMD_ONCE，
+/// 收集全部输出后经 EVT_MONITOR 一次性上行（对齐 meatshell #264：辅助通道
+/// 必须由主循环 task 打开，不能 detached task 并发打开）。
 #[no_mangle]
 pub extern "C" fn meat_ssh_monitor_query(session_id: u64) -> i32 {
     let Some(ctx) = SESSIONS.lock().unwrap().get(&session_id).cloned() else {
         return -2;
     };
-    let rt = runtime();
-    rt.spawn(async move {
-        // channel_open_session 是 &self，可共享 handle（russh 0.49）
-        match ctx.handle.channel_open_session().await {
-            Ok(mut mon_channel) => {
-                if mon_channel.exec(true, MON_CMD_ONCE).await.is_err() {
-                    return;
-                }
-                let mut buf: Vec<u8> = Vec::with_capacity(4096);
-                // 只在 Close 时结束：ExitStatus/Eof 之后仍可能有余下 Data（如 df 输出），
-                // 提前 break 会丢掉尾部数据，导致磁盘列为空。
-                while let Some(msg) = mon_channel.wait().await {
-                    match msg {
-                        ChannelMsg::Data { data } => buf.extend_from_slice(&data),
-                        ChannelMsg::Close => break,
-                        _ => {}
-                    }
-                }
-                if !buf.is_empty() {
-                    dispatch(session_id, EVT_MONITOR, buf);
-                }
-            }
-            Err(_) => {}
-        }
-    });
-    0
+    ctx.cmd_tx
+        .send(SessionCmd::Query(QueryKind::Monitor))
+        .map(|_| 0)
+        .unwrap_or(-3)
 }
 
 /// 一次性系统信息命令（对齐 meatshell SYS_CMD 全文）：__SYS__ 之前为轻量
@@ -1174,37 +1332,17 @@ const SYS_CMD: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
     awk -F: '/bogomips/{gsub(/^[ \\t]+/,\"\",$2); print \"CPU_BOGO=\"$2; exit}' /proc/cpuinfo 2>/dev/null; \
     lspci 2>/dev/null | awk -F': ' '/VGA|3D|Display/{print \"GPU=\" $2; exit}'\n";
 
-/// 采集一次详细系统信息：打开临时 exec channel 执行 SYS_CMD，收满全部输出
-/// （等 Close，避免 ExitStatus/Eof 早断丢尾部 GPU 行）后经 EVT_SYSINFO 上行。
-/// 与监控轮询分离：lspci 等探测慢时只影响本次弹窗，不拖累 2s 资源采样。
+/// 采集一次详细系统信息：经主循环 task 打开临时 exec channel 执行 SYS_CMD，
+/// 收满全部输出后经 EVT_SYSINFO 上行（对齐 meatshell #264）。
 #[no_mangle]
 pub extern "C" fn meat_ssh_sysinfo_query(session_id: u64) -> i32 {
     let Some(ctx) = SESSIONS.lock().unwrap().get(&session_id).cloned() else {
         return -2;
     };
-    let rt = runtime();
-    rt.spawn(async move {
-        match ctx.handle.channel_open_session().await {
-            Ok(mut sys_channel) => {
-                if sys_channel.exec(true, SYS_CMD).await.is_err() {
-                    return;
-                }
-                let mut buf: Vec<u8> = Vec::with_capacity(2048);
-                while let Some(msg) = sys_channel.wait().await {
-                    match msg {
-                        ChannelMsg::Data { data } => buf.extend_from_slice(&data),
-                        ChannelMsg::Close => break,
-                        _ => {}
-                    }
-                }
-                if !buf.is_empty() {
-                    dispatch(session_id, EVT_SYSINFO, buf);
-                }
-            }
-            Err(_) => {}
-        }
-    });
-    0
+    ctx.cmd_tx
+        .send(SessionCmd::Query(QueryKind::Sysinfo))
+        .map(|_| 0)
+        .unwrap_or(-3)
 }
 
 /// 进程采样命令（对齐 meatshell PROC_CMD 的一次性版本，轮询由 ArkTS 驱动）：
@@ -1216,34 +1354,15 @@ const PROC_CMD: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
     echo __PS__; \
     ps -eo pid,user:32,pcpu,pmem,args --sort=-pcpu 2>/dev/null | head -n 16 | cut -c -200\n";
 
-/// 采样一次进程列表：临时 exec channel 执行 PROC_CMD，收满全部输出（等 Close）
-/// 后经 EVT_PROC 上行，解析在 ArkTS 侧。
+/// 采样一次进程列表：经主循环 task 打开临时 exec channel 执行 PROC_CMD，
+/// 收满全部输出后经 EVT_PROC 上行（对齐 meatshell #264）。
 #[no_mangle]
 pub extern "C" fn meat_ssh_proc_query(session_id: u64) -> i32 {
     let Some(ctx) = SESSIONS.lock().unwrap().get(&session_id).cloned() else {
         return -2;
     };
-    let rt = runtime();
-    rt.spawn(async move {
-        match ctx.handle.channel_open_session().await {
-            Ok(mut proc_channel) => {
-                if proc_channel.exec(true, PROC_CMD).await.is_err() {
-                    return;
-                }
-                let mut buf: Vec<u8> = Vec::with_capacity(8192);
-                while let Some(msg) = proc_channel.wait().await {
-                    match msg {
-                        ChannelMsg::Data { data } => buf.extend_from_slice(&data),
-                        ChannelMsg::Close => break,
-                        _ => {}
-                    }
-                }
-                if !buf.is_empty() {
-                    dispatch(session_id, EVT_PROC, buf);
-                }
-            }
-            Err(_) => {}
-        }
-    });
-    0
+    ctx.cmd_tx
+        .send(SessionCmd::Query(QueryKind::Proc))
+        .map(|_| 0)
+        .unwrap_or(-3)
 }

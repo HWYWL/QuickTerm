@@ -51,4 +51,4 @@ add_custom_command(
 add_custom_target(meatcore ALL DEPENDS ${RUST_OUT_LIB})
 
 add_library(quick SHARED napi_init.cpp)
-target_link_libraries(quick PUBLIC libace_napi.z.so libtime_service_ndk.so ${RUST_OUT_LIB})
+target_link_libraries(quick PUBLIC libace_napi.z.so libtime_service_ndk.so libhilog_ndk.z.so ${RUST_OUT_LIB})
