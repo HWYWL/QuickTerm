@@ -60,7 +60,7 @@ struct StatRow {
       .width('100%')
       .height(14)
       .borderRadius(2)
-      .backgroundColor(T_BG_ROOT)
+      .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层
       .layoutWeight(2)
       .clip(true)
 
@@ -159,6 +159,7 @@ struct NetGraph {
 @Component
 export struct MonitorPanel {
   @ObjectLink tab: TermTab;
+  @StorageProp('wallpaperTint') wallpaperTint: string = T_BG_ROOT;
   onCollapse: () => void = () => {};
   onSysInfo: () => void = () => {};
 
@@ -373,7 +374,7 @@ export struct MonitorPanel {
     .width('100%')
     .height('100%')
     .padding(10)
-    .backgroundColor(T_BG_PANEL)
+    .backgroundColor(this.wallpaperTint) // 半透明面板底：壁纸透出且文字可读
     .borderRadius(RADIUS_MD)
     .border({ width: 1, color: T_BORDER_SUBTLE })
     .alignItems(HorizontalAlign.Start)

@@ -41,6 +41,8 @@ export struct WelcomeView {
   @State ctxGroup: string = '';
   // 菜单打开时刻：防右键 press 打开后同一次操作的合成点击立即关闭
   private menuOpenedAt: number = 0;
+  // 壁纸蒙层色（Index 按壁纸/遮罩写入 AppStorage）
+  @StorageProp('wallpaperTint') wallpaperTint: string = T_BG_ROOT;
   // 菜单弹出位置（组件坐标，跟随鼠标；长按打开时保持居中）
   @StorageProp('topAvoidVp') topAvoidVp: number = 0;
   @State ctxMenuX: number = 8;
@@ -411,7 +413,7 @@ export struct WelcomeView {
         .layoutWeight(1)
         .width('100%')
         .padding(this.compact ? 12 : 16)
-        .backgroundColor(T_BG_PANEL)
+        .backgroundColor(Color.Transparent) // 快速连接卡片：壁纸模式下透出蒙层
         .borderRadius(RADIUS_MD)
         .border({ width: 1, color: T_BORDER_SUBTLE })
         .margin(this.compact
@@ -420,7 +422,7 @@ export struct WelcomeView {
       }
       .width('100%')
       .height('100%')
-      .backgroundColor(T_BG_ROOT)
+      .backgroundColor(this.wallpaperTint) // 半透明面板底：壁纸透出且文字可读
       .onAreaChange((_o: Area, n: Area): void => {
         // 记录侧栏尺寸：菜单弹出位置钳制用
         this.sidebarW = n.width as number;

@@ -52,7 +52,7 @@ export struct TabBarView {
     .padding({ left: 10, right: 6 })
     .borderRadius(RADIUS_SM)
     .border({ width: 2, color: tab.id === this.activeId ? T_ACCENT : Color.Transparent })
-    .backgroundColor(tab.id === this.activeId ? T_TAB_ACTIVE_BG : Color.Transparent)
+    .backgroundColor(tab.id === this.activeId ? '#00000055' : Color.Transparent)
     .onClick((): void => {
       this.onSelect(tab.id);
     })
@@ -131,7 +131,7 @@ export struct TabBarView {
     .width('100%')
     .height(36)
     .padding(3)
-    .backgroundColor(T_BG_PANEL_ALT)
+    .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层
     .alignItems(VerticalAlign.Center)
   }
 }
