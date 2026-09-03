@@ -41,6 +41,9 @@ export struct SessionDialogView {
   @State charsetOpen: boolean = false;
   @State jumpOpen: boolean = false;
   isEditing: boolean = false;
+  // 弹窗面板/标题栏色（跟随壁纸主色派生；由 Index 的 syncWallpaperTint 写入 AppStorage）
+  @StorageProp('dialogPanel') dialogPanel: string = T_BG_PANEL;
+  @StorageProp('dialogHeader') dialogHeader: string = T_BG_PANEL;
 
   aboutToAppear(): void {
     this.isEditing = this.editing !== null;
@@ -705,7 +708,7 @@ export struct SessionDialogView {
         .width('100%')
         .height(46)
         .padding({ left: 16, right: 8 })
-        .backgroundColor(T_BG_PANEL)
+        .backgroundColor(this.dialogHeader)
         .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
 
         Scroll() {
@@ -921,7 +924,7 @@ export struct SessionDialogView {
       }
       .width('86%')
       .constraintSize({ maxWidth: 560, maxHeight: '88%' })
-      .backgroundColor(T_BG_PANEL)
+      .backgroundColor(this.dialogPanel)
       .borderRadius(RADIUS_LG)
       .border({ width: 1, color: T_BORDER_STRONG })
       .clip(true)

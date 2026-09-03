@@ -193,39 +193,52 @@ const PROMPT_SHELL_PROBE: &[u8] = b"if [ -n \"$BASH_VERSION\" ]; then printf '__
     elif [ -n \"$ZSH_VERSION\" ]; then printf '__MEATSHELL_SHELL__:zsh\\n'; \
     else printf '__MEATSHELL_SHELL__:other\\n'; fi";
 
-/// 探测远端 shell 是否支持提示符钩子注入（bash/zsh）。
-/// 独立 exec 通道 + 2 秒超时：堡垒机/受限环境探测失败一律返回 false。
-async fn remote_supports_prompt_setup(handle: &Handle<SshHandler>) -> bool {
-    // 对齐 meatshell：exec 后立即 eof()（告知 stdin 关闭）、不显式 close
-    // （通道随 probe future drop 自然关闭）、整体 1 秒超时
-    let probe = async {
-        let mut channel = handle.channel_open_session().await.ok()?;
-        channel.exec(true, PROMPT_SHELL_PROBE).await.ok()?;
-        let _ = channel.eof().await;
-        let mut output: Vec<u8> = Vec::new();
-        while let Some(message) = channel.wait().await {
-            match message {
-                ChannelMsg::Data { data } => {
-                    output.extend_from_slice(&data);
-                    if find_subsequence(&output, b"__MEATSHELL_SHELL__:").is_some() {
-                        break;
-                    }
-                    if output.len() > 256 {
-                        break;
-                    }
+/// 单次探测：exec 探测串并解析 shell 类型。返回 None = 通道/执行失败。
+/// 对齐 meatshell：exec 后立即 eof()（告知 stdin 关闭）、不显式 close
+/// （通道随 future drop 自然关闭）。
+async fn probe_prompt_setup_once(handle: &Handle<SshHandler>) -> Option<bool> {
+    let mut channel = handle.channel_open_session().await.ok()?;
+    channel.exec(true, PROMPT_SHELL_PROBE).await.ok()?;
+    let _ = channel.eof().await;
+    let mut output: Vec<u8> = Vec::new();
+    while let Some(message) = channel.wait().await {
+        match message {
+            ChannelMsg::Data { data } => {
+                output.extend_from_slice(&data);
+                if find_subsequence(&output, b"__MEATSHELL_SHELL__:").is_some() {
+                    break;
                 }
-                ChannelMsg::Close => break,
-                _ => {}
+                if output.len() > 256 {
+                    break;
+                }
             }
+            ChannelMsg::Close => break,
+            _ => {}
         }
-        Some(find_subsequence(&output, b"__MEATSHELL_SHELL__:bash").is_some()
-            || find_subsequence(&output, b"__MEATSHELL_SHELL__:zsh").is_some())
-    };
-    tokio::time::timeout(std::time::Duration::from_millis(1000), probe)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(false)
+    }
+    Some(find_subsequence(&output, b"__MEATSHELL_SHELL__:bash").is_some()
+        || find_subsequence(&output, b"__MEATSHELL_SHELL__:zsh").is_some())
+}
+
+/// 探测远端 shell 是否支持提示符钩子注入（bash/zsh）。
+/// 独立 exec 通道 + 4 秒超时 + 超时重试一次：负载高的远端通道建立慢，1 秒超时易误判。
+async fn remote_supports_prompt_setup(handle: &Handle<SshHandler>) -> bool {
+    if let Ok(v) = tokio::time::timeout(
+        std::time::Duration::from_millis(4000),
+        probe_prompt_setup_once(handle),
+    )
+    .await
+    {
+        return v.unwrap_or(false);
+    }
+    tokio::time::timeout(
+        std::time::Duration::from_millis(4000),
+        probe_prompt_setup_once(handle),
+    )
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(false)
 }
 
 /// Shell 集成注入串（对齐 meatshell PROMPT_BODY 的 cwd 部分，简化版）：
@@ -247,21 +260,53 @@ async fn session_loop(
     inject_hook: bool,
 ) {
     // ── shell 集成状态（cwd 跟随）──────────────────────────────────────────
-    let mut to_inject = inject_hook; // 首块输出后注入钩子（探测通过才注入）
-    let mut suppressing = false; // 注入回显抑制中
-    let mut suppress_dropped: usize = 0;
+    let mut to_inject = inject_hook; // 首个非空输出块后注入钩子（探测通过才注入）
+    // 注入回显抑制（对齐 meatshell suppress_echo + echo_buf）：
+    // 注入后、完成标记（OSC 699 ready，由执行的钩子输出）到达前的输出缓冲不显示
+    //（该阶段只会是注入串回显，MOTD 已随首块上屏）；标记前整段丢弃、标记后放行。
+    // 缓冲上限 64KB（保留尾部 64 字节防标记跨块），ready 丢失时兜底恢复直通
+    let mut suppress_echo = false;
+    let mut echo_buf: Vec<u8> = Vec::new();
+    // 抑制兜底：堡垒机菜单式受限 shell 不执行注入钩子，ready 永不到达。
+    // 用户开始敲键即解除抑制；超时（8s）在数据到达时惰性检查（无 timer 开销）
+    let mut suppress_deadline = std::time::Instant::now();
+    // EVT_SCREEN 节流：刷屏时限 20fps（50ms/帧），避免屏幕帧解析洪流占满
+    // ArkTS 主线程拖慢按键响应；用户输入（Write）时总是补发最新屏
+    let mut last_screen_at = std::time::Instant::now() - std::time::Duration::from_secs(1);
+    let mut screen_dirty = false;
+    let mut dirty_deadline = tokio::time::Instant::now(); // 节流跳过帧的补发时间
     let mut pending: Option<Vec<u8>> = None; // 跨块的 OSC 7 序列前缀
     let mut last_cwd = String::new(); // 同路径重复报告不上行（去重）
     loop {
         tokio::select! {
+            _ = tokio::time::sleep_until(dirty_deadline), if screen_dirty => {
+                // 节流跳过的帧：30ms 后补发（保证输出静止时最终画面一致）
+                let screen = serialize_screen(&mut parser.lock().unwrap());
+                dispatch(session_id, EVT_SCREEN, screen);
+                last_screen_at = std::time::Instant::now();
+                screen_dirty = false;
+            }
             cmd = cmd_rx.recv() => {
                 match cmd {
                     Some(SessionCmd::Write(bytes)) => {
                         // 用户输入 → 回到实时屏（退出回看）
                         parser.lock().unwrap().set_scrollback(0);
+                        // 抑制期收到用户输入：shell 处于可交互状态（如堡垒机菜单/跳转后），
+                        // 立即解除抑制恢复直通，否则命令回显被吞、表现为"无法输入"
+                        if suppress_echo {
+                            suppress_echo = false;
+                            echo_buf.clear();
+                        }
                         eprintln!("[meatcore] write {} bytes", bytes.len());
                         if let Err(e) = channel.data(&bytes[..]).await {
                             eprintln!("[meatcore] write err: {e}");
+                        }
+                        // 用户输入时若有被节流跳过的屏幕帧，立即补发最新屏
+                        if screen_dirty {
+                            let screen = serialize_screen(&mut parser.lock().unwrap());
+                            dispatch(session_id, EVT_SCREEN, screen);
+                            last_screen_at = std::time::Instant::now();
+                            screen_dirty = false;
                         }
                     }
                     Some(SessionCmd::Resize(cols, rows)) => {
@@ -280,22 +325,33 @@ async fn session_loop(
                     Some(ChannelMsg::Data { data }) => {
                         eprintln!("[meatcore] data recv {} bytes", data.len());
                         let mut data = data.to_vec();
+                        // 抑制超时惰性检查：堡垒机菜单 shell 等钩子未执行、ready 永不到达时，
+                        // 数据/输入到达即解除（无 timer 常驻开销）
+                        if suppress_echo && std::time::Instant::now() >= suppress_deadline {
+                            suppress_echo = false;
+                            echo_buf.clear();
+                        }
                         // 首屏输出先正常上屏（对齐 meatshell：首屏不等集成），
-                        // 本块处理完后再注入钩子，抑制仅作用于之后的注入回显
+                        // 本块处理完后再注入钩子并进入回显抑制
                         let inject_now = to_inject;
                         to_inject = false;
-                        // 注入回显抑制：ready 标记前的输出全部丢弃；
-                        // 上限兜底——fish/csh 等不吐 ready 时放弃抑制恢复直通
-                        if suppressing {
-                            if let Some(pos) = find_subsequence(&data, PROMPT_SETUP_DONE) {
-                                data.drain(..pos + PROMPT_SETUP_DONE.len());
-                                suppressing = false;
+                        // 注入回显抑制（对齐 meatshell suppress_echo + take_after_prompt_setup_done）：
+                        // 完成标记（OSC 699 ready）到达前缓冲不显示——该阶段只会是注入串回显；
+                        // 标记到达后：标记前整段丢弃（回显），标记后放行（可能含首个 OSC 7）
+                        if !inject_now && suppress_echo {
+                            echo_buf.extend_from_slice(&data);
+                            if let Some(pos) = find_subsequence(&echo_buf, PROMPT_SETUP_DONE) {
+                                let tail = echo_buf[pos + PROMPT_SETUP_DONE.len()..].to_vec();
+                                suppress_echo = false;
+                                echo_buf.clear();
+                                data = tail;
                             } else {
-                                suppress_dropped += data.len();
-                                data.clear();
-                                if suppress_dropped > 65536 {
-                                    suppressing = false;
+                                // 缓冲上限：超限说明钩子未执行（标记不会再来），清空并解除抑制
+                                if echo_buf.len() > 65536 {
+                                    suppress_echo = false;
+                                    echo_buf.clear();
                                 }
+                                continue;
                             }
                         }
                         // 拼接上一块遗留的 OSC 7 序列前缀（跨块序列还原）
@@ -327,7 +383,7 @@ async fn session_loop(
                         if data.is_empty() {
                             continue;
                         }
-                        let (screen, new_lines) = {
+                        let (screen_opt, new_lines) = {
                             let mut p = parser.lock().unwrap();
                             // 输出前后「历史总行数」差 = 本次滚入历史的行数（供本地回看）。
                             // screen().scrollback() 返回「视口 offset」而非总行数（实时屏恒为 0），
@@ -350,17 +406,33 @@ async fn session_loop(
                             } else {
                                 Vec::new()
                             };
-                            let screen = serialize_screen(&mut p);
-                            (screen, new_lines)
+                            // EVT_SCREEN 节流（20fps）：刷屏时屏幕帧序列化/解析是主线程
+                            // 主要负载，超频时跳过本帧（历史行照发）；用户输入时补发最新屏
+                            if last_screen_at.elapsed() >= std::time::Duration::from_millis(50) {
+                                last_screen_at = std::time::Instant::now();
+                                screen_dirty = false;
+                                (Some(serialize_screen(&mut p)), new_lines)
+                            } else {
+                                screen_dirty = true;
+                                dirty_deadline = tokio::time::Instant::from_std(
+                                    std::time::Instant::now()
+                                        + std::time::Duration::from_millis(30),
+                                );
+                                (None, new_lines)
+                            }
                         };
                         if !new_lines.is_empty() {
                             dispatch(session_id, EVT_TERM_LINES, new_lines);
                         }
-                        dispatch(session_id, EVT_SCREEN, screen);
-                        // 首屏已上屏，现在注入 shell 集成钩子（cwd 跟随）
+                        if let Some(screen) = screen_opt {
+                            dispatch(session_id, EVT_SCREEN, screen);
+                        }
+                        // 首屏已上屏，现在注入 shell 集成钩子（cwd 跟随）并进入回显抑制
                         if inject_now {
-                            suppressing = true;
-                            suppress_dropped = 0;
+                            suppress_echo = true;
+                            echo_buf.clear();
+                            suppress_deadline = std::time::Instant::now()
+                                + std::time::Duration::from_millis(8000);
                             let _ = channel.data(PROMPT_SETUP.as_bytes()).await;
                         }
                     }

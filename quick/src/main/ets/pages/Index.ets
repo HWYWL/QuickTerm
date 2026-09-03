@@ -122,6 +122,8 @@ struct Index {
   // loading 期间被守卫挡掉的列目录请求：响应回来后补发（否则快速连点
   // 两个树节点时第二个请求被吞，表现为"再深一层点了没反应"）
   private pendingListPath: string = '';
+  private pendingForCd: boolean = false;   // 排队请求是否为 cd 补全列目录
+  private firstScreenLogged: Set<number> = new Set(); // 首屏日志（每会话一次）
   @State sftpTextContent: string = '';
   @State sftpTextPath: string = '';
   @State showSftpTextEditor: boolean = false;
@@ -272,26 +274,83 @@ struct Index {
   ];
   // 壁纸蒙层色：内容三栏的半透明底色（有壁纸时壁纸从其下透出）
   @StorageProp('wallpaperTint') wallpaperTint: string = T_BG_ROOT;
+  // 弹窗面板/侧栏色（跟随壁纸主色派生；由 syncWallpaperTint 写入）
+  @StorageProp('dialogPanel') dialogPanel: string = COL_PANEL;
+  @StorageProp('dialogSidebar') dialogSidebar: string = COL_SIDEBAR;
   private uiPrefStore: dataPreferences.Preferences | null = null;
 
   // 壁纸蒙层色写入 AppStorage（沉浸式适配壁纸颜色）：
   //   纯色 = 该纯色（不透明，界面即纯色主题）；图片 = 主色 + alpha(遮罩%)；
   //   自定义 = 采样主色 + alpha；无壁纸 = 不透明根色。
   //   ArkUI 8 位颜色为 #AARRGGBB（alpha 在前）
+  // 壁纸主色（派生弹窗面板色用）：纯色预设取其主题色，图片壁纸取基色，自定义取采样主色
+  private wallpaperBaseColor(): string {
+    if (this.wallpaper === 'light') {
+      return '#eaeef4';
+    }
+    if (this.wallpaper === 'dark') {
+      return '#151b28';
+    }
+    if (this.wallpaper === 'fantasy') {
+      return '#251e45';
+    }
+    if (this.wallpaper === 'ms') {
+      return '#1a263e';
+    }
+    if (this.wallpaper === 'img:ms') {
+      return '#1c2942';
+    }
+    if (this.wallpaper === 'img:miku') {
+      return '#e89aa8';
+    }
+    if (this.wallpaper === 'custom' && this.wallpaperDominant.length >= 7) {
+      return this.wallpaperDominant;
+    }
+    return '';
+  }
+
+  // 主色 → 深色面板（保持色相、压缩亮度，保证与浅色文字的对比度）
+  private derivePanel(base: string, k: number, add: number): string {
+    const ch = (i: number): number => Math.min(255, Math.round(parseInt(base.substring(i, i + 2), 16) * k + add));
+    const h = (v: number): string => v.toString(16).padStart(2, '0');
+    return '#' + h(ch(1)) + h(ch(3)) + h(ch(5));
+  }
+
   private syncWallpaperTint(): void {
     let tint = T_BG_ROOT;
     const a = Math.round((100 - Math.min(100, Math.max(0, this.wallpaperOpacity))) * 2.55)
       .toString(16).padStart(2, '0');
-    if (this.wallpaper.startsWith('color:')) {
-      tint = this.wallpaper.substring(6); // 纯色壁纸：界面即为该纯色
+    // 纯色/渐变预设：不透明纯色（界面即该主题色，取渐变中点色）
+    if (this.wallpaper === 'light') {
+      tint = '#eaeef4';
+    } else if (this.wallpaper === 'dark') {
+      tint = '#151b28';
+    } else if (this.wallpaper === 'fantasy') {
+      tint = '#251e45';
+    } else if (this.wallpaper === 'ms') {
+      tint = '#1a263e';
     } else if (this.wallpaper === 'img:ms') {
       tint = '#' + a + '1c2942';
     } else if (this.wallpaper === 'img:miku') {
       tint = '#' + a + 'e89aa8';
     } else if (this.wallpaper === 'custom' && this.wallpaperDominant.length >= 7) {
       tint = '#' + a + this.wallpaperDominant.substring(1);
+    } else if (this.wallpaper.startsWith('color:')) {
+      tint = this.wallpaper.substring(6);
     }
+    // 'none' 保持不透明根色
     AppStorage.setOrCreate('wallpaperTint', tint);
+    // 弹窗面板/侧栏色：跟随壁纸主色派生（沉浸式适配）
+    const base = this.wallpaperBaseColor();
+    if (base !== '') {
+      AppStorage.setOrCreate('dialogPanel', this.derivePanel(base, 0.22, 14));
+      AppStorage.setOrCreate('dialogSidebar', this.derivePanel(base, 0.16, 10));
+      AppStorage.setOrCreate('dialogHeader', this.derivePanel(base, 0.16, 10));
+    } else {
+      AppStorage.setOrCreate('dialogPanel', COL_PANEL);
+      AppStorage.setOrCreate('dialogSidebar', COL_SIDEBAR);
+      AppStorage.setOrCreate('dialogHeader', COL_PANEL);
+    }
   }
 
   // 当前壁纸是否为图片类（遮罩滑条仅图片壁纸时生效；纯色壁纸无需遮罩）
@@ -308,15 +367,15 @@ struct Index {
       this.termBoldNormal = this.uiPrefStore.getSync('termBoldNormal', false) as boolean;
       this.cursorStyle = this.uiPrefStore.getSync('cursorStyle', 'block') as string;
       this.cursorColorHex = this.uiPrefStore.getSync('cursorColorHex', '#D4D4D4') as string;
-      this.syncWallpaperTint();
       this.pasteConfirmMulti = this.uiPrefStore.getSync('pasteConfirmMulti', true) as boolean;
       this.pasteExtraShortcuts = this.uiPrefStore.getSync('pasteExtraShortcuts', true) as boolean;
       this.rendererFps = this.uiPrefStore.getSync('rendererFps', 0) as number;
       const savedWallpaper = this.uiPrefStore.getSync('wallpaper', 'none') as string;
-      // 迁移：旧渐变预设值映射到内置图片壁纸（light/dark/fantasy 废弃）
-      this.wallpaper = savedWallpaper === 'ms' ? 'img:ms' : savedWallpaper;
+      this.wallpaper = savedWallpaper;
       this.wallpaperOpacity = this.uiPrefStore.getSync('wallpaperOpacity', 48) as number;
       this.customWallpaperPath = this.uiPrefStore.getSync('customWallpaperPath', '') as string;
+      // 壁纸恢复完成后再刷新蒙层/弹窗派生色（否则启动时蒙层为不透明根色，壁纸被盖住）
+      this.syncWallpaperTint();
     } catch (e) {
       hilog.error(DOMAIN, 'meatcore', 'loadTermPrefs err: %{public}s', JSON.stringify(e));
     }
@@ -736,6 +795,11 @@ struct Index {
       // 本地回看中：保留该标签的本地视口位置（Rust 侧始终回实时屏 view_offset=0）
       const prevOffset = tab.frame.viewOffset;
       const newFrame = this.parseScreen(data);
+      if (!this.firstScreenLogged.has(sid)) {
+        this.firstScreenLogged.add(sid);
+        const s = newFrame.lines.join(' | ').substring(0, 400);
+        hilog.info(DOMAIN, 'meatcore', 'first screen sid=%{public}d rows=%{public}d: %{public}s', sid, newFrame.rows, s);
+      }
       if (prevOffset > 0) {
         newFrame.viewOffset = Math.min(prevOffset, tab.histSegs.length);
       }
@@ -832,6 +896,8 @@ struct Index {
       // 终端 cwd 跟随（shell 集成 OSC 7）：cd 后文件面板自动切到远端当前目录。
       // 同路径 Rust 端已去重；活动标签直接走 sftpTreeGoto（带 loading 队列守卫）
       const cwd = this.decoder.decodeToString(data);
+      hilog.info(DOMAIN, 'meatcore', 'cwd evt: %{public}s panel=%{public}s active=%{public}s loading=%{public}s',
+        cwd, tab.sftpPath, String(isActive), String(this.sftpLoading));
       if (cwd.startsWith('/') && cwd !== tab.sftpPath) {
         if (isActive) {
           this.selectedNames = [];
@@ -842,9 +908,9 @@ struct Index {
       }
     } else if (type === EVT_SFTP_LIST) {
       this.parseSftpList(tab, this.decoder.decodeToString(data));
-      if (isActive) {
-        this.resumeSftpQueue();
-      }
+      // sftpLoading 是全局状态：无论响应所属标签是否活动都必须复位，
+      // 否则切标签后 loading 永久卡死，cd 跟随等所有列目录全部失效
+      this.resumeSftpQueue();
     } else if (type === EVT_SFTP_TEXT) {
       // 仅当发起请求的标签仍是活动标签时才弹出编辑器（防止切标签后误弹）
       if (isActive) {
@@ -858,12 +924,13 @@ struct Index {
       if (this.downloading) {
         // 下载完成：关文件 + 记历史 + 复位状态（finishDownload 内部已 resume 队列）
         this.finishDownload();
-      } else if (isActive) {
+      } else {
+        // loading 全局复位不依赖 isActive（同 EVT_SFTP_LIST，防切标签卡死）
         this.sftpLoading = false;
         if (this.pendingListPath.length > 0) {
           // 有排队的列目录请求则优先补发（否则 sftpList 刷新当前目录）
           this.resumeSftpQueue();
-        } else {
+        } else if (isActive) {
           this.sftpList();
         }
       }
@@ -1286,6 +1353,23 @@ struct Index {
         return a.name < b.name ? -1 : 1;
       });
       const dirsOnly = list.filter((e: SftpEntry): boolean => e.isDir);
+      // cd 补全专用响应：只填充补全列表，文件面板保持原目录（回车执行 cd 后经 OSC 7 跟随）
+      if (this.cdPopupOpen && this.cdReqPath !== '' && dirPath === this.cdReqPath) {
+        this.cdReqPath = '';
+        tab.treeDirs.set(dirPath, dirsOnly);
+        this.cdAllDirs = dirsOnly;
+        this.cdEntries = dirsOnly.filter((e: SftpEntry): boolean => e.name.startsWith(this.cdPrefix));
+        if (this.cdFromTab) {
+          if (this.cdEntries.length === 1) {
+            this.confirmCdEntry(0);
+            return;
+          }
+          if (this.cdEntries.length > 1) {
+            this.cdFromTab = false;
+          }
+        }
+        return;
+      }
       tab.treeDirs.set(dirPath, dirsOnly);
       tab.sftpEntries = list;
       // cd 补全：响应目录与补全目录一致时，按前缀过滤填充弹窗列表；
@@ -1398,19 +1482,27 @@ struct Index {
     this.sftpListPath(this.sftpPath);
   }
 
-  sftpListPath(path: string): void {
+  // forCd = cd 补全列目录：不改面板路径、响应由 parseSftpList 按 cdReqPath 识别后只喂补全。
+  // 仍走 loading 队列（串行），避免与面板请求并发破坏 Rust 端 SFTP 通道
+  sftpListPath(path: string, forCd: boolean = false): void {
     const t = this.activeTab;
     if (t.kind !== 'terminal' || !t.connected) {
       return;
     }
     if (this.sftpLoading) {
       // 记录最新意图，当前响应回来后补发
+      hilog.info(DOMAIN, 'meatcore', 'sftpList queued: %{public}s forCd=%{public}s', path, String(forCd));
       this.pendingListPath = path;
+      this.pendingForCd = forCd;
       return;
     }
-    // 先记录请求路径：parseSftpList 以 tab.sftpPath 为 treeDirs 存储键，
-    // 不同步会导致子目录列表挂到旧节点、目录树展开后看不到内容
-    t.sftpPath = path;
+    if (forCd) {
+      this.cdReqPath = path;
+    } else {
+      // 先记录请求路径：parseSftpList 以 tab.sftpPath 为 treeDirs 存储键，
+      // 不同步会导致子目录列表挂到旧节点、目录树展开后看不到内容
+      t.sftpPath = path;
+    }
     this.sftpLoading = true;
     testNapi.sftpList(t.sessionId, path);
   }
@@ -1420,8 +1512,10 @@ struct Index {
     this.sftpLoading = false;
     if (this.pendingListPath.length > 0) {
       const next = this.pendingListPath;
+      const forCd = this.pendingForCd;
       this.pendingListPath = '';
-      this.sftpListPath(next);
+      this.pendingForCd = false;
+      this.sftpListPath(next, forCd);
     }
   }
 
@@ -2570,6 +2664,7 @@ struct Index {
       this.cdEntries = [];
       this.cdSelIndex = -1;
       this.cdFromTab = false;
+      this.cdReqPath = '';
     }
   }
 
@@ -2732,7 +2827,7 @@ struct Index {
       this.cdSelIndex = -1;
       this.cdFromTab = false;
       this.cdPopupOpen = true;
-      this.sftpListPath(abs);
+      this.sftpListPath(abs, true);
       return;
     }
     if (mPart) {
@@ -2750,7 +2845,7 @@ struct Index {
         this.cdSelIndex = -1;
         this.cdFromTab = false;
         this.cdPopupOpen = true;
-        this.sftpListPath(base);
+        this.sftpListPath(base, true);
         return;
       }
       // 基目录不变：仅按新前缀过滤当前列表（弹窗保持打开）
@@ -2930,6 +3025,7 @@ struct Index {
   private cdFromTab: boolean = false;     // Tab 触发：唯一匹配时自动直接补全（shell 语义）
   private cdBuf: string = '';             // 当前命令行输入缓冲（可打印字符近似跟踪）
   private cdBaseDir: string = '';         // 当前补全目录（去重请求）
+  private cdReqPath: string = '';         // 补全列目录请求路径（响应只喂补全，不动文件面板）
 
   // 搜索：Rust 扫描 + 定位视口到第一个命中（EVT_TERM_TEXT 回命中行，EVT_SCREEN 回定位帧）
   startTermSearch(q: string): void {
@@ -4290,34 +4386,148 @@ struct Index {
       .onClick(onClick)
   }
 
+  // 光标颜色选择面板（对齐原版：当前色预览 + hex + 色块网格）
+  @Builder
+  cursorColorPopup() {
+    Column({ space: 10 }) {
+      Row({ space: 8 }) {
+        Row()
+          .width(20)
+          .height(20)
+          .borderRadius(4)
+          .border({ width: 1, color: T_BORDER_STRONG })
+          .backgroundColor(/^#[0-9a-fA-F]{6}$/.test(this.cursorColorHex) ? this.cursorColorHex : Color.Transparent)
+        Text(this.cursorColorHex)
+          .fontSize(FS_SM)
+          .fontColor(COL_FG)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+        ForEach(this.presetColors, (c: string) => {
+          Row()
+            .width(26)
+            .height(26)
+            .borderRadius(6)
+            .margin(4)
+            .backgroundColor(c)
+            .border({ width: 2, color: this.cursorColorHex.toUpperCase() === c.toUpperCase() ? COL_FG : Color.Transparent })
+            .onClick((): void => {
+              this.cursorColorHex = c;
+              this.saveTermPrefs();
+              this.draw();
+              this.cursorPickerOpen = false;
+            })
+        }, (c: string): string => c)
+      }
+      .width(212)
+    }
+    .padding(12)
+    .width(230)
+    .borderRadius(RADIUS_MD)
+    .backgroundColor(COL_PANEL)
+    .border({ width: 1, color: T_BORDER_STRONG })
+  }
+
   @Builder
   fontPrefsContent() {
     Scroll() {
       Column({ space: 16 }) {
-        // 终端字体大小
+        // 终端字体大小（内联：@Builder 传值非响应式，直接绑定才能实时刷新）
         Row() {
-          this.prefRow('终端字体大小', '终端文字的像素大小。')
-          this.stepBox(this.termFontPx + 'px', (): void => {
-            this.termFontPx = Math.max(10, this.termFontPx - 1);
-            this.applyTermPrefs();
-          }, (): void => {
-            this.termFontPx = Math.min(32, this.termFontPx + 1);
-            this.applyTermPrefs();
-          })
+          Column() {
+            Text('终端字体大小')
+              .fontSize(FS_MD)
+              .fontColor(COL_FG)
+            Text('终端文字的像素大小。')
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .margin({ top: 3 })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          Row({ space: 8 }) {
+            Text('−')
+              .fontSize(16)
+              .fontColor(COL_FG)
+              .width(26)
+              .height(26)
+              .textAlign(TextAlign.Center)
+              .borderRadius(4)
+              .backgroundColor('#30333c')
+              .onClick((): void => {
+                this.termFontPx = Math.max(10, this.termFontPx - 1);
+                this.applyTermPrefs();
+              })
+            Text(this.termFontPx + 'px')
+              .fontSize(FS_SM)
+              .fontColor(COL_FG)
+              .constraintSize({ minWidth: 52 })
+              .textAlign(TextAlign.Center)
+            Text('+')
+              .fontSize(16)
+              .fontColor(COL_FG)
+              .width(26)
+              .height(26)
+              .textAlign(TextAlign.Center)
+              .borderRadius(4)
+              .backgroundColor('#30333c')
+              .onClick((): void => {
+                this.termFontPx = Math.min(32, this.termFontPx + 1);
+                this.applyTermPrefs();
+              })
+          }
+          .alignItems(VerticalAlign.Center)
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
 
         // 终端行距
         Row() {
-          this.prefRow('终端行距', '调整终端行距，可设置得更紧凑或更宽松。')
-          this.stepBox(this.termLineSpacing + '%', (): void => {
-            this.termLineSpacing = Math.max(50, this.termLineSpacing - 10);
-            this.applyTermPrefs();
-          }, (): void => {
-            this.termLineSpacing = Math.min(200, this.termLineSpacing + 10);
-            this.applyTermPrefs();
-          })
+          Column() {
+            Text('终端行距')
+              .fontSize(FS_MD)
+              .fontColor(COL_FG)
+            Text('调整终端行距，可设置得更紧凑或更宽松。')
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .margin({ top: 3 })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          Row({ space: 8 }) {
+            Text('−')
+              .fontSize(16)
+              .fontColor(COL_FG)
+              .width(26)
+              .height(26)
+              .textAlign(TextAlign.Center)
+              .borderRadius(4)
+              .backgroundColor('#30333c')
+              .onClick((): void => {
+                this.termLineSpacing = Math.max(50, this.termLineSpacing - 10);
+                this.applyTermPrefs();
+              })
+            Text(this.termLineSpacing + '%')
+              .fontSize(FS_SM)
+              .fontColor(COL_FG)
+              .constraintSize({ minWidth: 52 })
+              .textAlign(TextAlign.Center)
+            Text('+')
+              .fontSize(16)
+              .fontColor(COL_FG)
+              .width(26)
+              .height(26)
+              .textAlign(TextAlign.Center)
+              .borderRadius(4)
+              .backgroundColor('#30333c')
+              .onClick((): void => {
+                this.termLineSpacing = Math.min(200, this.termLineSpacing + 10);
+                this.applyTermPrefs();
+              })
+          }
+          .alignItems(VerticalAlign.Center)
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
@@ -4345,34 +4555,76 @@ struct Index {
         .width('100%')
         .alignItems(VerticalAlign.Center)
 
-        // 光标类型
+        // 光标类型（内联）
         Column() {
-          this.prefRow('光标类型', '选择终端输入光标的形状。')
+          Column() {
+            Text('光标类型')
+              .fontSize(FS_MD)
+              .fontColor(COL_FG)
+            Text('选择终端输入光标的形状。')
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .margin({ top: 3 })
+          }
+          .alignItems(HorizontalAlign.Start)
           Row({ space: 6 }) {
-            this.segChip('块状', this.cursorStyle === 'block', (): void => {
-              this.cursorStyle = 'block';
-              this.saveTermPrefs();
-              this.draw();
-            })
-            this.segChip('竖线', this.cursorStyle === 'bar', (): void => {
-              this.cursorStyle = 'bar';
-              this.saveTermPrefs();
-              this.draw();
-            })
-            this.segChip('下划线', this.cursorStyle === 'underline', (): void => {
-              this.cursorStyle = 'underline';
-              this.saveTermPrefs();
-              this.draw();
-            })
+            Text('块状')
+              .fontSize(FS_SM)
+              .fontColor(this.cursorStyle === 'block' ? COL_FG : T_TEXT_SECONDARY)
+              .height(28)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(RADIUS_SM)
+              .border({ width: 1, color: this.cursorStyle === 'block' ? COL_ACCENT : T_BORDER_STRONG })
+              .backgroundColor(this.cursorStyle === 'block' ? '#4a90e233' : Color.Transparent)
+              .onClick((): void => {
+                this.cursorStyle = 'block';
+                this.saveTermPrefs();
+                this.draw();
+              })
+            Text('竖线')
+              .fontSize(FS_SM)
+              .fontColor(this.cursorStyle === 'bar' ? COL_FG : T_TEXT_SECONDARY)
+              .height(28)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(RADIUS_SM)
+              .border({ width: 1, color: this.cursorStyle === 'bar' ? COL_ACCENT : T_BORDER_STRONG })
+              .backgroundColor(this.cursorStyle === 'bar' ? '#4a90e233' : Color.Transparent)
+              .onClick((): void => {
+                this.cursorStyle = 'bar';
+                this.saveTermPrefs();
+                this.draw();
+              })
+            Text('下划线')
+              .fontSize(FS_SM)
+              .fontColor(this.cursorStyle === 'underline' ? COL_FG : T_TEXT_SECONDARY)
+              .height(28)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(RADIUS_SM)
+              .border({ width: 1, color: this.cursorStyle === 'underline' ? COL_ACCENT : T_BORDER_STRONG })
+              .backgroundColor(this.cursorStyle === 'underline' ? '#4a90e233' : Color.Transparent)
+              .onClick((): void => {
+                this.cursorStyle = 'underline';
+                this.saveTermPrefs();
+                this.draw();
+              })
           }
           .margin({ top: 6 })
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
 
-        // 光标颜色
+        // 光标颜色（内联）
         Column() {
-          this.prefRow('光标颜色', '输入十六进制 RGB 颜色。')
+          Column() {
+            Text('光标颜色')
+              .fontSize(FS_MD)
+              .fontColor(COL_FG)
+            Text('输入十六进制 RGB 颜色。')
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .margin({ top: 3 })
+          }
+          .alignItems(HorizontalAlign.Start)
           Row({ space: 8 }) {
             Row()
               .width(22)
@@ -4380,6 +4632,21 @@ struct Index {
               .borderRadius(4)
               .border({ width: 1, color: T_BORDER_STRONG })
               .backgroundColor(/^#[0-9a-fA-F]{6}$/.test(this.cursorColorHex) ? this.cursorColorHex : Color.Transparent)
+              .onClick((): void => {
+                this.cursorPickerOpen = !this.cursorPickerOpen;
+              })
+              .bindPopup(this.cursorPickerOpen, {
+                builder: this.cursorColorPopup(),
+                placement: Placement.Bottom,
+                popupColor: Color.Transparent,
+                enableArrow: false,
+                mask: { color: Color.Transparent },
+                onStateChange: (e: PopupStateChangeParam): void => {
+                  if (!e.isVisible) {
+                    this.cursorPickerOpen = false;
+                  }
+                }
+              })
             TextInput({ text: this.cursorColorHex, placeholder: '#D4D4D4' })
               .width(140)
               .height(30)
@@ -4398,27 +4665,6 @@ struct Index {
           }
           .margin({ top: 6 })
           .alignItems(VerticalAlign.Center)
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-
-        // 预览
-        Column() {
-          Text('预览')
-            .fontSize(FS_SM)
-            .fontColor(COL_FG_DIM)
-          Row() {
-            Text('meatshell ~$ echo preview 0123')
-              .fontSize(this.termFontPx)
-              .fontColor(COL_TERM_FG)
-              .fontWeight(this.termBoldNormal ? FontWeight.Bold : FontWeight.Normal)
-          }
-          .width('100%')
-          .padding(12)
-          .borderRadius(RADIUS_SM)
-          .backgroundColor(T_TERM_BG)
-          .border({ width: 1, color: T_BORDER_STRONG })
-          .margin({ top: 6 })
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
@@ -4506,7 +4752,7 @@ struct Index {
           .width(150)
           .height('100%')
           .padding({ top: 8, left: 6, right: 6 })
-          .backgroundColor(COL_SIDEBAR)
+          .backgroundColor(this.dialogSidebar)
           .border({ width: { right: 1 }, color: COL_BORDER })
 
           // 右侧内容区
@@ -4559,6 +4805,9 @@ struct Index {
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
+            } else if (this.uiPrefSel === 0) {
+              // 字体分类
+              this.fontPrefsContent()
             } else if (this.uiPrefSel === 3) {
               // 壁纸分类：图片（内置 / 自定义）与纯色两类
               Scroll() {
@@ -4657,6 +4906,12 @@ struct Index {
                       .fontColor(COL_FG_DIM)
                   }
                   .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.wallpaper = 'img:ms';
+                    this.saveTermPrefs();
+                    this.syncWallpaperTint();
+                    this.draw();
+                  })
                   // 内置 Miku
                   Column({ space: 4 }) {
                     Stack({ alignContent: Alignment.TopEnd }) {
@@ -4683,6 +4938,12 @@ struct Index {
                       .fontColor(COL_FG_DIM)
                   }
                   .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.wallpaper = 'img:miku';
+                    this.saveTermPrefs();
+                    this.syncWallpaperTint();
+                    this.draw();
+                  })
                   // 自定义
                   Column({ space: 4 }) {
                     Row() {
@@ -4742,6 +5003,7 @@ struct Index {
                       .onChange((v: number): void => {
                         this.wallpaperOpacity = Math.round(v);
                         this.saveTermPrefs();
+                        this.syncWallpaperTint();
                         this.draw();
                       })
                     Text(this.wallpaperOpacity + '%')
@@ -4854,7 +5116,7 @@ struct Index {
       .width(730)
       .height('86%')
       .constraintSize({ maxWidth: '94%' })
-      .backgroundColor(COL_PANEL)
+      .backgroundColor(this.dialogPanel)
       .borderRadius(RADIUS_LG)
       .border({ width: 1, color: T_BORDER_STRONG })
       .clip(true)
@@ -5759,7 +6021,7 @@ struct Index {
       .constraintSize({ maxWidth: 720 })
       .width('88%')
       .height('82%')
-      .backgroundColor(COL_PANEL)
+      .backgroundColor(this.dialogPanel)
       .borderRadius(RADIUS_MD)
       .border({ width: 1, color: T_BORDER_STRONG })
       .clip(true)
