@@ -156,6 +156,9 @@ struct Index {
   @State prefsOffX: number = 0;   // 弹窗拖动偏移（标题栏拖拽）
   @State prefsOffY: number = 0;
   private prefsDragStart: number[] = [0, 0];
+  @State tmOffX: number = 0;      // 传输管理弹窗拖动偏移
+  @State tmOffY: number = 0;
+  private tmDragStart: number[] = [0, 0];
   @State cursorPickerOpen: boolean = false; // 光标颜色选择面板
   private presetColors: string[] = [
     '#9E9E9E', '#FFFFFF', '#F44336', '#FF9800', '#FFEB3B', '#4CAF50',
@@ -555,6 +558,29 @@ struct Index {
 
   isTerminalActive(): boolean {
     return this.activeTab.kind === 'terminal';
+  }
+
+  // 当前任务网速：按分块累计字节的时间差计算（≥0.5s 采样一次，避免抖动）
+  private updateTransferSpeed(accBytes: number): void {
+    const now = Date.now();
+    if (this.speedLastTick > 0) {
+      const dt = (now - this.speedLastTick) / 1000;
+      if (dt >= 0.5) {
+        const rate = Math.max(0, (accBytes - this.speedLastBytes) / dt);
+        this.transferSpeed = this.fmtRate(rate);
+        this.speedLastTick = now;
+        this.speedLastBytes = accBytes;
+      }
+    } else {
+      this.speedLastTick = now;
+      this.speedLastBytes = accBytes;
+    }
+  }
+
+  private resetTransferSpeed(): void {
+    this.transferSpeed = '';
+    this.speedLastTick = 0;
+    this.speedLastBytes = 0;
   }
 
   // ── 标签页切换：镜像状态双向同步 ────────────────────────────────────────
@@ -999,9 +1025,10 @@ struct Index {
         try {
           fs.writeSync(this.downloadFd, data.buffer);
           this.downloadAcc += data.length;
-          // 节流：每 512KB 刷新一次进度渲染
+          // 节流：每 512KB 刷新一次进度渲染与网速
           if (this.downloadAcc - this.downloadDone >= 512 * 1024) {
             this.downloadDone = this.downloadAcc;
+            this.updateTransferSpeed(this.downloadAcc);
           }
         } catch (err) {
           hilog.error(DOMAIN, 'meatcore', 'download write err');
@@ -1612,9 +1639,14 @@ struct Index {
   private downloadSaveUri: string = '';
   private downloadCanceled: boolean = false;
 
+  // ── 传输管理弹窗（下载/上传时自动弹出：当前任务进度 + 网速 + 记录）──────
+  @State showTransferManager: boolean = false;
+  @State transferSpeed: string = '';
+  private speedLastTick: number = 0;
+  private speedLastBytes: number = 0;
+
   // ── 传输记录（对齐 meatshell 传输记录面板，preferences 持久化）──────────
   @State transfers: TransferItem[] = [];
-  @State showTransferPanel: boolean = false;
   private prefStore: dataPreferences.Preferences | null = null;
 
   // ── 详细系统信息（对齐 meatshell 系统信息窗口，手动触发一次性采集）──────
@@ -1677,6 +1709,8 @@ struct Index {
     this.downloadCanceled = false;
     this.downloading = true;
     this.sftpLoading = true;
+    this.resetTransferSpeed();
+    this.showTransferManager = true; // 自动弹出传输管理
     const rc = testNapi.sftpDownload(t.sessionId, this.joinPath(this.sftpPath, e.name));
     if (rc !== 0) {
       this.downloading = false;
@@ -1699,6 +1733,7 @@ struct Index {
       this.downloadFd = -1;
     }
     this.downloading = false;
+    this.resetTransferSpeed();
     this.addTransfer(this.downloadName, this.downloadAcc, '已完成');
     promptAction.showToast({ message: '下载完成: ' + this.downloadName });
     this.downloadSaveUri = '';
@@ -1721,6 +1756,7 @@ struct Index {
       }
     }
     this.downloading = false;
+    this.resetTransferSpeed();
     this.addTransfer(this.downloadName, this.downloadAcc, this.downloadCanceled ? '已取消' : '失败');
     this.downloadSaveUri = '';
     this.resumeSftpQueue();
@@ -1793,7 +1829,7 @@ struct Index {
 
   openTransfers(): void {
     this.loadTransfers();
-    this.showTransferPanel = true;
+    this.showTransferManager = true;
   }
 
   // 取消当前下载：Rust 置位取消标志 → EVT_ERROR → failDownload 删除半成品
@@ -1831,6 +1867,8 @@ struct Index {
         }
         this.uploadQueue = uris.slice();
         this.uploading = true;
+        this.resetTransferSpeed();
+        this.showTransferManager = true; // 自动弹出传输管理
         this.uploadNext();
       }).catch((e: BusinessError): void => {
         hilog.info(DOMAIN, 'meatcore', 'picker select err %{public}d', e.code);
@@ -1848,6 +1886,7 @@ struct Index {
     }
     // 队列耗尽：复位上传状态（成功后目录刷新由 EVT_SFTP_DONE 事件驱动）
     this.uploading = false;
+    this.resetTransferSpeed();
   }
 
   // 上传单个文件：fs 分块读取 → NAPI 分块写入远端
@@ -1885,9 +1924,10 @@ struct Index {
           throw new Error('chunk rc=' + rc2);
         }
         this.uploadAcc += n;
-        // 节流：每 512KB 或最后一块刷新一次进度渲染
+        // 节流：每 512KB 或最后一块刷新一次进度渲染与网速
         if (this.uploadAcc - this.uploadDone >= 512 * 1024 || n < buf.byteLength) {
           this.uploadDone = this.uploadAcc;
+          this.updateTransferSpeed(this.uploadAcc);
         }
       }
       testNapi.sftpUploadEnd(this.activeTab.sessionId);
@@ -3801,16 +3841,6 @@ struct Index {
         .onClick((): void => {
           this.sftpList();
         })
-      Button('新建')
-        .height(28)
-        .fontSize(FS_SM)
-        .backgroundColor(COL_PANEL)
-        .fontColor(COL_FG)
-        .border({ width: 1, color: COL_BORDER })
-        .margin({ left: 4 })
-        .onClick((e: ClickEvent): void => {
-          this.openBlankMenu(e.windowX, e.windowY);
-        })
       // 文件模块向下折叠（对齐快速连接/运行状态的折叠交互）
       SymbolGlyph($r('sys.symbol.arrow_down_to_line'))
         .fontSize(15)
@@ -3956,7 +3986,7 @@ struct Index {
             Button('取消')
               .height(24)
               .fontSize(FS_XS)
-              .backgroundColor(COL_PANEL)
+              .backgroundColor(Color.Transparent)
               .fontColor(COL_RED)
               .border({ width: 1, color: COL_BORDER })
               .margin({ left: 6 })
@@ -3967,7 +3997,7 @@ struct Index {
           .width('100%')
           .height(44)
           .padding({ left: 6, right: 6 })
-          .backgroundColor(COL_PANEL)
+          .backgroundColor(Color.Transparent) // 融入毛玻璃文件面板
           .border({ width: { bottom: 1 }, color: COL_BORDER })
           .alignItems(VerticalAlign.Center)
         }
@@ -4009,7 +4039,7 @@ struct Index {
             Button('取消')
               .height(24)
               .fontSize(FS_XS)
-              .backgroundColor(COL_PANEL)
+              .backgroundColor(Color.Transparent)
               .fontColor(COL_RED)
               .border({ width: 1, color: COL_BORDER })
               .margin({ left: 6 })
@@ -4020,7 +4050,7 @@ struct Index {
           .width('100%')
           .height(44)
           .padding({ left: 6, right: 6 })
-          .backgroundColor(COL_PANEL)
+          .backgroundColor(Color.Transparent) // 融入毛玻璃文件面板
           .border({ width: { bottom: 1 }, color: COL_BORDER })
           .alignItems(VerticalAlign.Center)
         }
@@ -5752,6 +5782,173 @@ struct Index {
     .alignItems(VerticalAlign.Center)
   }
 
+  // 传输管理弹窗（对齐原版：下载/上传时自动弹出，当前任务进度 + 网速 + 记录）
+  @Builder
+  transferManagerDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#00000080')
+        .onClick((): void => {
+          this.showTransferManager = false; // 仅关闭弹窗，传输继续
+        })
+      Column() {
+        Row() {
+          Text('传输管理')
+            .fontSize(FS_MD)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_FG)
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(14)
+            .fontColor([COL_FG_DIM])
+            .width(24)
+            .height(24)
+            .onClick((): void => {
+              this.showTransferManager = false;
+            })
+        }
+        .width('100%')
+        .padding({ left: 12, right: 8, top: 8, bottom: 6 })
+        .border({ width: { bottom: 1 }, color: COL_BORDER })
+        .alignItems(VerticalAlign.Center)
+        .hoverEffect(HoverEffect.None)
+        .gesture(PanGesture({ direction: PanDirection.All, distance: 3 })
+          .onActionStart((_e: GestureEvent): void => {
+            this.tmDragStart = [this.tmOffX, this.tmOffY];
+          })
+          .onActionUpdate((e: GestureEvent): void => {
+            this.tmOffX = this.tmDragStart[0] + e.offsetX;
+            this.tmOffY = this.tmDragStart[1] + e.offsetY;
+          }))
+
+        // 当前任务（下载 / 上传互斥进行）
+        if (this.downloading) {
+          Column({ space: 4 }) {
+            Row({ space: 6 }) {
+              Text('↓ ' + this.downloadName)
+                .fontSize(FS_SM)
+                .fontColor(COL_FG)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Text(this.transferSpeed.length > 0 ? this.transferSpeed : '--')
+                .fontSize(FS_XS)
+                .fontColor(T_ACCENT)
+              Button('取消')
+                .height(24)
+                .fontSize(FS_XS)
+                .backgroundColor(COL_PANEL)
+                .fontColor(COL_RED)
+                .border({ width: 1, color: COL_BORDER })
+                .onClick((): void => {
+                  this.cancelDownload();
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            Progress({ value: this.downloadTotal > 0 ? this.downloadDone : 0,
+              total: this.downloadTotal > 0 ? this.downloadTotal : 100,
+              type: ProgressType.Linear })
+              .color(COL_ACCENT)
+              .backgroundColor('#30333c')
+              .width('100%')
+              .height(12)
+            Text((this.downloadTotal > 0
+              ? Math.floor(this.downloadDone * 100 / this.downloadTotal) + '% · '
+              : '') + this.sftpFmtSize(this.downloadAcc) +
+              (this.downloadTotal > 0 ? ' / ' + this.sftpFmtSize(this.downloadTotal) : ''))
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .width('100%')
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 10 })
+          .alignItems(HorizontalAlign.Start)
+        } else if (this.uploading) {
+          Column({ space: 4 }) {
+            Row({ space: 6 }) {
+              Text('↑ ' + this.uploadName)
+                .fontSize(FS_SM)
+                .fontColor(COL_FG)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Text(this.transferSpeed.length > 0 ? this.transferSpeed : '--')
+                .fontSize(FS_XS)
+                .fontColor(T_ACCENT)
+              Button('取消')
+                .height(24)
+                .fontSize(FS_XS)
+                .backgroundColor(COL_PANEL)
+                .fontColor(COL_RED)
+                .border({ width: 1, color: COL_BORDER })
+                .onClick((): void => {
+                  this.cancelUpload();
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            Progress({ value: this.uploadTotal > 0 ? this.uploadDone : 0,
+              total: this.uploadTotal > 0 ? this.uploadTotal : 100,
+              type: ProgressType.Linear })
+              .color(COL_ACCENT)
+              .backgroundColor('#30333c')
+              .width('100%')
+              .height(12)
+            Text((this.uploadTotal > 0
+              ? Math.floor(this.uploadDone * 100 / this.uploadTotal) + '% · '
+              : '') + this.sftpFmtSize(this.uploadAcc) +
+              (this.uploadTotal > 0 ? ' / ' + this.sftpFmtSize(this.uploadTotal) : ''))
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .width('100%')
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 10 })
+          .alignItems(HorizontalAlign.Start)
+        } else {
+          Text('当前没有进行中的传输')
+            .fontSize(FS_SM)
+            .fontColor(COL_FG_DIM)
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .padding({ top: 14, bottom: 8 })
+        }
+
+        // 传输记录（与文件模块 / 设置-下载一致）
+        Text('传输记录')
+          .fontSize(FS_SM)
+          .fontColor(COL_FG_DIM)
+          .width('100%')
+          .padding({ left: 12, top: 10, bottom: 2 })
+        List() {
+          ForEach(this.transfers, (t: TransferItem): void => {
+            ListItem() {
+              this.TransferRow(t)
+            }
+          }, (t: TransferItem, i: number): string => i + ':' + t.name + ':' + t.time + ':' + t.status)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Auto)
+      }
+      .width(420)
+      .constraintSize({ maxWidth: '92%', maxHeight: '80%' })
+      .height(480)
+      .backgroundColor(this.panelBlur(COL_PANEL))
+      .backdropBlur(24)
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .clip(true)
+      // 标题栏拖拽偏移（相对居中位置）
+      .translate({ x: this.tmOffX, y: this.tmOffY })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
   // 传输记录内容（标题 + 清空 + 记录列表）：文件模块传输面板与设置-下载分类共用
   @Builder
   transferHistoryBody() {
@@ -5793,37 +5990,6 @@ struct Index {
       .layoutWeight(1)
       .scrollBar(BarState.Auto)
     }
-  }
-
-  // 传输记录面板（对齐 meatshell 下载设置：记录列表 + 清空）
-  @Builder
-  transferHistoryDialog() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .onClick((): void => {
-          this.showTransferPanel = false;
-        })
-      Column() {
-        this.transferHistoryBody()
-        SymbolGlyph($r('sys.symbol.xmark'))
-          .fontSize(14)
-          .fontColor([COL_FG_DIM])
-          .position({ x: 388, y: 14 })
-          .onClick((): void => {
-            this.showTransferPanel = false;
-          })
-      }
-      .width(420)
-      .height(480)
-      .backgroundColor(COL_PANEL)
-      .borderRadius(RADIUS_SM)
-      .border({ width: 1, color: COL_BORDER })
-      .clip(true)
-    }
-    .width('100%')
-    .height('100%')
   }
 
   // ── 详细系统信息（对齐 meatshell 系统信息窗口：Overview/CPU/GPU 三卡）────
@@ -6956,9 +7122,6 @@ struct Index {
       if (this.showSftpTextEditor) {
         this.sftpTextEditorDialog()
       }
-      if (this.showTransferPanel) {
-        this.transferHistoryDialog()
-      }
       if (this.showSysInfo) {
         this.sysInfoDialog()
       }
@@ -6970,6 +7133,9 @@ struct Index {
       }
       if (this.pasteConfirmText !== '') {
         this.pasteConfirmDialog()
+      }
+      if (this.showTransferManager) {
+        this.transferManagerDialog()
       }
     }
     .width('100%')
