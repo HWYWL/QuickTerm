@@ -54,6 +54,11 @@ impl Parser {
         &self.screen
     }
 
+    /// 可变访问屏幕（QuickTerm：缩小行数前把顶部行滚入 scrollback，避免底部日志被截断）
+    pub fn screen_mut(&mut self) -> &mut crate::screen::Screen {
+        &mut self.screen
+    }
+
     /// Takes a snapshot of the current terminal state (screen + scrollback).
     ///
     /// Used by the local-echo predictor: the snapshot is restored if the

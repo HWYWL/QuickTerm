@@ -483,8 +483,41 @@ async fn session_loop(
                         }
                     }
                     Some(SessionCmd::Resize(cols, rows)) => {
-                        parser.lock().unwrap().set_size(rows as u16, cols as u16);
-                        let _ = channel.window_change(cols, rows, 0, 0).await;
+                        meat_info(&format!(
+                            "[ssh:{}] resize req {}x{} (pty rows x cols)",
+                            session_id, rows, cols
+                        ));
+                        {
+                            let mut p = parser.lock().unwrap();
+                            let (old_rows, _) = p.screen().size();
+                            let new_rows = rows as u16;
+                            if new_rows < old_rows {
+                                // 行数缩小（如展开文件模块）：以光标行为锚上滚——
+                                // 只滚「保证光标行仍在新屏内」的最小量，把被截断风险
+                                // 的顶部旧行滚入 scrollback。vt100 set_size 会直接
+                                // 截断底部行；若按 (old-new) 全量上滚，会把折叠扩容
+                                // 期间补在网格底部的空行一起保留，表现为大段空白。
+                                let (cur_row, _) = p.screen().cursor_position();
+                                let k = (i32::from(cur_row) + 1 - i32::from(new_rows)).max(0)
+                                    as u16;
+                                let k = k.min(old_rows - new_rows);
+                                if k > 0 {
+                                    p.screen_mut().scroll_up(k);
+                                }
+                            }
+                            p.set_size(new_rows, cols as u16);
+                        }
+                        match channel.window_change(cols, rows, 0, 0).await {
+                            Ok(_) => {
+                                meat_info(&format!("[ssh:{}] window_change ok", session_id));
+                            }
+                            Err(e) => {
+                                meat_info(&format!(
+                                    "[ssh:{}] window_change err: {}",
+                                    session_id, e
+                                ));
+                            }
+                        }
                     }
                     Some(SessionCmd::Query(kind)) => {
                         // 辅助通道查询必须在主循环 task 内打开（对齐 meatshell #264）：

@@ -371,8 +371,8 @@ export struct WelcomeView {
                 .fontWeight(FontWeight.Medium)
                 .fontColor(T_TEXT_PRIMARY)
                 .layoutWeight(1)
-              // 折叠按钮（左停靠 → chevron_left）
-              SymbolGlyph($r('sys.symbol.chevron_left'))
+              // 折叠按钮（向左隐藏，隐藏后恢复入口在标签栏首位）
+              SymbolGlyph($r('sys.symbol.arrow_left_to_line'))
                 .fontSize(20)
                 .fontColor([T_TEXT_SECONDARY])
                 .width(24)

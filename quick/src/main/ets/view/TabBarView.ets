@@ -16,6 +16,11 @@ export struct TabBarView {
   onContextMenu: (id: string, x: number, y: number) => void =
     (_id: string, _x: number, _y: number) => {};
   onReorder: (id: string, dir: number) => boolean = (_id: string, _dir: number): boolean => false;
+  // 折叠状态与恢复回调：快速连接折叠 → 标签首位 arrow_right_to_line；运行状态折叠 → 齿轮后 arrow_left_to_line
+  @Prop sidebarCollapsed: boolean = false;
+  @Prop monitorCollapsed: boolean = false;
+  onShowSidebar: () => void = () => {};
+  onShowMonitor: () => void = () => {};
 
   private tabW: number = 120;
   private lastHop: number = 0;
@@ -90,6 +95,19 @@ export struct TabBarView {
 
   build() {
     Row() {
+      // 快速连接侧栏折叠后的恢复入口（标签最前面）
+      if (this.sidebarCollapsed) {
+        SymbolGlyph($r('sys.symbol.arrow_right_to_line'))
+          .fontSize(16)
+          .fontColor([T_TEXT_SECONDARY])
+          .width(28)
+          .height(28)
+          .borderRadius(RADIUS_SM)
+          .margin({ right: 4 })
+          .onClick((): void => {
+            this.onShowSidebar();
+          })
+      }
       Scroll() {
         Row({ space: 2 }) {
           ForEach(this.tabs, (tab: TermTab) => {
@@ -127,6 +145,19 @@ export struct TabBarView {
         .onClick((): void => {
           this.onSettings();
         })
+      // 运行状态折叠后的恢复入口（齿轮右侧）
+      if (this.monitorCollapsed) {
+        SymbolGlyph($r('sys.symbol.arrow_left_to_line'))
+          .fontSize(16)
+          .fontColor([T_TEXT_SECONDARY])
+          .width(28)
+          .height(28)
+          .borderRadius(RADIUS_SM)
+          .margin({ right: 4 })
+          .onClick((): void => {
+            this.onShowMonitor();
+          })
+      }
     }
     .width('100%')
     .height(36)

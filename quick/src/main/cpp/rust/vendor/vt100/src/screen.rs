@@ -127,6 +127,12 @@ impl Screen {
             .set_size(crate::grid::Size { rows, cols });
     }
 
+    /// 上滚 count 行：顶部行转入 scrollback、底部补空行
+    /// （QuickTerm：缩小行数前调用，避免底部最新日志被 set_size 截断丢弃）
+    pub fn scroll_up(&mut self, count: u16) {
+        self.grid.scroll_up(count);
+    }
+
     /// Returns the current size of the terminal.
     ///
     /// The return value will be (rows, cols).

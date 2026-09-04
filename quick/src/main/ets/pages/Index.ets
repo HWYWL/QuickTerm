@@ -183,9 +183,10 @@ struct Index {
   @State showTerminal: boolean = true;
   @State fileTab: number = 0; // 0=Files 1=Tunnels
   @State showMonitor: boolean = false;
-  // 三栏布局折叠状态（左侧快速连接 / 右侧运行状态）
+  // 三栏布局折叠状态（左侧快速连接 / 右侧运行状态 / 下方文件模块）
   @State sidebarCollapsed: boolean = false;
   @State monitorCollapsed: boolean = false;
+  @State sftpCollapsed: boolean = false;
 
   // ── 终端渲染 ───────────────────────────────────────────────────────────
   private frame: ScreenFrame = new ScreenFrame();
@@ -195,6 +196,9 @@ struct Index {
   private cellH: number = 21; // 20px 字体配 21px 行高（20px 字形在 17px 行高内会重叠）
   private cursorVisible: boolean = true;
   private lastResize: number = 0;
+  private lastSentCols: number = 0;
+  private lastSentRows: number = 0;
+  private pendingResizeTimer: number = -1;
   private ctrlDown: boolean = false;
   private shiftDown: boolean = false;
   private altDown: boolean = false;
@@ -217,6 +221,7 @@ struct Index {
   private scrollPending: number = -1; // 待请求的视口 offset
   private scrollTimer: number = -1; // 40ms 合流定时器
   private scrollPanLast: number = 0; // 双指滑动上次 offsetY
+  private scrollbarDragging: boolean = false; // 滚动条拖动中（Down 命中 track 后 Move 直接映射 offset）
   private nativeScrolling: boolean = false; // 原生 Scroll 滚动中（抑制划选）
   private scrollFrac: number = 0; // 轴滚动亚行残量（-1..1，双指手势用）
   // 终端边界回弹（自绘弹性动画）：overscrollY 为视觉偏移（负=顶部回弹方向）
@@ -451,7 +456,7 @@ struct Index {
       }
     }
     // 监控轮询：对已连接标签发查询（monitorQuery 完成即 flush）。
-    // 3s 周期：服务器流量/CPU 等指标按此频率刷新；超时阈值为 3 个周期
+    // 5s 周期：服务器流量/CPU 等指标按此频率刷新；超时阈值 10s 防轮询卡死
     this.monitorTimer = setInterval((): void => {
       const now = Date.now();
       this.tabs.forEach((t: TermTab): void => {
@@ -466,7 +471,7 @@ struct Index {
           }
         }
       });
-      // 进程采样（同一 3s 周期）：仅活动标签，防重叠守卫同监控
+      // 进程采样（同一 5s 周期）：仅活动标签，防重叠守卫同监控
       const at = this.tabs.find((t: TermTab): boolean => t.id === this.activeTabId);
       if (at && at.kind === 'terminal' && at.connected) {
         if (!at.procQuerying) {
@@ -477,7 +482,7 @@ struct Index {
           at.procQuerying = false; // 偶发失败防卡死
         }
       }
-    }, 3000);
+    }, 5000);
     setInterval((): void => {
       this.cursorVisible = !this.cursorVisible;
       if (this.isTerminalActive() && this.activeTab.connected) {
@@ -509,7 +514,7 @@ struct Index {
       }
       hilog.info(DOMAIN, 'meatcore', 'aboutToAppear ready');
     }, 500);
-    // 本机流量采样：设备自身收发字节（statistics API），2s 周期计算速率入历史
+    // 本机流量采样：设备自身收发字节（statistics API），5s 周期计算速率入历史
     this.statTimer = setInterval((): void => {
       const active = this.tabs.find((t: TermTab): boolean => t.id === this.activeTabId);
       if (!active || active.kind !== 'terminal' || !active.connected) {
@@ -530,7 +535,7 @@ struct Index {
           this.statPrevTick = now;
         });
       });
-    }, 2000);
+    }, 5000);
   }
 
   isTerminalActive(): boolean {
@@ -793,6 +798,7 @@ struct Index {
       const active = this.tabs.find((t: TermTab): boolean => t.sessionId === sid);
       if (active) {
         const newSegs = this.parseSegLines(data);
+        hilog.info(DOMAIN, 'meatcore', 'term lines +{public}d total={public}d', newSegs.length, active.histSegs.length + newSegs.length);
         const added = newSegs.length;
         active.histSegs.push(...newSegs);
         if (active.histSegs.length > 22000) {
@@ -2344,6 +2350,8 @@ struct Index {
     }
 
     const segsAll = this.frame.segs;
+    // 文件模块折叠：终端网格贴画布底部绘制（提示符落在命令行区域底部）
+    const padTop = TERM_PAD_T;
     ctx.save();
     ctx.translate(0, this.overscrollY);
     // 搜索命中行高亮（视口行 r ↔ 全局行 scrollMax-viewOffset+r）
@@ -2352,7 +2360,7 @@ struct Index {
       ctx.fillStyle = '#54e8e85a';
       for (let r = 0; r < this.frame.rows; r++) {
         if (this.searchHitRows.includes(base + r)) {
-          ctx.fillRect(TERM_PAD_L, r * this.cellH + TERM_PAD_T,
+          ctx.fillRect(TERM_PAD_L, r * this.cellH + padTop,
             this.canvasW - TERM_PAD_L - 12, this.cellH);
         }
       }
@@ -2367,13 +2375,13 @@ struct Index {
           continue;
         }
         ctx.fillStyle = '#664a90e2';
-        ctx.fillRect(TERM_PAD_L + from * this.cellW, r * this.cellH + TERM_PAD_T,
+        ctx.fillRect(TERM_PAD_L + from * this.cellW, r * this.cellH + padTop,
           (to - from + 1) * this.cellW, this.cellH);
       }
     }
     for (let r = 0; r < segsAll.length; r++) {
       const segs = segsAll[r];
-      const y = r * this.cellH + TERM_PAD_T;
+      const y = r * this.cellH + padTop;
       for (const seg of segs) {
         const x = TERM_PAD_L + seg.col * this.cellW;
         // inverse：交换前景/背景。默认色互换规则对齐 meatshell vt_span_colors：
@@ -2395,7 +2403,7 @@ struct Index {
     if (this.isTerminalActive() && this.activeTab.connected && this.cursorVisible
       && this.frame.cursorRow < this.frame.segs.length) {
       const cx = TERM_PAD_L + this.frame.cursorCol * this.cellW;
-      const cy = this.frame.cursorRow * this.cellH + TERM_PAD_T;
+      const cy = this.frame.cursorRow * this.cellH + padTop;
       ctx.fillStyle = this.cursorColorHex;
       if (this.cursorStyle === 'bar') {
         ctx.fillRect(cx, cy, 2, this.cellH);
@@ -3143,11 +3151,31 @@ struct Index {
     this.draw();
   }
 
+  // 滚动条拖动/点击跳转：触点 y → 视口 offset（几何与 draw 的滚动条一致：
+  // track 顶部 p=0 = 看最旧历史，track 底部 p=1 = 回到实时屏）
+  private dragScrollbarTo(y: number): void {
+    if (this.frame.scrollMax <= 0 || this.canvasH <= 0) {
+      return;
+    }
+    const trackTop = TERM_PAD_T + 4;
+    const trackH = this.canvasH - TERM_PAD_T * 2 - 8;
+    if (trackH <= 0) {
+      return;
+    }
+    const thumbH = Math.max(28, Math.floor(
+      trackH * this.frame.rows / (this.frame.scrollMax + this.frame.rows)));
+    const range = Math.max(1, trackH - thumbH);
+    const p = Math.max(0, Math.min(1, (y - trackTop - thumbH / 2) / range));
+    this.setViewOffset(Math.round(this.frame.scrollMax * (1 - p)));
+  }
+
   scrollByPixel(dyPx: number): void {
     if (!this.isTerminalActive() || !this.activeTab.connected) {
       return;
     }
     const sm = this.activeTab.histSegs.length;
+    hilog.info(DOMAIN, 'meatcore', 'scrollByPixel dy=%{public}f sm=%{public}d vo=%{public}d',
+      dyPx, sm, this.frame.viewOffset);
     if (sm <= 0) {
       return;
     }
@@ -3263,6 +3291,12 @@ struct Index {
       Math.floor((y - TERM_PAD_T) / this.cellH)));
     if (e.type === TouchType.Down) {
       this.getUIContext().getFocusController().requestFocus('terminal_area');
+      // 滚动条拖动/点击跳转：命中右缘 track 区域（26px 容差）直接进入拖动
+      if (this.frame.scrollMax > 0 && x >= this.canvasW - 26) {
+        this.scrollbarDragging = true;
+        this.dragScrollbarTo(y);
+        return;
+      }
       // 双击选词（350ms 内、命中格相邻）
       const now = Date.now();
       if (now - this.lastTapTime < 350
@@ -3284,6 +3318,11 @@ struct Index {
       this.selMoved = false;
       this.draw();
     } else if (e.type === TouchType.Move) {
+      // 滚动条拖动中：触点 y 直接映射视口 offset
+      if (this.scrollbarDragging) {
+        this.dragScrollbarTo(y);
+        return;
+      }
       // 原生 Scroll 滚动接管中（大幅拖动=滚动）：不参与划选
       if (this.nativeScrolling) {
         return;
@@ -3300,6 +3339,10 @@ struct Index {
         this.draw();
       }
     } else if (e.type === TouchType.Up || e.type === TouchType.Cancel) {
+      if (this.scrollbarDragging) {
+        this.scrollbarDragging = false;
+        return;
+      }
       if (this.nativeScrolling) {
         return;
       }
@@ -3480,11 +3523,26 @@ struct Index {
     }
     const cols = Math.max(20, Math.floor((this.canvasW - TERM_PAD_L * 2) / this.cellW));
     const rows = Math.max(8, Math.floor((this.canvasH - TERM_PAD_T) / this.cellH));
+    // 尺寸与已发送值相同：跳过（折叠/展开各触发两次 onAreaChange，
+    // 若仅靠 300ms 时间节流，真正的高度变化帧会被第一次抢跑吞掉）
+    if (cols === this.lastSentCols && rows === this.lastSentRows) {
+      return;
+    }
     const now = Date.now();
     if (now - this.lastResize < 300) {
+      // 节流窗口内：安排补发，保证最终尺寸一定同步到 PTY
+      if (this.pendingResizeTimer >= 0) {
+        clearTimeout(this.pendingResizeTimer);
+      }
+      this.pendingResizeTimer = setTimeout((): void => {
+        this.pendingResizeTimer = -1;
+        this.onTerminalResize();
+      }, 320);
       return;
     }
     this.lastResize = now;
+    this.lastSentCols = cols;
+    this.lastSentRows = rows;
     testNapi.resizeTerminal(this.activeTab.sessionId, cols, rows);
   }
 
@@ -3502,6 +3560,8 @@ struct Index {
           .onAreaChange((_o: Area, n: Area): void => {
             this.canvasW = n.width as number;
             this.canvasH = n.height as number;
+            hilog.info(DOMAIN, 'meatcore', 'canvas area w=%{public}d h=%{public}d collapsed=%{public}s',
+              Math.round(this.canvasW), Math.round(this.canvasH), String(this.sftpCollapsed));
             this.draw();
             this.onTerminalResize();
           })
@@ -3530,6 +3590,10 @@ struct Index {
           })
           .gesture(LongPressGesture({ duration: 400 })
             .onAction((g: GestureEvent): void => {
+              // 滚动条拖动中不触发长按菜单（拖动时长按计时可能先到）
+              if (this.scrollbarDragging) {
+                return;
+              }
               // 长按终端 → 上下文菜单（对齐 meatshell 右键菜单：复制/粘贴）
               this.menuOpenedAt = Date.now();
               const p = this.gestureWindowPos(g);
@@ -3630,7 +3694,8 @@ struct Index {
       .layoutWeight(1)
     }
     .width('100%')
-    .height(this.terminalHeightPct + '%')
+    // 文件模块折叠时终端画布向下扩展占满：内容保持顶部对齐，新日志继续向下滚动
+    .height((this.sftpCollapsed ? 100 : this.terminalHeightPct) + '%')
     .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层与壁纸（画布自绘半透明背景）
     .border({ width: { bottom: 1 }, color: COL_BORDER })
   }
@@ -3730,6 +3795,19 @@ struct Index {
         .margin({ left: 4 })
         .onClick((e: ClickEvent): void => {
           this.openBlankMenu(e.windowX, e.windowY);
+        })
+      // 文件模块向下折叠（对齐快速连接/运行状态的折叠交互）
+      SymbolGlyph($r('sys.symbol.arrow_down_to_line'))
+        .fontSize(15)
+        .fontColor([COL_FG_DIM])
+        .width(28)
+        .height(28)
+        .borderRadius(RADIUS_SM)
+        .margin({ left: 4 })
+        .hoverEffect(HoverEffect.None)
+        .onClick((): void => {
+          this.sftpCollapsed = true;
+          hilog.info(DOMAIN, 'meatcore', 'sftp panel collapse clicked');
         })
     }
     .width('100%')
@@ -4075,10 +4153,12 @@ struct Index {
 
   @Builder
   mainArea() {
-    Column() {
+    Stack({ alignContent: Alignment.BottomEnd }) {
+      Column() {
       if (this.showTerminal) {
         this.terminalPanel()
-        // 终端与 SFTP 区之间的水平可拖分隔条（上下箭头光标）
+        // 终端与 SFTP 区之间的水平可拖分隔条（上下箭头光标）；文件模块折叠时隐藏
+        if (!this.sftpCollapsed) {
         Row()
           .width('100%')
           .height(6)
@@ -4110,10 +4190,12 @@ struct Index {
             .onActionCancel((): void => {
               cursorControl.restoreDefault();
             }))
+        }
       }
-      Column() {
-        this.pathToolbar()
-        Row() {
+      if (!this.sftpCollapsed) {
+        Column() {
+          this.pathToolbar()
+          Row() {
           this.treePanel()
           // 可拖动分隔条：横向拖动调整目录树宽度（对齐 meatshell 自由拖放）
           Row()
@@ -4148,9 +4230,30 @@ struct Index {
         }
         .width('100%')
         .layoutWeight(1)
+        }
+        .layoutWeight(1)
+        .width('100%')
       }
-      .layoutWeight(1)
+      }
       .width('100%')
+      .height('100%')
+      // 文件模块折叠：命令行右下角悬浮恢复图标（Stack 层 BottomEnd 对齐）
+      Row() {
+        SymbolGlyph($r('sys.symbol.arrow_up_to_line'))
+          .fontSize(16)
+          .fontColor([T_TEXT_SECONDARY])
+      }
+      .width(36)
+      .height(36)
+      .borderRadius(RADIUS_SM)
+      .backgroundColor('#66000000')
+      .margin(10)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+      .visibility(this.sftpCollapsed ? Visibility.Visible : Visibility.None)
+      .onClick((): void => {
+        this.sftpCollapsed = false;
+      })
     }
     .layoutWeight(1)
     .height('100%')
@@ -5395,33 +5498,10 @@ struct Index {
     .alignItems(VerticalAlign.Center)
   }
 
-  // 右栏：运行状态监控（220px，可折叠成细条；MonitorPanel @ObjectLink 直读 activeTab）
+  // 右栏：运行状态监控（220px；折叠后完全隐藏，恢复入口在标签栏齿轮右侧）
   @Builder
   monitorRail() {
-    if (this.monitorCollapsed) {
-      Column() {
-        SymbolGlyph($r('sys.symbol.chevron_left'))
-          .fontSize(16)
-          .fontColor([T_TEXT_SECONDARY])
-          .width(22)
-          .height(28)
-          .borderRadius(RADIUS_SM)
-          .margin({ top: 8 })
-          .onClick((): void => {
-            this.monitorCollapsed = false;
-          })
-        Text('运行状态')
-          .fontSize(FS_XS)
-          .fontColor(T_TEXT_MUTED)
-          .rotate({ angle: -90 })
-          .margin({ top: 20 })
-      }
-      .width(24)
-      .height('100%')
-      .backgroundColor(T_BG_PANEL_ALT)
-      .border({ width: { left: 1 }, color: COL_BORDER })
-      .alignItems(HorizontalAlign.Center)
-    } else {
+    if (!this.monitorCollapsed) {
       Row() {
         // 左缘拖拽手柄（与左侧快速连接栏分隔条同款交互）
         Row()
@@ -6532,27 +6612,8 @@ struct Index {
       // 全屏沉浸后内容整体避开状态栏；蒙层色 = 根色+alpha(遮罩%)，壁纸从其下透出
       // 三栏布局（对应桌面版 app.slint）：左快速连接侧栏 / 中标签+终端+SFTP / 右运行状态
       Row() {
-        // ── 左：快速连接侧栏（常驻）────────────────────────────────────────
-        if (this.sidebarCollapsed) {
-          // 折叠条：点击展开
-          Column() {
-            SymbolGlyph($r('sys.symbol.chevron_right'))
-              .fontSize(16)
-              .fontColor([T_TEXT_SECONDARY])
-              .width(22)
-              .height(28)
-              .borderRadius(RADIUS_SM)
-              .margin({ top: 8 })
-              .onClick((): void => {
-                this.sidebarCollapsed = false;
-              })
-          }
-          .width(24)
-          .height('100%')
-          .backgroundColor(this.wallpaperTint)
-          .border({ width: { right: 1 }, color: COL_BORDER })
-          .alignItems(HorizontalAlign.Center)
-        } else {
+        // ── 左：快速连接侧栏（折叠后完全隐藏，恢复入口在标签栏首位）──────────
+        if (!this.sidebarCollapsed) {
           Column() {
             WelcomeView({
               sessions: $sessions,
@@ -6664,6 +6725,14 @@ struct Index {
               this.ctxTabId = id;
             },
             onReorder: (id: string, dir: number): boolean => this.reorderTab(id, dir),
+            sidebarCollapsed: this.sidebarCollapsed,
+            monitorCollapsed: this.monitorCollapsed,
+            onShowSidebar: (): void => {
+              this.sidebarCollapsed = false;
+            },
+            onShowMonitor: (): void => {
+              this.monitorCollapsed = false;
+            },
           })
           if (this.isTerminalActive()) {
             this.mainArea()

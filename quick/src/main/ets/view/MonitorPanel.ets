@@ -176,21 +176,23 @@ export struct MonitorPanel {
           .fontWeight(FontWeight.Medium)
           .fontColor(T_TEXT_PRIMARY)
           .margin({ left: 6 })
-        Blank()
-        // 系统信息入口（对齐 meatshell 侧栏 info 按钮）：仅已连接可用
+        // 系统信息入口（紧跟标题，与右侧折叠钮拉开距离防误触）：仅已连接可用
         SymbolGlyph($r('sys.symbol.info_circle'))
           .fontSize(16)
           .fontColor([this.tab.connected ? T_ACCENT : T_TEXT_MUTED])
           .width(22)
           .height(22)
           .borderRadius(RADIUS_SM)
+          .margin({ left: 4 })
           .opacity(this.tab.connected ? 1 : 0.4)
           .onClick((): void => {
             if (this.tab.connected) {
               this.onSysInfo();
             }
           })
-        SymbolGlyph($r('sys.symbol.chevron_right'))
+        Blank()
+        // 折叠运行状态（向右隐藏，隐藏后恢复入口在标签栏齿轮右侧）
+        SymbolGlyph($r('sys.symbol.arrow_right_to_line'))
           .fontSize(16)
           .fontColor([T_TEXT_SECONDARY])
           .width(20)
