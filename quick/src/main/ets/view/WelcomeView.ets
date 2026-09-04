@@ -20,6 +20,8 @@ export struct WelcomeView {
   @Link collapsedGroups: string[];
   // 回调（由 Index 实现）
   onNewSession: () => void = () => {};
+  onImportSessions: () => void = () => {};
+  onExportSessions: () => void = () => {};
   onConnectSession: (s: Session) => void = (_s: Session) => {};
   onEditSession: (s: Session) => void = (_s: Session) => {};
   onDuplicateSession: (s: Session) => void = (_s: Session) => {};
@@ -293,6 +295,53 @@ export struct WelcomeView {
   }
 
   // ── UI ─────────────────────────────────────────────────────────────────
+  // 导入/导出连接：新建会话按钮下方的并排次级按钮（两种布局模式共用）
+  @Builder
+  importExportButtons(topMargin: number) {
+    Row({ space: 8 }) {
+      Button() {
+        Row({ space: 4 }) {
+          SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
+            .fontSize(13)
+            .fontColor([T_TEXT_SECONDARY])
+          Text('导入连接')
+            .fontSize(FS_SM)
+            .fontColor(T_TEXT_SECONDARY)
+        }
+        .alignItems(VerticalAlign.Center)
+      }
+      .layoutWeight(1)
+      .height(30)
+      .backgroundColor(T_BG_ELEVATED)
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .onClick((): void => {
+        this.onImportSessions();
+      })
+      Button() {
+        Row({ space: 4 }) {
+          SymbolGlyph($r('sys.symbol.upload'))
+            .fontSize(13)
+            .fontColor([T_TEXT_SECONDARY])
+          Text('导出连接')
+            .fontSize(FS_SM)
+            .fontColor(T_TEXT_SECONDARY)
+        }
+        .alignItems(VerticalAlign.Center)
+      }
+      .layoutWeight(1)
+      .height(30)
+      .backgroundColor(T_BG_ELEVATED)
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .onClick((): void => {
+        this.onExportSessions();
+      })
+    }
+    .width('100%')
+    .margin({ top: topMargin })
+  }
+
   build() {
     Stack() {
       Column() {
@@ -350,6 +399,11 @@ export struct WelcomeView {
           }
           .width('100%')
 
+          // 独立欢迎页：新建按钮在标题行右侧，导入/导出并排占一行
+          if (!this.compact) {
+            this.importExportButtons(12)
+          }
+
           // 侧栏模式：新建按钮独立占满一行（对应桌面版 compact PrimaryButton）
           if (this.compact) {
             Button('+ 新建会话')
@@ -362,6 +416,7 @@ export struct WelcomeView {
               .onClick((): void => {
                 this.onNewSession();
               })
+            this.importExportButtons(8)
           }
 
           // 空状态

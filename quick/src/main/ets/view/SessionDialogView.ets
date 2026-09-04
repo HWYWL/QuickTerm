@@ -708,7 +708,8 @@ export struct SessionDialogView {
         .width('100%')
         .height(46)
         .padding({ left: 16, right: 8 })
-        .backgroundColor(this.dialogHeader)
+        // 半透明：透出面板毛玻璃，随壁纸融合（alpha 0.55）
+        .backgroundColor('#8C' + this.dialogHeader.substring(1))
         .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
 
         Scroll() {
@@ -924,7 +925,8 @@ export struct SessionDialogView {
       }
       .width('86%')
       .constraintSize({ maxWidth: 560, maxHeight: '88%' })
-      .backgroundColor(this.dialogPanel)
+      .backgroundColor('#C8' + this.dialogPanel.substring(1))
+      .backdropBlur(24)
       .borderRadius(RADIUS_LG)
       .border({ width: 1, color: T_BORDER_STRONG })
       .clip(true)

@@ -53,6 +53,25 @@ impl Parser {
     pub fn screen(&self) -> &crate::screen::Screen {
         &self.screen
     }
+
+    /// Takes a snapshot of the current terminal state (screen + scrollback).
+    ///
+    /// Used by the local-echo predictor: the snapshot is restored if the
+    /// predicted input turns out to mismatch the server's real echo
+    /// (e.g. password prompts, where the server echoes nothing).
+    #[must_use]
+    pub fn screen_snapshot(&self) -> crate::screen::Screen {
+        self.screen.clone()
+    }
+
+    /// Replaces the terminal state with a previously taken snapshot.
+    ///
+    /// The underlying `vte` state machine is not restored; callers must only
+    /// restore snapshots taken while the state machine is in the ground
+    /// state (which holds for pure printable-character prediction).
+    pub fn restore_screen(&mut self, screen: crate::screen::Screen) {
+        self.screen = screen;
+    }
 }
 
 impl Default for Parser {

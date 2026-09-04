@@ -148,8 +148,6 @@ struct Index {
   @State ctxTabId: string = '';
   // 终端长按菜单（粘贴 / 复制选区）
   @State showTermMenu: boolean = false;
-  // 设置菜单（标签栏齿轮按钮弹出，自绘弹层无系统白边）
-  @State showSettings: boolean = false;
   // 关于弹窗（对齐原版 About：logo + 名称/版本 + 介绍 + 开源链接 + 许可证）
   @State showAbout: boolean = false;
   // 界面设置弹窗（对齐原版设置：左侧分类列表 + 右侧内容区，内容开发中）
@@ -171,21 +169,15 @@ struct Index {
     { icon: $r('sys.symbol.keyboard'), label: '输入' },
     { icon: $r('sys.symbol.eye'), label: '渲染' },
     { icon: $r('sys.symbol.paintbrush'), label: '壁纸' },
-    { icon: $r('sys.symbol.folder'), label: 'SFTP' },
+    { icon: $r('sys.symbol.keyboard'), label: '快捷键' },
     { icon: $r('sys.symbol.pc'), label: 'WSL' },
     { icon: $r('sys.symbol.square_grid_2x2'), label: '侧栏' },
     { icon: $r('sys.symbol.house'), label: '欢迎页' },
     { icon: $r('sys.symbol.icloud'), label: '会话同步' },
     { icon: $r('sys.symbol.cloud'), label: 'WebDAV' },
     { icon: $r('sys.symbol.arrow_down'), label: '下载' },
-    { icon: $r('sys.symbol.wrench_and_screwdriver'), label: 'MCP' },
-    { icon: $r('sys.symbol.bell'), label: '新版本提示' },
+    { icon: $r('sys.symbol.info_circle'), label: '关于' },
   ];
-  // 快捷键弹窗（对齐原版 keyboard-shortcuts dialog）
-  @State showShortcuts: boolean = false;
-  // 弹窗锚定坐标（点击时读取齿轮按钮真实窗口坐标，避免估算偏移）
-  @State settingsX: number = 0;
-  @State settingsY: number = 0;
 
   // ── 布局状态 ───────────────────────────────────────────────────────────
   @State showTerminal: boolean = true;
@@ -263,7 +255,7 @@ struct Index {
   @State pasteExtraShortcuts: boolean = true;  // 额外粘贴快捷键（Ctrl+Alt+V/Shift+Insert/中键）
   @State pasteConfirmText: string = '';        // 非空 = 多行粘贴确认弹窗待确认内容
   @State rendererFps: number = 0;              // 终端重绘帧率限制（0=自动，30/60 限帧省电）
-  @State wallpaper: string = 'none';           // none | color:#hex | img:ms | img:miku | custom
+  @State wallpaper: string = 'none';           // none | color:#hex | img:ms | img:miku | img:miku_cp | img:ms_cyan | img:ms_purple | img:win | custom
   @State wallpaperOpacity: number = 48;        // 壁纸遮罩透明度%（壁纸透过终端背景的程度）
   @State customWallpaperPath: string = '';     // 自定义壁纸（应用沙箱路径）
   @State wallpaperDominant: string = '#1b1d23'; // 壁纸平均主色（沉浸式蒙层基色）
@@ -303,6 +295,18 @@ struct Index {
     if (this.wallpaper === 'img:miku') {
       return '#e89aa8';
     }
+    if (this.wallpaper === 'img:miku_cp') {
+      return '#1c3048';
+    }
+    if (this.wallpaper === 'img:ms_cyan') {
+      return '#143840';
+    }
+    if (this.wallpaper === 'img:ms_purple') {
+      return '#241a44';
+    }
+    if (this.wallpaper === 'img:win') {
+      return '#1e3a5f';
+    }
     if (this.wallpaper === 'custom' && this.wallpaperDominant.length >= 7) {
       return this.wallpaperDominant;
     }
@@ -314,6 +318,11 @@ struct Index {
     const ch = (i: number): number => Math.min(255, Math.round(parseInt(base.substring(i, i + 2), 16) * k + add));
     const h = (v: number): string => v.toString(16).padStart(2, '0');
     return '#' + h(ch(1)) + h(ch(3)) + h(ch(5));
+  }
+
+  // 弹窗面板色 → 半透明版（alpha 0.78）：叠加组件级薄模糊后与壁纸融合
+  private panelBlur(hex: string): string {
+    return '#C8' + hex.substring(1);
   }
 
   private syncWallpaperTint(): void {
@@ -333,6 +342,14 @@ struct Index {
       tint = '#' + a + '1c2942';
     } else if (this.wallpaper === 'img:miku') {
       tint = '#' + a + 'e89aa8';
+    } else if (this.wallpaper === 'img:miku_cp') {
+      tint = '#' + a + '1c3048';
+    } else if (this.wallpaper === 'img:ms_cyan') {
+      tint = '#' + a + '143840';
+    } else if (this.wallpaper === 'img:ms_purple') {
+      tint = '#' + a + '241a44';
+    } else if (this.wallpaper === 'img:win') {
+      tint = '#' + a + '1e3a5f';
     } else if (this.wallpaper === 'custom' && this.wallpaperDominant.length >= 7) {
       tint = '#' + a + this.wallpaperDominant.substring(1);
     } else if (this.wallpaper.startsWith('color:')) {
@@ -2560,13 +2577,13 @@ struct Index {
   // 统一的终端发送入口：cd 补全弹窗打开时拦截导航键操作弹窗，其余跟踪缓冲后写入 PTY
   private sendTermBytes(bytes: Uint8Array): void {
     if (this.cdPopupOpen && this.activeTab.connected) {
-      // 单字节导航键：Tab 补全 / Enter 确认 / Esc 关闭（Esc 仍发往 shell）
+      // 单字节导航键：Enter 确认 / Esc 关闭（Esc 仍发往 shell）。
+      // Tab 不在此拦截：必须透传给 shell 走 bash readline 原生补全。
+      // 旧实现把 Tab 交给 confirmCdEntry——堡垒机会话 SFTP 被禁、本地列表
+      // 永远为空，confirmCdEntry(-1) 会直接发送回车，把用户输入的命令
+      // （如 `cd /h`）原样执行（-bash: No such file or directory）。
       if (bytes.length === 1) {
         const b = bytes[0];
-        if (b === 9) {
-          this.confirmCdEntry(this.cdSelIndex < 0 && this.cdEntries.length > 0 ? 0 : this.cdSelIndex);
-          return;
-        }
         if (b === 13) {
           this.confirmCdEntry(this.cdSelIndex);
           return;
@@ -2596,26 +2613,6 @@ struct Index {
           this.closeCdPopup();
           return;
         }
-      }
-    } else if (bytes.length === 1 && bytes[0] === 9
-      && this.isTerminalActive() && this.activeTab.connected) {
-      // Tab 触发补全（弹窗未开时）：列出已输入段的父目录（按前缀过滤；
-      // 唯一匹配时响应回来直接补全）
-      const m = /^cd\s+(\S+)$/.exec(this.cdBuf);
-      if (m) {
-        const target = m[1];
-        const cut = target.lastIndexOf('/');
-        const base = cut >= 0 ? this.normalizeRemote(target.substring(0, cut + 1))
-          : this.normalizeRemote(this.activeTab.sftpPath);
-        this.cdBaseDir = base;
-        this.cdPrefix = cut >= 0 ? target.substring(cut + 1) : target;
-        this.cdAllDirs = [];
-        this.cdEntries = [];
-        this.cdSelIndex = -1;
-        this.cdFromTab = true;
-        this.cdPopupOpen = true;
-        this.sftpListPath(base);
-        return; // Tab 不再发往 shell，由本补全列表替代
       }
     }
     this.trackCdInput(bytes);
@@ -4166,74 +4163,6 @@ struct Index {
 
   // 状态行已删除（合并进标签栏状态灯：连接=绿 / 断开=黄），腾出高度给命令行区域
 
-  // ── 设置菜单（对齐原版设置下拉；除「关于」外其余项功能暂未实现）─────────
-  @Builder
-  SettingsItem(icon: Resource, label: string, action: () => void) {
-    Row() {
-      SymbolGlyph(icon)
-        .fontSize(16)
-        .fontColor([T_TEXT_SECONDARY])
-        .width(24)
-      Text(label)
-        .fontSize(FS_MD)
-        .fontColor(COL_FG)
-        .layoutWeight(1)
-        .margin({ left: 8 })
-    }
-    .width('100%')
-    .height(36)
-    .padding({ left: 10, right: 10 })
-    .borderRadius(RADIUS_SM)
-    .onClick((): void => {
-      this.showSettings = false;
-      action();
-    })
-  }
-
-  @Builder
-  settingsMenu() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .onClick((): void => {
-          // 防误关：打开菜单的同一次合成点击不立即关闭（与右键菜单同款）
-          if (Date.now() - this.menuOpenedAt < 350) {
-            return;
-          }
-          this.showSettings = false;
-        })
-      Column() {
-        this.SettingsItem($r('sys.symbol.paintpalette'), '界面', (): void => {
-          this.prefsOffX = 0;
-          this.prefsOffY = 0;
-          this.showUIPrefs = true;
-        })
-        this.SettingsItem($r('sys.symbol.upload'), '导出连接', (): void => {
-          this.exportSessions();
-        })
-        this.SettingsItem($r('sys.symbol.square_and_arrow_down'), '导入连接', (): void => {
-          this.importSessions();
-        })
-        this.SettingsItem($r('sys.symbol.keyboard'), '快捷键', (): void => {
-          this.showShortcuts = true;
-        })
-        this.SettingsItem($r('sys.symbol.info_circle'), '关于', (): void => {
-          this.showAbout = true;
-        })
-      }
-      .width(240)
-      .padding(6)
-      .backgroundColor(COL_PANEL)
-      .borderRadius(RADIUS_SM)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      // 右缘贴齿轮按钮右缘、向下展开（坐标来自点击时读取的真实窗口位置）
-      .position({ x: this.settingsX, y: this.settingsY })
-    }
-    .width('100%')
-    .height('100%')
-  }
-
   // ── 导出/导入连接（JSON 文件，随会话持久化字段全量携带）────────────────
   exportSessions(): void {
     if (this.sessions.length === 0) {
@@ -4752,7 +4681,7 @@ struct Index {
           .width(150)
           .height('100%')
           .padding({ top: 8, left: 6, right: 6 })
-          .backgroundColor(this.dialogSidebar)
+          // 不设背景：与右侧内容区同为面板毛玻璃底色，仅以竖线分隔
           .border({ width: { right: 1 }, color: COL_BORDER })
 
           // 右侧内容区
@@ -4944,6 +4873,140 @@ struct Index {
                     this.syncWallpaperTint();
                     this.draw();
                   })
+                  // 内置 Miku 赛博朋克
+                  Column({ space: 4 }) {
+                    Stack({ alignContent: Alignment.TopEnd }) {
+                      Image($r('app.media.wallpaper_miku_cyberpunk'))
+                        .width(78)
+                        .height(48)
+                        .borderRadius(RADIUS_SM)
+                        .objectFit(ImageFit.Cover)
+                        .border({ width: 2, color: this.wallpaper === 'img:miku_cp' ? COL_ACCENT : T_BORDER_STRONG })
+                      if (this.wallpaper === 'img:miku_cp') {
+                        Text('✓')
+                          .fontSize(11)
+                          .fontColor(Color.White)
+                          .width(16)
+                          .height(16)
+                          .textAlign(TextAlign.Center)
+                          .borderRadius(8)
+                          .backgroundColor(COL_ACCENT)
+                          .margin({ top: 2, right: 2 })
+                      }
+                    }
+                    Text('初音·赛博')
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                  }
+                  .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.wallpaper = 'img:miku_cp';
+                    this.saveTermPrefs();
+                    this.syncWallpaperTint();
+                    this.draw();
+                  })
+                  // 内置 MS 青
+                  Column({ space: 4 }) {
+                    Stack({ alignContent: Alignment.TopEnd }) {
+                      Image($r('app.media.wallpaper_ms_cyan'))
+                        .width(78)
+                        .height(48)
+                        .borderRadius(RADIUS_SM)
+                        .objectFit(ImageFit.Cover)
+                        .border({ width: 2, color: this.wallpaper === 'img:ms_cyan' ? COL_ACCENT : T_BORDER_STRONG })
+                      if (this.wallpaper === 'img:ms_cyan') {
+                        Text('✓')
+                          .fontSize(11)
+                          .fontColor(Color.White)
+                          .width(16)
+                          .height(16)
+                          .textAlign(TextAlign.Center)
+                          .borderRadius(8)
+                          .backgroundColor(COL_ACCENT)
+                          .margin({ top: 2, right: 2 })
+                      }
+                    }
+                    Text('MS·青')
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                  }
+                  .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.wallpaper = 'img:ms_cyan';
+                    this.saveTermPrefs();
+                    this.syncWallpaperTint();
+                    this.draw();
+                  })
+                  // 内置 MS 紫
+                  Column({ space: 4 }) {
+                    Stack({ alignContent: Alignment.TopEnd }) {
+                      Image($r('app.media.wallpaper_ms_purple'))
+                        .width(78)
+                        .height(48)
+                        .borderRadius(RADIUS_SM)
+                        .objectFit(ImageFit.Cover)
+                        .border({ width: 2, color: this.wallpaper === 'img:ms_purple' ? COL_ACCENT : T_BORDER_STRONG })
+                      if (this.wallpaper === 'img:ms_purple') {
+                        Text('✓')
+                          .fontSize(11)
+                          .fontColor(Color.White)
+                          .width(16)
+                          .height(16)
+                          .textAlign(TextAlign.Center)
+                          .borderRadius(8)
+                          .backgroundColor(COL_ACCENT)
+                          .margin({ top: 2, right: 2 })
+                      }
+                    }
+                    Text('MS·紫')
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                  }
+                  .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.wallpaper = 'img:ms_purple';
+                    this.saveTermPrefs();
+                    this.syncWallpaperTint();
+                    this.draw();
+                  })
+                  // 内置 Windows
+                  Column({ space: 4 }) {
+                    Stack({ alignContent: Alignment.TopEnd }) {
+                      Image($r('app.media.wallpaper_windows'))
+                        .width(78)
+                        .height(48)
+                        .borderRadius(RADIUS_SM)
+                        .objectFit(ImageFit.Cover)
+                        .border({ width: 2, color: this.wallpaper === 'img:win' ? COL_ACCENT : T_BORDER_STRONG })
+                      if (this.wallpaper === 'img:win') {
+                        Text('✓')
+                          .fontSize(11)
+                          .fontColor(Color.White)
+                          .width(16)
+                          .height(16)
+                          .textAlign(TextAlign.Center)
+                          .borderRadius(8)
+                          .backgroundColor(COL_ACCENT)
+                          .margin({ top: 2, right: 2 })
+                      }
+                    }
+                    Text('Windows')
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                  }
+                  .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.wallpaper = 'img:win';
+                    this.saveTermPrefs();
+                    this.syncWallpaperTint();
+                    this.draw();
+                  })
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Top)
+
+                // ── 图片壁纸：自定义 ──
+                Row({ space: 10 }) {
                   // 自定义
                   Column({ space: 4 }) {
                     Row() {
@@ -5095,6 +5158,41 @@ struct Index {
               }
               .width('100%')
                 .alignItems(HorizontalAlign.Start)
+            } else if (this.uiPrefSel === 4) {
+              // 快捷键分类（原独立弹窗内容并入设置页）
+              Scroll() {
+                Column() {
+                  ForEach(this.shortcutGroups, (g: ShortcutGroup) => {
+                    Text(g.title)
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                      .width('100%')
+                      .margin({ top: g.title === '终端' ? 0 : 12, bottom: 4 })
+                    ForEach(g.rows, (r: ShortcutRowData) => {
+                      this.ShortcutRowItem(r.keys, r.desc)
+                    }, (r: ShortcutRowData): string => g.title + '|' + r.keys)
+                  }, (g: ShortcutGroup): string => g.title)
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+              }
+              .align(Alignment.Top)
+              .layoutWeight(1)
+              .width('100%')
+              .scrollBar(BarState.Auto)
+            } else if (this.uiPrefSel === 11) {
+              // 关于分类：内容与关于弹窗一致
+              Scroll() {
+                Column() {
+                  this.aboutContent()
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+              }
+              .align(Alignment.Top)
+              .layoutWeight(1)
+              .width('100%')
+              .scrollBar(BarState.Auto)
             } else {
               Text(this.uiPrefItems[this.uiPrefSel].label)
                 .fontSize(FS_MD + 2)
@@ -5116,7 +5214,8 @@ struct Index {
       .width(730)
       .height('86%')
       .constraintSize({ maxWidth: '94%' })
-      .backgroundColor(this.dialogPanel)
+      .backgroundColor(this.panelBlur(this.dialogPanel))
+      .backdropBlur(24)
       .borderRadius(RADIUS_LG)
       .border({ width: 1, color: T_BORDER_STRONG })
       .clip(true)
@@ -5137,6 +5236,63 @@ struct Index {
     }
   }
 
+  // 关于内容（logo + 名称/版本 + 介绍 + 开源链接 + 许可证）：
+  // 关于弹窗与设置页「关于」分类共用
+  @Builder
+  aboutContent() {
+    Row() {
+      // 应用 logo
+      Column() {
+        Image($r('app.media.layered_image'))
+          .width(76)
+          .height(76)
+      }
+      .justifyContent(FlexAlign.Center)
+      Column() {
+        Row() {
+          Text('QuickTerm')
+            .fontSize(22)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(COL_FG)
+          Text('v1.0.0')
+            .fontSize(FS_SM)
+            .fontColor(COL_FG_DIM)
+            .margin({ left: 8 })
+        }
+        .alignItems(VerticalAlign.Center)
+        // 小红书风格介绍
+        Text('📱 把 SSH 终端装进平板里！\n✨ Rust 内核轻量到飞起，连接稳如老狗\n🖥️ 多标签终端 / SFTP 文件管理 / 实时监控\n⚡ 密码秒连，摸鱼运维两不误～\n🧡 灵感来自开源项目 meatshell，鸿蒙原味移植')
+          .fontSize(FS_SM)
+          .fontColor(T_TEXT_SECONDARY)
+          .margin({ top: 8 })
+          .lineHeight(20)
+        Row() {
+          Text('开源')
+            .fontSize(FS_SM)
+            .fontColor(COL_FG_DIM)
+          Text('github.com/HWYWL/QuickTerm')
+            .fontSize(FS_SM)
+            .fontColor(COL_ACCENT)
+            .padding({ left: 4, right: 4 })
+            .borderRadius(RADIUS_SM)
+            .onClick((): void => {
+              this.openRepoLink();
+            })
+        }
+        .margin({ top: 8 })
+        .alignItems(VerticalAlign.Center)
+        Text('MIT / Apache-2.0')
+          .fontSize(FS_XS)
+          .fontColor(COL_FG_DIM)
+          .margin({ top: 6 })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      .margin({ left: 20 })
+    }
+    .alignItems(VerticalAlign.Center)
+  }
+
   @Builder
   aboutDialog() {
     Stack({ alignContent: Alignment.Center }) {
@@ -5149,62 +5305,15 @@ struct Index {
           this.showAbout = false;
         })
       Stack() {
-        Row() {
-          // 应用 logo
-          Column() {
-            Image($r('app.media.layered_image'))
-              .width(76)
-              .height(76)
-          }
-          .justifyContent(FlexAlign.Center)
-          Column() {
-            Row() {
-              Text('QuickTerm')
-                .fontSize(22)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(COL_FG)
-              Text('v1.0.0')
-                .fontSize(FS_SM)
-                .fontColor(COL_FG_DIM)
-                .margin({ left: 8 })
-            }
-            .alignItems(VerticalAlign.Center)
-            // 小红书风格介绍
-            Text('📱 把 SSH 终端装进平板里！\n✨ Rust 内核轻量到飞起，连接稳如老狗\n🖥️ 多标签终端 / SFTP 文件管理 / 实时监控\n⚡ 密码秒连，摸鱼运维两不误～\n🧡 灵感来自开源项目 meatshell，鸿蒙原味移植')
-              .fontSize(FS_SM)
-              .fontColor(T_TEXT_SECONDARY)
-              .margin({ top: 8 })
-              .lineHeight(20)
-            Row() {
-              Text('开源')
-                .fontSize(FS_SM)
-                .fontColor(COL_FG_DIM)
-              Text('github.com/HWYWL/QuickTerm')
-                .fontSize(FS_SM)
-                .fontColor(COL_ACCENT)
-                .padding({ left: 4, right: 4 })
-                .borderRadius(RADIUS_SM)
-                .onClick((): void => {
-                  this.openRepoLink();
-                })
-            }
-            .margin({ top: 8 })
-            .alignItems(VerticalAlign.Center)
-            Text('MIT / Apache-2.0')
-              .fontSize(FS_XS)
-              .fontColor(COL_FG_DIM)
-              .margin({ top: 6 })
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-          .margin({ left: 20 })
+        Column() {
+          this.aboutContent()
         }
         .width(520)
         .padding(24)
-        .backgroundColor(COL_PANEL)
+        .backgroundColor(this.panelBlur(COL_PANEL))
+        .backdropBlur(24)
         .borderRadius(RADIUS_LG)
         .border({ width: 1, color: T_BORDER_STRONG })
-        .alignItems(VerticalAlign.Center)
         // 卡片右上角关闭
         SymbolGlyph($r('sys.symbol.xmark'))
           .fontSize(14)
@@ -5286,69 +5395,6 @@ struct Index {
     .alignItems(VerticalAlign.Center)
   }
 
-  @Builder
-  shortcutsDialog() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#00000080')
-        .onClick((): void => {
-          this.showShortcuts = false;
-        })
-      Column() {
-        Row() {
-          Text('快捷键')
-            .fontSize(FS_MD)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(COL_FG)
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(14)
-            .fontColor([COL_FG_DIM])
-            .width(24)
-            .height(24)
-            .onClick((): void => {
-              this.showShortcuts = false;
-            })
-        }
-        .width('100%')
-        .padding({ left: 14, right: 8, bottom: 6 })
-
-        Scroll() {
-          Column() {
-            ForEach(this.shortcutGroups, (g: ShortcutGroup) => {
-              Text(g.title)
-                .fontSize(FS_XS)
-                .fontColor(COL_FG_DIM)
-                .width('100%')
-                .margin({ top: g.title === '终端' ? 0 : 12, bottom: 4 })
-              ForEach(g.rows, (r: ShortcutRowData) => {
-                this.ShortcutRowItem(r.keys, r.desc)
-              }, (r: ShortcutRowData): string => g.title + '|' + r.keys)
-            }, (g: ShortcutGroup): string => g.title)
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start)
-        }
-        .align(Alignment.Top)
-        .layoutWeight(1)
-        .width('100%')
-        .scrollBar(BarState.Auto)
-      }
-      .constraintSize({ maxWidth: 520 })
-      .width('86%')
-      .height('76%')
-      .padding(12)
-      .backgroundColor(COL_PANEL)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .clip(true)
-    }
-    .width('100%')
-    .height('100%')
-  }
-
   // 右栏：运行状态监控（220px，可折叠成细条；MonitorPanel @ObjectLink 直读 activeTab）
   @Builder
   monitorRail() {
@@ -5414,6 +5460,9 @@ struct Index {
             },
             onSysInfo: (): void => {
               this.openSysInfo();
+            },
+            onAbout: (): void => {
+              this.showAbout = true;
             },
           })
         }
@@ -6021,7 +6070,8 @@ struct Index {
       .constraintSize({ maxWidth: 720 })
       .width('88%')
       .height('82%')
-      .backgroundColor(this.dialogPanel)
+      .backgroundColor(this.panelBlur(this.dialogPanel))
+      .backdropBlur(24)
       .borderRadius(RADIUS_MD)
       .border({ width: 1, color: T_BORDER_STRONG })
       .clip(true)
@@ -6356,6 +6406,9 @@ struct Index {
             onSysInfo: (): void => {
               this.openSysInfo();
             },
+            onAbout: (): void => {
+              this.showAbout = true;
+            },
           })
         }
         .width('100%')
@@ -6445,6 +6498,26 @@ struct Index {
           .width('100%')
           .height('100%')
           .objectFit(ImageFit.Cover)
+      } else if (this.wallpaper === 'img:miku_cp') {
+        Image($r('app.media.wallpaper_miku_cyberpunk'))
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Cover)
+      } else if (this.wallpaper === 'img:ms_cyan') {
+        Image($r('app.media.wallpaper_ms_cyan'))
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Cover)
+      } else if (this.wallpaper === 'img:ms_purple') {
+        Image($r('app.media.wallpaper_ms_purple'))
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Cover)
+      } else if (this.wallpaper === 'img:win') {
+        Image($r('app.media.wallpaper_windows'))
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Cover)
       } else if (this.wallpaper === 'custom' && this.wallpaperPixelMap !== null) {
         Image(this.wallpaperPixelMap)
           .width('100%')
@@ -6492,6 +6565,12 @@ struct Index {
               onNewSession: (): void => {
                 this.editingSession = null;
                 this.showSessionDialog = true;
+              },
+              onImportSessions: (): void => {
+                this.importSessions();
+              },
+              onExportSessions: (): void => {
+                this.exportSessions();
               },
               onConnectSession: (s: Session): void => {
                 this.connectSession(s);
@@ -6574,35 +6653,10 @@ struct Index {
               this.closeTab(id);
             },
             onSettings: (): void => {
-              // 读取齿轮按钮真实窗口坐标：弹窗右缘贴按钮右缘、位于其下方
-              let x = 0;
-              let y = 0;
-              let ok = false;
-              try {
-                const rect = componentUtils.getRectangleById('settings_gear');
-                // windowOffset/size 返回物理像素 px，position() 用 vp，必须先除以屏幕密度
-                const density = display.getDefaultDisplaySync().densityPixels;
-                const gxVp = parseFloat(String(rect.windowOffset.x)) / density;
-                const gyVp = parseFloat(String(rect.windowOffset.y)) / density;
-                const gwVp = parseFloat(String(rect.size.width)) / density;
-                const ghVp = parseFloat(String(rect.size.height)) / density;
-                if (!isNaN(gxVp) && !isNaN(gyVp) && !isNaN(gwVp) && !isNaN(ghVp)) {
-                  // 弹层 Stack 起点在状态栏避让之后，窗口 y 坐标需减去避让高度
-                  x = Math.max(8, gxVp + gwVp - 240);
-                  y = gyVp - this.topAvoidVp + ghVp + 4;
-                  ok = true;
-                }
-              } catch (e) {
-              }
-              if (!ok) {
-                // 坐标获取失败时回退到估算位置
-                x = this.menuAreaW - 240 - (this.monitorCollapsed ? 8 : this.monitorWidth + 6);
-                y = this.topAvoidVp + 42;
-              }
-              this.settingsX = x;
-              this.settingsY = y;
-              this.menuOpenedAt = Date.now();
-              this.showSettings = !this.showSettings;
+              // 齿轮直接打开设置弹窗（下拉菜单已移除；快捷键并入设置页分类）
+              this.prefsOffX = 0;
+              this.prefsOffY = 0;
+              this.showUIPrefs = true;
             },
             onContextMenu: (id: string, x: number, y: number): void => {
               this.menuOpenedAt = Date.now();
@@ -6614,19 +6668,11 @@ struct Index {
           if (this.isTerminalActive()) {
             this.mainArea()
           } else {
-            // 空窗格：无标签时提示从左侧选择
+            // 空窗格：无标签时仅透出壁纸蒙层（提示文字已移除）
             Column() {
-              Text('未打开会话')
-                .fontSize(FS_MD + 2)
-                .fontColor(T_TEXT_MUTED)
-              Text('从左侧选择一个会话连接，或点击「+ 新建会话」')
-                .fontSize(FS_SM)
-                .fontColor(COL_FG_DIM)
-                .margin({ top: 8 })
             }
             .layoutWeight(1)
             .width('100%')
-            .justifyContent(FlexAlign.Center)
             .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层
           }
         }
@@ -6696,9 +6742,6 @@ struct Index {
       if (this.showSysInfo) {
         this.sysInfoDialog()
       }
-      if (this.showSettings) {
-        this.settingsMenu()
-      }
       if (this.showAbout) {
         this.aboutDialog()
       }
@@ -6707,9 +6750,6 @@ struct Index {
       }
       if (this.pasteConfirmText !== '') {
         this.pasteConfirmDialog()
-      }
-      if (this.showShortcuts) {
-        this.shortcutsDialog()
       }
     }
     .width('100%')

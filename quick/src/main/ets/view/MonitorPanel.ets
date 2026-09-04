@@ -162,6 +162,7 @@ export struct MonitorPanel {
   @StorageProp('wallpaperTint') wallpaperTint: string = T_BG_ROOT;
   onCollapse: () => void = () => {};
   onSysInfo: () => void = () => {};
+  onAbout: () => void = () => {};
 
   build() {
     Column() {
@@ -364,12 +365,23 @@ export struct MonitorPanel {
         .scrollBar(BarState.Off)
       }
 
-      Text('QuickTerm v1.0')
-        .fontSize(FS_XS)
-        .fontColor(T_TEXT_MUTED)
-        .width('100%')
-        .textAlign(TextAlign.Center)
-        .margin({ top: 6 })
+      // 版本行 + 关于入口（exclamationmark_circle，颜色对齐上方系统信息图标的 accent）
+      Row({ space: 5 }) {
+        Text('QuickTerm v1.0')
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_MUTED)
+        SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+          .fontSize(14)
+          .fontColor([T_ACCENT])
+          .width(18)
+          .height(18)
+          .onClick((): void => {
+            this.onAbout();
+          })
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
+      .margin({ top: 6 })
     }
     .width('100%')
     .height('100%')

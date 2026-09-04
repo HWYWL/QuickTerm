@@ -407,8 +407,20 @@ async fn session_loop(
     // 成功一次即清零，正常服务器的偶发失败不会误熔断。
     let mut aux_fail: u32 = 0;
     let mut aux_disabled = false;
-    // EVT_SCREEN 节流：刷屏时限 20fps（50ms/帧），避免屏幕帧解析洪流占满
-    // ArkTS 主线程拖慢按键响应；用户输入（Write）时总是补发最新屏
+    // ── 预测回显（高延迟链路跟手，mosh/Termius 同类方案）─────────────────
+    // 可打印字符输入立即本地渲染，不等服务器回显（堡垒机两级代理下单次
+    // 回显 1.5s+，直打体验极差）。服务器回显到达后逐字节校验：
+    //   匹配 → 吞掉（预测已渲染，依赖 TCP 保序：回显顺序=输入顺序）
+    //   分歧 → 回滚到预测前快照，真实数据正常处理
+    // 服务器不回显的场景（密码框）由 pred_deadline 超时回滚兜底。
+    // 纯可打印字符不会改变 vte 状态机（ground 态），快照恢复安全。
+    // 局限：预测渲染不产生 EVT_TERM_LINES（历史行），仅在预测恰好跨行
+    // 滚动时本地回看可能缺行；回滚后屏幕以真实数据为准。
+    let mut pred_buf: Vec<u8> = Vec::new();
+    let mut pred_snapshot: Option<vt100::Screen> = None;
+    let mut pred_deadline = std::time::Instant::now();
+    // EVT_SCREEN 节流：刷屏上限 60fps（16ms/帧）——ArkTS 端 parse+draw 实测
+    // 全场景 <2ms/帧，20fps 会放大输出滚动的跳帧感；用户输入（Write）时总是补发最新屏
     let mut last_screen_at = std::time::Instant::now() - std::time::Duration::from_secs(1);
     let mut screen_dirty = false;
     let mut dirty_deadline = tokio::time::Instant::now(); // 节流跳过帧的补发时间
@@ -419,7 +431,7 @@ async fn session_loop(
     loop {
         tokio::select! {
             _ = tokio::time::sleep_until(dirty_deadline), if screen_dirty => {
-                // 节流跳过的帧：30ms 后补发（保证输出静止时最终画面一致）
+                // 节流跳过的帧：16ms 后补发（保证输出静止时最终画面一致）
                 let screen = serialize_screen(&mut parser.lock().unwrap());
                 dispatch(session_id, EVT_SCREEN, screen);
                 last_screen_at = std::time::Instant::now();
@@ -438,6 +450,26 @@ async fn session_loop(
                             meat_info(&format!("[ssh:{}] suppress off by input", session_id));
                         }
                         meat_info(&format!("[ssh:{}] write {}b", session_id, bytes.len()));
+                        // 预测回显：单次 ≤16 字节且全为可打印 ASCII 时立即本地渲染。
+                        // 控制/转义键（Enter/Tab/Ctrl 等）行为依赖服务器状态，不预测；
+                        // 抑制期（注入回显阶段）也不预测，避免与抑制逻辑相互干扰。
+                        let predictable = !suppress_echo
+                            && bytes.len() <= 16
+                            && bytes.iter().all(|&b| (0x20..=0x7e).contains(&b));
+                        if predictable {
+                            // 快照取"最早一笔未确认预测"之前的状态（回滚粒度为整串）
+                            if pred_buf.is_empty() {
+                                pred_snapshot = Some(parser.lock().unwrap().screen_snapshot());
+                            }
+                            pred_buf.extend_from_slice(&bytes);
+                            pred_deadline = std::time::Instant::now()
+                                + std::time::Duration::from_millis(3000);
+                            {
+                                let mut p = parser.lock().unwrap();
+                                p.process(&bytes);
+                                dispatch(session_id, EVT_SCREEN, serialize_screen(&mut p));
+                            }
+                        }
                         // 非阻塞写：缓存输入并只 flush 窗口允许的部分，
                         // 绝不阻塞主循环（堡垒机跳转后不读输入时发送窗口会耗尽）
                         write_backlog.extend_from_slice(&bytes);
@@ -495,6 +527,55 @@ async fn session_loop(
                             suppress_echo
                         ));
                         let mut data = data.to_vec();
+                        // ── 预测回显校验（在一切渲染之前）────────────────────
+                        if !pred_buf.is_empty() {
+                            // 超时：服务器长时间不回显（密码框等），回滚预测显示
+                            if std::time::Instant::now() >= pred_deadline {
+                                if let Some(snap) = pred_snapshot.take() {
+                                    let screen = {
+                                        let mut p = parser.lock().unwrap();
+                                        p.restore_screen(snap);
+                                        serialize_screen(&mut p)
+                                    };
+                                    dispatch(session_id, EVT_SCREEN, screen);
+                                }
+                                pred_buf.clear();
+                                meat_info(&format!(
+                                    "[ssh:{}] predict rollback (no echo in 3s)",
+                                    session_id
+                                ));
+                            } else {
+                                let k = data
+                                    .iter()
+                                    .zip(pred_buf.iter())
+                                    .take_while(|(a, b)| a == b)
+                                    .count();
+                                if k > 0 {
+                                    data.drain(..k);
+                                    pred_buf.drain(..k);
+                                }
+                                // drain 后双方剩余：pred 空=预测全部确认；data 空=本块
+                                // 全是已预测回显（等下一块）；双非空=k 处分歧→回滚
+                                if pred_buf.is_empty() {
+                                    pred_snapshot = None;
+                                } else if data.is_empty() {
+                                    meat_info(&format!(
+                                        "[ssh:{}] predict echo absorbed {k}b",
+                                        session_id
+                                    ));
+                                    continue;
+                                } else {
+                                    if let Some(snap) = pred_snapshot.take() {
+                                        parser.lock().unwrap().restore_screen(snap);
+                                    }
+                                    pred_buf.clear();
+                                    meat_info(&format!(
+                                        "[ssh:{}] predict rollback (mismatch at {k})",
+                                        session_id
+                                    ));
+                                }
+                            }
+                        }
                         // 抑制超时惰性检查：堡垒机菜单 shell 等钩子未执行、ready 永不到达时，
                         // 数据/输入到达即解除（无 timer 常驻开销）
                         if suppress_echo && std::time::Instant::now() >= suppress_deadline {
@@ -579,9 +660,10 @@ async fn session_loop(
                             } else {
                                 Vec::new()
                             };
-                            // EVT_SCREEN 节流（20fps）：刷屏时屏幕帧序列化/解析是主线程
-                            // 主要负载，超频时跳过本帧（历史行照发）；用户输入时补发最新屏
-                            if last_screen_at.elapsed() >= std::time::Duration::from_millis(50) {
+                            // EVT_SCREEN 节流（60fps）：刷屏时屏幕帧序列化/解析开销实测
+                            // 极低（ArkTS parse+draw <2ms/帧），超频时跳过本帧（历史行照发）；
+                            // 用户输入时补发最新屏
+                            if last_screen_at.elapsed() >= std::time::Duration::from_millis(16) {
                                 last_screen_at = std::time::Instant::now();
                                 screen_dirty = false;
                                 (Some(serialize_screen(&mut p)), new_lines)
@@ -589,7 +671,7 @@ async fn session_loop(
                                 screen_dirty = true;
                                 dirty_deadline = tokio::time::Instant::from_std(
                                     std::time::Instant::now()
-                                        + std::time::Duration::from_millis(30),
+                                        + std::time::Duration::from_millis(16),
                                 );
                                 (None, new_lines)
                             }
@@ -1019,7 +1101,18 @@ pub extern "C" fn meat_ssh_connect(
         let config = client::Config::default();
         let config = Arc::new(config);
         let addr = format!("{host}:{port}");
-        match client::connect(config, &addr, handler).await {
+        // TCP_NODELAY：russh 的 connect() 不设置该选项，Nagle 算法会把单次按键
+        // 的小包缓冲等待 ACK，堡垒机两级代理下交互回显延迟可达 1~2 秒/字符。
+        // 交互式 SSH 必须禁用 Nagle（OpenSSH/PuTTY 默认即如此）。russh 无配置
+        // 项，改为自建 TcpStream 设置 nodelay 后经 connect_stream 传入。
+        let connected = match tokio::net::TcpStream::connect(&addr).await {
+            Ok(stream) => {
+                let _ = stream.set_nodelay(true);
+                client::connect_stream(config, stream, handler).await
+            }
+            Err(e) => Err(anyhow::Error::new(e)),
+        };
+        match connected {
             Ok(mut handle) => {
                 // 认证：私钥（key_path 非空）优先，否则密码
                 let authed = if !key_path.is_empty() {
