@@ -170,11 +170,8 @@ struct Index {
     { icon: $r('sys.symbol.eye'), label: '渲染' },
     { icon: $r('sys.symbol.paintbrush'), label: '壁纸' },
     { icon: $r('sys.symbol.keyboard'), label: '快捷键' },
-    { icon: $r('sys.symbol.pc'), label: 'WSL' },
     { icon: $r('sys.symbol.square_grid_2x2'), label: '侧栏' },
-    { icon: $r('sys.symbol.house'), label: '欢迎页' },
     { icon: $r('sys.symbol.icloud'), label: '会话同步' },
-    { icon: $r('sys.symbol.cloud'), label: 'WebDAV' },
     { icon: $r('sys.symbol.arrow_down'), label: '下载' },
     { icon: $r('sys.symbol.info_circle'), label: '关于' },
   ];
@@ -405,6 +402,10 @@ struct Index {
       this.wallpaper = savedWallpaper;
       this.wallpaperOpacity = this.uiPrefStore.getSync('wallpaperOpacity', 48) as number;
       this.dialogOpacity = this.uiPrefStore.getSync('dialogOpacity', 78) as number;
+      // 三栏折叠状态持久化（默认都展开显示）
+      this.sidebarCollapsed = this.uiPrefStore.getSync('sidebarCollapsed', false) as boolean;
+      this.monitorCollapsed = this.uiPrefStore.getSync('monitorCollapsed', false) as boolean;
+      this.sftpCollapsed = this.uiPrefStore.getSync('sftpCollapsed', false) as boolean;
       this.customWallpaperPath = this.uiPrefStore.getSync('customWallpaperPath', '') as string;
       // 壁纸恢复完成后再刷新蒙层/弹窗派生色（否则启动时蒙层为不透明根色，壁纸被盖住）
       this.syncWallpaperTint();
@@ -429,6 +430,9 @@ struct Index {
       this.uiPrefStore.putSync('wallpaper', this.wallpaper);
       this.uiPrefStore.putSync('wallpaperOpacity', this.wallpaperOpacity);
       this.uiPrefStore.putSync('dialogOpacity', this.dialogOpacity);
+      this.uiPrefStore.putSync('sidebarCollapsed', this.sidebarCollapsed);
+      this.uiPrefStore.putSync('monitorCollapsed', this.monitorCollapsed);
+      this.uiPrefStore.putSync('sftpCollapsed', this.sftpCollapsed);
       this.uiPrefStore.putSync('customWallpaperPath', this.customWallpaperPath);
       this.syncWallpaperTint();
       this.uiPrefStore.flush();
@@ -5334,14 +5338,97 @@ struct Index {
               .layoutWeight(1)
               .width('100%')
               .scrollBar(BarState.Auto)
-            } else if (this.uiPrefSel === 10) {
+            } else if (this.uiPrefSel === 5) {
+              // 侧栏分类：快速连接 / 运行状态 / 文件系统的显示与隐藏
+              Column({ space: 18 }) {
+                Column() {
+                  Text('快速连接')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('隐藏后点击标签栏最前面的图标可重新打开。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                Row() {
+                  Text('显示快速连接')
+                    .fontSize(FS_SM)
+                    .fontColor(T_TEXT_SECONDARY)
+                    .layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: !this.sidebarCollapsed })
+                    .selectedColor(COL_ACCENT)
+                    .onChange((isOn: boolean): void => {
+                      this.sidebarCollapsed = !isOn;
+                      this.saveTermPrefs();
+                    })
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+
+                Column() {
+                  Text('运行状态')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('隐藏后点击设置齿轮右侧的图标可重新打开。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                Row() {
+                  Text('显示运行状态')
+                    .fontSize(FS_SM)
+                    .fontColor(T_TEXT_SECONDARY)
+                    .layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: !this.monitorCollapsed })
+                    .selectedColor(COL_ACCENT)
+                    .onChange((isOn: boolean): void => {
+                      this.monitorCollapsed = !isOn;
+                      this.saveTermPrefs();
+                    })
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+
+                Column() {
+                  Text('文件系统')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('隐藏后点击命令行右下角的图标可重新打开。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                Row() {
+                  Text('显示文件系统')
+                    .fontSize(FS_SM)
+                    .fontColor(T_TEXT_SECONDARY)
+                    .layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: !this.sftpCollapsed })
+                    .selectedColor(COL_ACCENT)
+                    .onChange((isOn: boolean): void => {
+                      this.sftpCollapsed = !isOn;
+                      this.saveTermPrefs();
+                    })
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+            } else if (this.uiPrefSel === 7) {
               // 下载分类：内容与文件模块传输记录一致
               Column() {
                 this.transferHistoryBody()
               }
               .layoutWeight(1)
               .width('100%')
-            } else if (this.uiPrefSel === 11) {
+            } else if (this.uiPrefSel === 8) {
               // 关于分类：内容与关于弹窗一致
               Scroll() {
                 Column() {
