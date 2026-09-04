@@ -260,8 +260,9 @@ struct Index {
   @State pasteExtraShortcuts: boolean = true;  // 额外粘贴快捷键（Ctrl+Alt+V/Shift+Insert/中键）
   @State pasteConfirmText: string = '';        // 非空 = 多行粘贴确认弹窗待确认内容
   @State rendererFps: number = 0;              // 终端重绘帧率限制（0=自动，30/60 限帧省电）
-  @State wallpaper: string = 'none';           // none | color:#hex | img:ms | img:miku | img:miku_cp | img:ms_cyan | img:ms_purple | img:win | custom
+  @State wallpaper: string = 'img:ms_cyan';    // 默认 MS 青 | none | color:#hex | img:ms | img:miku | img:miku_cp | img:ms_cyan | img:ms_purple | img:win | custom
   @State wallpaperOpacity: number = 48;        // 壁纸遮罩透明度%（壁纸透过终端背景的程度）
+  @State dialogOpacity: number = 78;           // 弹窗面板不透明度%（底色 alpha，叠加背景模糊）
   @State customWallpaperPath: string = '';     // 自定义壁纸（应用沙箱路径）
   @State wallpaperDominant: string = '#1b1d23'; // 壁纸平均主色（沉浸式蒙层基色）
   @State wallpaperPixelMap: image.PixelMap | null = null; // 自定义壁纸像素图（重启后异步加载）
@@ -325,9 +326,12 @@ struct Index {
     return '#' + h(ch(1)) + h(ch(3)) + h(ch(5));
   }
 
-  // 弹窗面板色 → 半透明版（alpha 0.78）：叠加组件级薄模糊后与壁纸融合
+  // 弹窗面板色 → 半透明版（alpha 由弹窗透明度设置决定，默认 0.78）：
+  // 叠加 backdropBlur 后与壁纸融合
   private panelBlur(hex: string): string {
-    return '#C8' + hex.substring(1);
+    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
+      .toString(16).padStart(2, '0');
+    return '#' + a + hex.substring(1);
   }
 
   private syncWallpaperTint(): void {
@@ -364,15 +368,20 @@ struct Index {
     AppStorage.setOrCreate('wallpaperTint', tint);
     // 弹窗面板/侧栏色：跟随壁纸主色派生（沉浸式适配）
     const base = this.wallpaperBaseColor();
-    if (base !== '') {
-      AppStorage.setOrCreate('dialogPanel', this.derivePanel(base, 0.22, 14));
-      AppStorage.setOrCreate('dialogSidebar', this.derivePanel(base, 0.16, 10));
-      AppStorage.setOrCreate('dialogHeader', this.derivePanel(base, 0.16, 10));
-    } else {
-      AppStorage.setOrCreate('dialogPanel', COL_PANEL);
-      AppStorage.setOrCreate('dialogSidebar', COL_SIDEBAR);
-      AppStorage.setOrCreate('dialogHeader', COL_PANEL);
-    }
+    const panel = base !== '' ? this.derivePanel(base, 0.22, 14) : COL_PANEL;
+    const sidebar = base !== '' ? this.derivePanel(base, 0.16, 10) : COL_SIDEBAR;
+    const header = base !== '' ? this.derivePanel(base, 0.16, 10) : COL_PANEL;
+    AppStorage.setOrCreate('dialogPanel', panel);
+    AppStorage.setOrCreate('dialogSidebar', sidebar);
+    AppStorage.setOrCreate('dialogHeader', header);
+    // 弹窗毛玻璃面板/标题栏的最终半透明色（alpha 跟随弹窗透明度设置）：
+    // 新建会话弹窗等独立组件经 AppStorage 消费
+    const a2 = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
+      .toString(16).padStart(2, '0');
+    const aHeader = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55 * 0.7)
+      .toString(16).padStart(2, '0');
+    AppStorage.setOrCreate('dialogPanelBlur', '#' + a2 + panel.substring(1));
+    AppStorage.setOrCreate('dialogHeaderBlur', '#' + aHeader + header.substring(1));
   }
 
   // 当前壁纸是否为图片类（遮罩滑条仅图片壁纸时生效；纯色壁纸无需遮罩）
@@ -392,9 +401,10 @@ struct Index {
       this.pasteConfirmMulti = this.uiPrefStore.getSync('pasteConfirmMulti', true) as boolean;
       this.pasteExtraShortcuts = this.uiPrefStore.getSync('pasteExtraShortcuts', true) as boolean;
       this.rendererFps = this.uiPrefStore.getSync('rendererFps', 0) as number;
-      const savedWallpaper = this.uiPrefStore.getSync('wallpaper', 'none') as string;
+      const savedWallpaper = this.uiPrefStore.getSync('wallpaper', 'img:ms_cyan') as string;
       this.wallpaper = savedWallpaper;
       this.wallpaperOpacity = this.uiPrefStore.getSync('wallpaperOpacity', 48) as number;
+      this.dialogOpacity = this.uiPrefStore.getSync('dialogOpacity', 78) as number;
       this.customWallpaperPath = this.uiPrefStore.getSync('customWallpaperPath', '') as string;
       // 壁纸恢复完成后再刷新蒙层/弹窗派生色（否则启动时蒙层为不透明根色，壁纸被盖住）
       this.syncWallpaperTint();
@@ -418,6 +428,7 @@ struct Index {
       this.uiPrefStore.putSync('rendererFps', this.rendererFps);
       this.uiPrefStore.putSync('wallpaper', this.wallpaper);
       this.uiPrefStore.putSync('wallpaperOpacity', this.wallpaperOpacity);
+      this.uiPrefStore.putSync('dialogOpacity', this.dialogOpacity);
       this.uiPrefStore.putSync('customWallpaperPath', this.customWallpaperPath);
       this.syncWallpaperTint();
       this.uiPrefStore.flush();
@@ -5184,6 +5195,46 @@ struct Index {
                 }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
+
+                // 弹窗透明度（设置/关于/系统信息/新建会话弹窗面板的底色 alpha）
+                Column() {
+                  Text('弹窗透明度')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('弹窗面板底色的不透明度，越往左弹窗越透、壁纸越明显。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  Row({ space: 10 }) {
+                    Slider({
+                      value: this.dialogOpacity,
+                      min: 0,
+                      max: 100,
+                      step: 1,
+                      style: SliderStyle.OutSet,
+                    })
+                      .selectedColor('#c76ae0')
+                      .trackColor('#30333c')
+                      .blockColor(Color.White)
+                      .showTips(true)
+                      .layoutWeight(1)
+                      .onChange((v: number): void => {
+                        this.dialogOpacity = Math.round(v);
+                        this.saveTermPrefs();
+                        this.syncWallpaperTint();
+                      })
+                    Text(this.dialogOpacity + '%')
+                      .fontSize(FS_SM)
+                      .fontColor(COL_FG)
+                      .width(44)
+                      .textAlign(TextAlign.End)
+                  }
+                  .width('100%')
+                  .margin({ top: 10 })
+                  .alignItems(VerticalAlign.Center)
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
@@ -5283,6 +5334,13 @@ struct Index {
               .layoutWeight(1)
               .width('100%')
               .scrollBar(BarState.Auto)
+            } else if (this.uiPrefSel === 10) {
+              // 下载分类：内容与文件模块传输记录一致
+              Column() {
+                this.transferHistoryBody()
+              }
+              .layoutWeight(1)
+              .width('100%')
             } else if (this.uiPrefSel === 11) {
               // 关于分类：内容与关于弹窗一致
               Scroll() {
@@ -5607,6 +5665,49 @@ struct Index {
     .alignItems(VerticalAlign.Center)
   }
 
+  // 传输记录内容（标题 + 清空 + 记录列表）：文件模块传输面板与设置-下载分类共用
+  @Builder
+  transferHistoryBody() {
+    Row() {
+      Text('传输记录')
+        .fontSize(FS_MD)
+        .fontColor(COL_FG)
+        .layoutWeight(1)
+      Button('清空')
+        .height(26)
+        .fontSize(FS_XS)
+        .backgroundColor(COL_PANEL)
+        .fontColor(COL_RED)
+        .border({ width: 1, color: COL_BORDER })
+        .onClick((): void => {
+          this.clearTransfers();
+        })
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .border({ width: { bottom: 1 }, color: COL_BORDER })
+    .alignItems(VerticalAlign.Center)
+    if (this.transfers.length === 0) {
+      Text('暂无传输记录')
+        .fontSize(FS_SM)
+        .fontColor(COL_FG_DIM)
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .padding(30)
+    } else {
+      List() {
+        ForEach(this.transfers, (t: TransferItem): void => {
+          ListItem() {
+            this.TransferRow(t)
+          }
+        }, (t: TransferItem, i: number): string => i + ':' + t.name + ':' + t.time + ':' + t.status)
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .scrollBar(BarState.Auto)
+    }
+  }
+
   // 传输记录面板（对齐 meatshell 下载设置：记录列表 + 清空）
   @Builder
   transferHistoryDialog() {
@@ -5618,51 +5719,14 @@ struct Index {
           this.showTransferPanel = false;
         })
       Column() {
-        Row() {
-          Text('传输记录')
-            .fontSize(FS_MD)
-            .fontColor(COL_FG)
-            .layoutWeight(1)
-          Button('清空')
-            .height(26)
-            .fontSize(FS_XS)
-            .backgroundColor(COL_PANEL)
-            .fontColor(COL_RED)
-            .border({ width: 1, color: COL_BORDER })
-            .onClick((): void => {
-              this.clearTransfers();
-            })
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(14)
-            .fontColor([COL_FG_DIM])
-            .margin({ left: 10 })
-            .onClick((): void => {
-              this.showTransferPanel = false;
-            })
-        }
-        .width('100%')
-        .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-        .border({ width: { bottom: 1 }, color: COL_BORDER })
-        .alignItems(VerticalAlign.Center)
-        if (this.transfers.length === 0) {
-          Text('暂无传输记录')
-            .fontSize(FS_SM)
-            .fontColor(COL_FG_DIM)
-            .width('100%')
-            .textAlign(TextAlign.Center)
-            .padding(30)
-        } else {
-          List() {
-            ForEach(this.transfers, (t: TransferItem): void => {
-              ListItem() {
-                this.TransferRow(t)
-              }
-            }, (t: TransferItem, i: number): string => i + ':' + t.name + ':' + t.time + ':' + t.status)
-          }
-          .width('100%')
-          .height('100%')
-          .scrollBar(BarState.Auto)
-        }
+        this.transferHistoryBody()
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(14)
+          .fontColor([COL_FG_DIM])
+          .position({ x: 388, y: 14 })
+          .onClick((): void => {
+            this.showTransferPanel = false;
+          })
       }
       .width(420)
       .height(480)
