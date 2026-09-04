@@ -143,7 +143,7 @@ export struct SessionDialogView {
         .height(34)
         .margin({ top: 4 })
         .borderRadius(RADIUS_SM)
-        .backgroundColor(T_BG_ELEVATED)
+        .backgroundColor('#33FFFFFF')
         .fontColor(T_TEXT_PRIMARY)
         .placeholderColor(T_TEXT_MUTED)
         .type(isPassword ? InputType.Password : InputType.Normal)
@@ -333,7 +333,7 @@ export struct SessionDialogView {
             .height(34)
             .borderRadius(RADIUS_SM)
             .border({ width: 1, color: T_BORDER_STRONG })
-            .backgroundColor(T_BG_ELEVATED)
+            .backgroundColor('#33FFFFFF')
             .padding({ left: 10, right: 4 })
             if (this.charsetOpen) {
               Column() {
@@ -417,7 +417,7 @@ export struct SessionDialogView {
                 .height(34)
                 .margin({ top: 4 })
                 .borderRadius(RADIUS_SM)
-                .backgroundColor(T_BG_ELEVATED)
+                .backgroundColor('#33FFFFFF')
                 .fontColor(T_TEXT_PRIMARY)
                 .placeholderColor(T_TEXT_MUTED)
                 .onChange((v: string): void => {
@@ -461,7 +461,7 @@ export struct SessionDialogView {
             .height(34)
             .borderRadius(RADIUS_SM)
             .border({ width: 1, color: T_BORDER_STRONG })
-            .backgroundColor(T_BG_ELEVATED)
+            .backgroundColor('#33FFFFFF')
             .padding({ left: 10, right: 4 })
             if (this.jumpOpen) {
               Column() {
@@ -599,7 +599,7 @@ export struct SessionDialogView {
                 .width('100%')
                 .height(32)
                 .borderRadius(RADIUS_SM)
-                .backgroundColor(T_BG_ELEVATED)
+                .backgroundColor('#33FFFFFF')
                 .fontColor(T_TEXT_PRIMARY)
                 .placeholderColor(T_TEXT_MUTED)
                 .onChange((v: string): void => {
@@ -610,7 +610,7 @@ export struct SessionDialogView {
                   .layoutWeight(1)
                   .height(32)
                   .borderRadius(RADIUS_SM)
-                  .backgroundColor(T_BG_ELEVATED)
+                  .backgroundColor('#33FFFFFF')
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
                   .onChange((v: string): void => {
@@ -620,7 +620,7 @@ export struct SessionDialogView {
                   .layoutWeight(1)
                   .height(32)
                   .borderRadius(RADIUS_SM)
-                  .backgroundColor(T_BG_ELEVATED)
+                  .backgroundColor('#33FFFFFF')
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
                   .type(InputType.Number)
@@ -634,7 +634,7 @@ export struct SessionDialogView {
                   .layoutWeight(1)
                   .height(32)
                   .borderRadius(RADIUS_SM)
-                  .backgroundColor(T_BG_ELEVATED)
+                  .backgroundColor('#33FFFFFF')
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
                   .onChange((v: string): void => {
@@ -644,7 +644,7 @@ export struct SessionDialogView {
                   .layoutWeight(1)
                   .height(32)
                   .borderRadius(RADIUS_SM)
-                  .backgroundColor(T_BG_ELEVATED)
+                  .backgroundColor('#33FFFFFF')
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
                   .type(InputType.Number)
@@ -749,7 +749,7 @@ export struct SessionDialogView {
                   .height(34)
                   .margin({ top: 4 })
                   .borderRadius(RADIUS_SM)
-                  .backgroundColor(T_BG_ELEVATED)
+                  .backgroundColor('#33FFFFFF')
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
                   .onChange((v: string): void => {
@@ -769,7 +769,7 @@ export struct SessionDialogView {
                   .height(34)
                   .margin({ top: 4 })
                   .borderRadius(RADIUS_SM)
-                  .backgroundColor(T_BG_ELEVATED)
+                  .backgroundColor('#33FFFFFF')
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
                   .type(InputType.Number)
@@ -851,7 +851,7 @@ export struct SessionDialogView {
                     .layoutWeight(1)
                     .height(34)
                     .borderRadius(RADIUS_SM)
-                    .backgroundColor(T_BG_ELEVATED)
+                    .backgroundColor('#33FFFFFF')
                     .fontColor(T_TEXT_PRIMARY)
                     .placeholderColor(T_TEXT_MUTED)
                     .onChange((v: string): void => {
@@ -860,7 +860,7 @@ export struct SessionDialogView {
                   Button('选择')
                     .height(34)
                     .fontSize(FS_SM)
-                    .backgroundColor(T_BG_ELEVATED)
+                    .backgroundColor('#33FFFFFF')
                     .fontColor(T_TEXT_PRIMARY)
                     .margin({ left: 8 })
                     .onClick((): void => {
@@ -892,7 +892,7 @@ export struct SessionDialogView {
                 .layoutWeight(1)
                 .height(34)
                 .fontSize(FS_MD)
-                .backgroundColor(T_BG_ELEVATED)
+                .backgroundColor('#33FFFFFF')
                 .fontColor(T_TEXT_PRIMARY)
                 .onClick((): void => {
                   this.doTest();
@@ -901,7 +901,7 @@ export struct SessionDialogView {
                 .layoutWeight(1)
                 .height(34)
                 .fontSize(FS_MD)
-                .backgroundColor(T_BG_ELEVATED)
+                .backgroundColor('#33FFFFFF')
                 .fontColor(T_TEXT_PRIMARY)
                 .onClick((): void => {
                   this.onCancel();
@@ -945,6 +945,9 @@ export struct SessionDialogView {
       .clip(true)
       // 标题栏拖拽偏移（相对居中位置）
       .translate({ x: this.dlgOffX, y: this.dlgOffY })
+      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 230, curve: Curve.Friction }))
     }
     .width('100%')
     .height('100%')

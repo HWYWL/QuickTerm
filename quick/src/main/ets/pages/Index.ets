@@ -472,6 +472,8 @@ struct Index {
       if (this.wallpaper === 'custom') {
         this.loadWallpaperPixelMap(); // 重启后异步恢复自定义壁纸
       }
+      // 传输记录启动即加载：设置-下载分类无需先点文件模块「记录」
+      this.loadTransfers();
     }
     // 监控轮询：对已连接标签发查询（monitorQuery 完成即 flush）。
     // 5s 周期：服务器流量/CPU 等指标按此频率刷新；超时阈值 10s 防轮询卡死
@@ -2982,6 +2984,9 @@ struct Index {
       .backgroundColor(COL_PANEL)
       .borderRadius(RADIUS_LG)
       .border({ width: 1, color: T_BORDER_STRONG })
+      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 230, curve: Curve.Friction }))
     }
     .width('100%')
     .height('100%')
@@ -3751,6 +3756,8 @@ struct Index {
     .width('100%')
     // 文件模块折叠时终端画布向下扩展占满：内容保持顶部对齐，新日志继续向下滚动
     .height((this.sftpCollapsed ? 100 : this.terminalHeightPct) + '%')
+    // 高度变化（折叠/展开/分隔条拖动收尾）平滑过渡
+    .animation({ duration: 280, curve: Curve.Friction })
     .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层与壁纸（画布自绘半透明背景）
     .border({ width: { bottom: 1 }, color: COL_BORDER })
   }
@@ -4278,6 +4285,10 @@ struct Index {
         }
         .layoutWeight(1)
         .width('100%')
+        // 显隐转场：向下滑出 / 从下方滑入
+        .transition(TransitionEffect.translate({ y: 420 })
+          .combine(TransitionEffect.OPACITY)
+          .animation({ duration: 280, curve: Curve.Friction }))
       }
       }
       .width('100%')
@@ -4296,6 +4307,9 @@ struct Index {
       .justifyContent(FlexAlign.Center)
       .alignItems(VerticalAlign.Center)
       .visibility(this.sftpCollapsed ? Visibility.Visible : Visibility.None)
+      // 出现/消失淡入淡出
+      .transition(TransitionEffect.OPACITY
+        .animation({ duration: 200, curve: Curve.EaseInOut }))
       .onClick((): void => {
         this.sftpCollapsed = false;
       })
@@ -4789,6 +4803,7 @@ struct Index {
         .onClick((): void => {
           this.showUIPrefs = false;
         })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
       Column() {
         // 标题栏（可拖动移动整个弹窗）
         Row() {
@@ -5499,6 +5514,10 @@ struct Index {
       .clip(true)
       // 标题栏拖拽偏移（相对居中位置）
       .translate({ x: this.prefsOffX, y: this.prefsOffY })
+      // 弹窗转场：缩放 + 淡入淡出
+      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 230, curve: Curve.Friction }))
     }
     .width('100%')
     .height('100%')
@@ -5528,7 +5547,7 @@ struct Index {
       .justifyContent(FlexAlign.Center)
       Column() {
         Row() {
-          Text('QuickTerm')
+          Text('QuickShell')
             .fontSize(22)
             .fontWeight(FontWeight.Bold)
             .fontColor(COL_FG)
@@ -5548,7 +5567,7 @@ struct Index {
           Text('开源')
             .fontSize(FS_SM)
             .fontColor(COL_FG_DIM)
-          Text('github.com/HWYWL/QuickTerm')
+          Text('github.com/HWYWL/QuickShell')
             .fontSize(FS_SM)
             .fontColor(COL_ACCENT)
             .padding({ left: 4, right: 4 })
@@ -5582,6 +5601,7 @@ struct Index {
         .onClick((): void => {
           this.showAbout = false;
         })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
       Stack() {
         Column() {
           this.aboutContent()
@@ -5592,6 +5612,9 @@ struct Index {
         .backdropBlur(24)
         .borderRadius(RADIUS_LG)
         .border({ width: 1, color: T_BORDER_STRONG })
+        .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+          .combine(TransitionEffect.OPACITY)
+          .animation({ duration: 230, curve: Curve.Friction }))
         // 卡片右上角关闭
         SymbolGlyph($r('sys.symbol.xmark'))
           .fontSize(14)
@@ -5727,6 +5750,10 @@ struct Index {
       }
       .width(this.monitorWidth)
       .height('100%')
+      // 显隐转场：向右滑出 / 从右滑入
+      .transition(TransitionEffect.translate({ x: this.monitorWidth })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 280, curve: Curve.Friction }))
     }
   }
 
@@ -5944,6 +5971,9 @@ struct Index {
       .clip(true)
       // 标题栏拖拽偏移（相对居中位置）
       .translate({ x: this.tmOffX, y: this.tmOffY })
+      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 230, curve: Curve.Friction }))
     }
     .width('100%')
     .height('100%')
@@ -6472,6 +6502,9 @@ struct Index {
       .borderRadius(RADIUS_MD)
       .border({ width: 1, color: T_BORDER_STRONG })
       .clip(true)
+      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 230, curve: Curve.Friction }))
     }
     .width('100%')
     .height('100%')
@@ -6986,6 +7019,10 @@ struct Index {
           }
           .width(this.sidebarWidth)
           .height('100%')
+          // 显隐转场：向左滑出 / 从左滑入
+          .transition(TransitionEffect.translate({ x: -this.sidebarWidth })
+            .combine(TransitionEffect.OPACITY)
+            .animation({ duration: 280, curve: Curve.Friction }))
         }
 
         // ── 左侧栏可拖动分隔条（仅展开时显示）─────────────────────────────

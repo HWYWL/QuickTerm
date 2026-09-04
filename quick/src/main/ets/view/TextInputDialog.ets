@@ -75,6 +75,9 @@ export struct TextInputDialog {
       .backgroundColor(T_BG_PANEL)
       .borderRadius(RADIUS_LG)
       .border({ width: 1, color: T_BORDER_SUBTLE })
+      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 230, curve: Curve.Friction }))
     }
     .width('100%')
     .height('100%')

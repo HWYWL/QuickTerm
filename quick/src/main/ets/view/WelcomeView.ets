@@ -348,7 +348,7 @@ export struct WelcomeView {
         // 大标题区（仅独立欢迎页；侧栏模式隐藏，对应桌面版 !compact）
         if (!this.compact) {
           Column() {
-            Text('QuickTerm')
+            Text('QuickShell')
               .fontSize(28)
               .fontWeight(FontWeight.Bold)
               .fontColor(T_TEXT_PRIMARY)

@@ -104,6 +104,8 @@ export struct TabBarView {
           .height(28)
           .borderRadius(RADIUS_SM)
           .margin({ right: 4 })
+          .transition(TransitionEffect.OPACITY
+            .animation({ duration: 200, curve: Curve.EaseInOut }))
           .onClick((): void => {
             this.onShowSidebar();
           })
@@ -154,6 +156,8 @@ export struct TabBarView {
           .height(28)
           .borderRadius(RADIUS_SM)
           .margin({ right: 4 })
+          .transition(TransitionEffect.OPACITY
+            .animation({ duration: 200, curve: Curve.EaseInOut }))
           .onClick((): void => {
             this.onShowMonitor();
           })
