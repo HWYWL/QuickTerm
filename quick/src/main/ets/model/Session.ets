@@ -26,7 +26,7 @@ export class Session {
   note: string = '';
   lastUsed: string = 'never';
   // 在线状态（会话列表红绿点）：-1 未知/探测中，0 离线（红），1 在线（绿）。
-  // 运行时由 TCP 探测填充，不持久化。
+  // 运行时由 TCP 探测填充，并持久化缓存以便下次启动立即显示。
   online: number = -1;
 
   // ── 高级设置（字符集 / 代理 / 跳板机 / shell 集成 / 隧道）──────────────
@@ -102,6 +102,8 @@ export class Session {
     s.group = (o['group'] as string) ?? '';
     s.note = (o['note'] as string) ?? '';
     s.lastUsed = (o['lastUsed'] as string) ?? 'never';
+    // 恢复上次探测的在线状态（-1 未知 / 0 离线 / 1 在线），首次打开即可标红
+    s.online = (o['online'] as number) ?? -1;
     s.charset = (o['charset'] as string) ?? 'UTF-8';
     s.proxyType = (o['proxyType'] as string) ?? '';
     s.proxyAddr = (o['proxyAddr'] as string) ?? '';

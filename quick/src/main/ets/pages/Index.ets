@@ -73,6 +73,14 @@ interface ProbeResult {
   ok: boolean;
 }
 
+// 批量执行结果条目（每台服务器一行）
+interface BatchResult {
+  tabId: string;   // 关联的标签 id（连接成功后用于精确定位）
+  sid: number;     // 会话 id（连接成功后填充）
+  name: string;    // 服务器显示名
+  state: string;   // connecting | ok | fail
+}
+
 // 下载开始事件负载（Rust EVT_SFTP_DL_START 的 JSON）
 interface DlStartInfo {
   name: string;
@@ -427,13 +435,13 @@ struct Index {
           this.highlightRules = JSON.parse(savedHl) as HighlightRule[];
         } catch (e) {
           this.highlightRules = defaultHighlightRules();
-        }
+          }
       } else {
         this.highlightRules = defaultHighlightRules();
         try {
           this.uiPrefStore.putSync('highlightRules', JSON.stringify(this.highlightRules));
         } catch (e) {
-        }
+          }
       }
       // 三栏折叠状态持久化（默认都展开显示）
       this.sidebarCollapsed = this.uiPrefStore.getSync('sidebarCollapsed', false) as boolean;
@@ -532,7 +540,7 @@ struct Index {
         const conn = this.activeTab.connected && this.isTerminalActive();
         if (!conn) {
           return;
-        }
+          }
         const title = (this.activeTab.session ? this.activeTab.session.displayHost() : '终端') + ' 命令执行完成';
         const text = `已停止输出 ${Math.round(idle / 1000)} 秒，点击返回查看`;
         notificationManager.publish({
@@ -540,7 +548,7 @@ struct Index {
           content: {
             contentType: notification.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
             normal: { title: title, text: text, additionalText: 'QuickShell' }
-          }
+            }
         }).catch((e: BusinessError): void => {
           hilog.error(DOMAIN, 'meatcore', 'notify publish err %{public}d', e.code);
         });
@@ -562,8 +570,8 @@ struct Index {
           } else if (now - t.lastMonitorQuery > 10000) {
             // 超时复位：monitorQuery 偶发失败（未收到 EVT_MONITOR）时防止轮询永久卡死
             t.monitoring = false;
+            }
           }
-        }
       });
       // 进程采样（同一 5s 周期）：仅活动标签，防重叠守卫同监控
       const at = this.tabs.find((t: TermTab): boolean => t.id === this.activeTabId);
@@ -574,7 +582,7 @@ struct Index {
           testNapi.procQuery(at.sessionId);
         } else if (now - at.lastProcQuery > 10000) {
           at.procQuerying = false; // 偶发失败防卡死
-        }
+          }
       }
     }, 5000);
     setInterval((): void => {
@@ -626,7 +634,7 @@ struct Index {
             active.localDown = this.fmtRate(downRate);
             active.localUp = this.fmtRate(upRate);
             active.localHistory = active.localHistory.concat(Math.min(1e6, downRate)).slice(-60);
-          }
+            }
           this.statPrev = [rx, tx];
           this.statPrevTick = now;
         });
@@ -737,16 +745,19 @@ struct Index {
   // 每次点击会话都新建标签（对齐原版，不复用已连接标签）；
   // 新标签追加到标签栏末尾：最早的标签在模块最左（"已连接"行上方），
   // 后续新建的一个一个往后排
-  connectSession(s: Session): void {
+  connectSession(s: Session, pendingCmd?: string): TermTab {
     if (s.auth === 'key' && s.keyPath.trim() === '') {
       promptAction.showToast({ message: '请先在会话设置中填写私钥路径' });
-      return;
+      const dummy = new TermTab(util.generateRandomUUID(true), 'none', s.displayName());
+      return dummy;
     }
     const tab = new TermTab(util.generateRandomUUID(true), 'terminal', s.displayName());
     tab.session = s;
+    tab.pendingCmd = pendingCmd ?? '';
     this.tabs = this.tabs.concat(tab);
     this.switchTab(tab.id);
     this.startConnect(tab);
+    return tab;
   }
 
   startConnect(tab: TermTab): void {
@@ -758,10 +769,12 @@ struct Index {
     tab.frame = new ScreenFrame();
     tab.connected = false;
     tab.status = '连接中...';
-    // 连接中弹窗（Spinner 动画 + 取消），失败时切换为失败弹窗
-    this.connectingName = s.displayName();
-    this.showConnecting = true;
-    this.showConnectFail = false;
+    // 连接中弹窗（Spinner 动画 + 取消）：批量执行时不弹（多台会互相覆盖），失败时切换为失败弹窗
+    if (tab.pendingCmd.length === 0) {
+      this.connectingName = s.displayName();
+      this.showConnecting = true;
+      this.showConnectFail = false;
+    }
     if (tab.id === this.activeTabId) {
       this.frame = tab.frame;
       this.status = tab.status;
@@ -910,12 +923,13 @@ struct Index {
           if (s.host === r.host && parseInt(s.port || '22') === r.port && s.online !== (r.ok ? 1 : 0)) {
             s.online = r.ok ? 1 : 0;
             changed = true;
-          }
+            }
         });
         hilog.info(DOMAIN, 'meatcore', 'probe done changed=%{public}s', String(changed));
         if (changed) {
           this.sessions = this.sessions.slice();
-        }
+          this.saveAll();
+          }
       } catch (e) {
         hilog.error(DOMAIN, 'meatcore', 'probe parse err: %{public}s', JSON.stringify(e));
       }
@@ -953,15 +967,15 @@ struct Index {
         active.histSegs.push(...newSegs);
         if (active.histSegs.length > 22000) {
           active.histSegs = active.histSegs.slice(-20000);
-        }
+          }
         if (active.id === this.activeTabId) {
           const sm = active.histSegs.length;
           // 回看锚点：新行推入历史时视口跟随（保持所见内容不动）
           if (this.frame.viewOffset > 0) {
             this.frame.viewOffset = Math.min(sm, this.frame.viewOffset + added);
-          }
+            }
           this.scheduleDraw();
-        }
+          }
       }
     } else if (type === EVT_SCREEN) {
       // 本地回看中：保留该标签的本地视口位置（Rust 侧始终回实时屏 view_offset=0）
@@ -979,7 +993,7 @@ struct Index {
         for (let r = 0; r < hlLines.length; r++) {
           this.hlCache.push(hlLines[r].length > 0
             ? computeHighlights(hlLines[r], this.highlightRules) : []);
-        }
+          }
       }
       if (!this.firstScreenLogged.has(sid)) {
         this.firstScreenLogged.add(sid);
@@ -1000,6 +1014,16 @@ struct Index {
       tab.monitoring = false;
       this.showConnecting = false;
       this.showConnectFail = false;
+      // 批量执行：连接成功即自动执行挂起命令，并更新批量结果状态
+      if (tab.pendingCmd.length > 0) {
+        const cmd = tab.pendingCmd;
+        tab.pendingCmd = '';
+        setTimeout((): void => {
+          // 等待 shell 提示符稳定后再发送
+          testNapi.writeInput(tab.sessionId, this.strBytes(cmd + '\r'));
+        }, 500);
+        this.updateBatchResult(tab.id, tab.sessionId, 'ok');
+      }
       if (tab.session) {
         tab.session.lastUsed = new Date().toISOString();
       }
@@ -1027,10 +1051,10 @@ struct Index {
             inputMethod.getController().hideTextInput();
           } catch (e) {
             hilog.info(DOMAIN, 'meatcore', 'hideTextInput err');
-          }
+            }
           if (this.activeTabId === tab.id) {
             this.getUIContext().getFocusController().requestFocus('terminal_area');
-          }
+            }
         }, 300);
       }
     } else if (type === EVT_ERROR) {
@@ -1053,12 +1077,15 @@ struct Index {
       if (isActive) {
         this.status = tab.status;
       }
-      // 连接中的错误 → 连接失败弹窗（不再静默卡「连接中」）
+      // 连接中的错误 → 连接失败弹窗（不再静默卡「连接中」）；批量中则更新结果
       if (this.showConnecting) {
         this.showConnecting = false;
         this.connectFailMsg = msg.length > 0 ? msg : '连接失败';
         this.showConnectFail = true;
-      } else if (isActive) {
+      } else {
+        this.updateBatchResult(tab.id, tab.sessionId, 'fail');
+      }
+      if (isActive && !this.batchRunning) {
         promptAction.showToast({ message: '连接错误: ' + msg.substring(0, 80) });
       }
     } else if (type === EVT_DISCONNECTED) {
@@ -1066,11 +1093,13 @@ struct Index {
       tab.connected = false;
       tab.status = '已断开';
       tab.monitoring = false;
-      // 连接中收到断开（服务器拒绝/断开）→ 连接失败弹窗
+      // 连接中收到断开（服务器拒绝/断开）→ 连接失败弹窗；批量中更新结果
       if (this.showConnecting) {
         this.showConnecting = false;
         this.connectFailMsg = '连接被远端关闭';
         this.showConnectFail = true;
+      } else if (this.batchRunning) {
+        this.updateBatchResult(tab.id, tab.sessionId, 'fail');
       }
       tab.procs = [];
       tab.procQuerying = false;
@@ -1105,7 +1134,7 @@ struct Index {
           this.sftpTreeGoto(cwd);
         } else {
           tab.sftpPath = cwd;
-        }
+          }
       }
     } else if (type === EVT_SFTP_LIST) {
       this.parseSftpList(tab, this.decoder.decodeToString(data));
@@ -1133,7 +1162,7 @@ struct Index {
           this.resumeSftpQueue();
         } else if (isActive) {
           this.sftpList();
-        }
+          }
       }
     } else if (type === EVT_TERM_TEXT) {
       // 终端搜索结果：JSON {"sm":快照时刻scrollMax,"hits":[全局行号...]}；
@@ -1153,7 +1182,7 @@ struct Index {
         const info = JSON.parse(this.decoder.decodeToString(data)) as DlStartInfo;
         if (info.total > 0) {
           this.downloadTotal = info.total;
-        }
+          }
       } catch (e) {
       }
     } else if (type === EVT_SFTP_FILE) {
@@ -1166,14 +1195,14 @@ struct Index {
           if (this.downloadAcc - this.downloadDone >= 512 * 1024) {
             this.downloadDone = this.downloadAcc;
             this.updateTransferSpeed(this.downloadAcc);
-          }
+            }
         } catch (err) {
           hilog.error(DOMAIN, 'meatcore', 'download write err');
           this.failDownload();
           if (isActive) {
             promptAction.showToast({ message: '下载写入失败' });
+            }
           }
-        }
       }
     }
   }
@@ -1402,8 +1431,8 @@ struct Index {
           if (sizeKb > 0) {
             disks.push(new DiskInfo(path, this.fmtSize(availKb * 1024), this.fmtSize(sizeKb * 1024),
               Math.min(1, Math.max(0, (sizeKb - availKb) / sizeKb))));
+            }
           }
-        }
         continue;
       }
       const colon = line.indexOf(':');
@@ -1419,7 +1448,7 @@ struct Index {
         const kv = rest.split(/\s+/).map((s: string): number => parseInt(s) || 0);
         if (kv.length >= 9) {
           netRxTx.set(key, [kv[0], kv[8]]);
-        }
+          }
       }
     }
 
@@ -1435,7 +1464,7 @@ struct Index {
         const di = idle - prevIdle;
         if (dt > 0) {
           tab.cpuUsage = Math.min(100, Math.max(0, Math.round((dt - di) / dt * 100)));
-        }
+          }
       }
       tab.cpuPrev = cpu;
     }
@@ -1551,7 +1580,7 @@ struct Index {
       list.sort((a: SftpEntry, b: SftpEntry): number => {
         if (a.isDir !== b.isDir) {
           return a.isDir ? -1 : 1;
-        }
+          }
         return a.name < b.name ? -1 : 1;
       });
       const dirsOnly = list.filter((e: SftpEntry): boolean => e.isDir);
@@ -1565,11 +1594,11 @@ struct Index {
           if (this.cdEntries.length === 1) {
             this.confirmCdEntry(0);
             return;
-          }
+            }
           if (this.cdEntries.length > 1) {
             this.cdFromTab = false;
+            }
           }
-        }
         return;
       }
       tab.treeDirs.set(dirPath, dirsOnly);
@@ -1583,11 +1612,11 @@ struct Index {
           if (this.cdEntries.length === 1) {
             this.confirmCdEntry(0);
             return;
-          }
+            }
           if (this.cdEntries.length > 1) {
             this.cdFromTab = false;
+            }
           }
-        }
       }
       if (tab.id === this.activeTabId) {
         this.sftpEntries = list;
@@ -1650,7 +1679,7 @@ struct Index {
         for (const d of dirs) {
           const child = this.joinPath(path, d.name);
           walk(child, depth + 1);
-        }
+          }
       }
     };
     if (!t.treeDirs.has('/')) {
@@ -1800,6 +1829,17 @@ struct Index {
   @State connectingName: string = '';
   @State showConnectFail: boolean = false;
   @State connectFailMsg: string = '';
+
+  // ── 批量命令执行（多选服务器并行执行同一命令）──────────────────────────
+  @State showBatchExec: boolean = false;
+  @State batchSelected: string[] = [];      // 选中的会话 id
+  @State batchCmd: string = '';
+  @State batchRunning: boolean = false;
+  @State batchResults: BatchResult[] = [];  // {sid, name, state: connecting|ok|fail|skip}
+  private batchSidSet: Set<number> = new Set();
+
+  // ── 服务器监控大盘（聚合所有会话的监控指标）────────────────────────────
+  @State showDashboard: boolean = false;
 
   // ── 文本高亮规则（预设 + 自定义，渲染时按正则着色）──────────────────────
   @State highlightRules: HighlightRule[] = [];
@@ -1972,7 +2012,7 @@ struct Index {
         arr.forEach((t: TransferItem): void => {
           if (!t.dir) {
             t.dir = '下载';
-          }
+            }
         });
         this.transfers = arr;
       }
@@ -2057,6 +2097,110 @@ struct Index {
     this.saveSnippets();
   }
 
+  // ── 批量命令执行 ───────────────────────────────────────────────────────
+  // 勾选/取消勾选服务器
+  toggleBatchSel(id: string): void {
+    if (this.batchSelected.includes(id)) {
+      this.batchSelected = this.batchSelected.filter((x: string): boolean => x !== id);
+    } else {
+      this.batchSelected = this.batchSelected.concat(id);
+    }
+  }
+
+  batchSelectAll(on: boolean): void {
+    this.batchSelected = on
+      ? this.sessions.filter((s: Session): boolean => s.online !== 0).map((s: Session): string => s.id)
+      : [];
+  }
+
+  // 顶部全选是否所有在线服务器均已选中
+  private allOnlineSelected(): boolean {
+    const online = this.sessions.filter((s: Session): boolean => s.online !== 0);
+    return online.length > 0 && online.every((s: Session): boolean => this.batchSelected.includes(s.id));
+  }
+
+  // 分组内在线（非离线）服务器
+  private groupOnlineSessions(g: string): Session[] {
+    return this.sessionsOfGroup(g).filter((s: Session): boolean => s.online !== 0);
+  }
+
+  // 分组内在线服务器是否全部选中
+  private groupBatchAllSelected(g: string): boolean {
+    const online = this.groupOnlineSessions(g);
+    return online.length > 0 && online.every((s: Session): boolean => this.batchSelected.includes(s.id));
+  }
+
+  // 切换分组全选（仅在线服务器；离线不参与）
+  private toggleGroupBatchSel(g: string): void {
+    const online = this.groupOnlineSessions(g);
+    if (online.length === 0) {
+      return;
+    }
+    const set = new Set(this.batchSelected);
+    if (this.groupBatchAllSelected(g)) {
+      for (const s of online) {
+        set.delete(s.id);
+      }
+    } else {
+      for (const s of online) {
+        set.add(s.id);
+      }
+    }
+    this.batchSelected = Array.from(set);
+  }
+
+  // 发起批量执行：已连接的立即发送；未连接的连接成功后自动执行（pendingCmd）
+  execBatch(): void {
+    const cmd = this.batchCmd.trim();
+    if (cmd.length === 0) {
+      promptAction.showToast({ message: '请输入要执行的命令' });
+      return;
+    }
+    if (this.batchSelected.length === 0) {
+      promptAction.showToast({ message: '请至少选择一台服务器' });
+      return;
+    }
+    this.batchRunning = true;
+    this.batchResults = [];
+    this.batchSidSet = new Set<number>();
+    for (const sid of this.batchSelected) {
+      const s = this.sessions.find((x: Session): boolean => x.id === sid);
+      if (!s) {
+        continue;
+      }
+      const existTab = this.tabs.find((t: TermTab): boolean => t.session !== null &&
+        t.session.id === s.id);
+      if (existTab && existTab.connected) {
+        // 已连接：直接发送
+        setTimeout((): void => {
+          testNapi.writeInput(existTab.sessionId, this.strBytes(cmd + '\r'));
+        }, 200);
+        this.batchResults = this.batchResults.concat(
+          { tabId: existTab.id, sid: existTab.sessionId, name: s.displayName(), state: 'ok' });
+        this.batchSidSet.add(existTab.sessionId);
+      } else {
+        const tab = this.connectSession(s, cmd);
+        this.batchResults = this.batchResults.concat(
+          { tabId: tab.id, sid: -1, name: s.displayName(), state: 'connecting' });
+        this.batchSidSet.add(tab.sessionId);
+      }
+    }
+    // 全部结束后自动收尾（约 30s：等待慢速连接）
+    setTimeout((): void => {
+      this.batchRunning = false;
+    }, 30000);
+  }
+
+  // 批量结果状态更新（EVT_CONNECTED / EVT_ERROR / EVT_DISCONNECTED 回调）
+  private updateBatchResult(tabId: string, sid: number, state: string): void {
+    if (!this.batchRunning) {
+      return;
+    }
+    this.batchResults = this.batchResults.map((r: BatchResult): BatchResult =>
+      r.tabId === tabId && r.state === 'connecting' ?
+        { tabId: r.tabId, sid: sid, name: r.name, state: state } : r);
+  }
+
   // 开始编辑片段：表单填充内容，保存时更新原条目
   editSnippet(id: string): void {
     const s = this.snippets.find((x: Snippet): boolean => x.id === id);
@@ -2118,7 +2262,7 @@ struct Index {
       savePicker.save(opts).then((uris: Array<string>): void => {
         if (uris.length === 0) {
           return;
-        }
+          }
         const file = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
         fs.writeSync(file.fd, JSON.stringify(this.snippets));
         fs.closeSync(file.fd);
@@ -2140,7 +2284,7 @@ struct Index {
       pk.select(opts).then((uris: Array<string>): void => {
         if (uris.length === 0) {
           return;
-        }
+          }
         const file = fs.openSync(uris[0], fs.OpenMode.READ_ONLY);
         const stat = fs.statSync(file.fd);
         const buf = new ArrayBuffer(stat.size);
@@ -2150,7 +2294,7 @@ struct Index {
         if (!Array.isArray(arr)) {
           promptAction.showToast({ message: '文件格式不正确' });
           return;
-        }
+          }
         const ids = new Set(this.snippets.map((s: Snippet): string => s.id));
         const merged = this.snippets.slice();
         arr.forEach((s: Snippet): void => {
@@ -2159,7 +2303,7 @@ struct Index {
               name: s.name || s.command, command: s.command };
             ids.add(item.id);
             merged.push(item);
-          }
+            }
         });
         this.snippets = merged.slice(0, 100);
         this.saveSnippets();
@@ -2215,7 +2359,7 @@ struct Index {
       docPicker.select({ maxSelectNumber: 5 }).then((uris: string[]): void => {
         if (uris.length === 0) {
           return;
-        }
+          }
         this.uploadQueue = uris.slice();
         this.uploading = true;
         this.resetTransferSpeed();
@@ -2268,18 +2412,18 @@ struct Index {
         const n = await fs.read(file.fd, buf);
         if (n <= 0) {
           break;
-        }
+          }
         const view = n === buf.byteLength ? chunk : chunk.subarray(0, n);
         const rc2 = testNapi.sftpUploadChunk(this.activeTab.sessionId, view);
         if (rc2 !== 0) {
           throw new Error('chunk rc=' + rc2);
-        }
+          }
         this.uploadAcc += n;
         // 节流：每 512KB 或最后一块刷新一次进度渲染与网速
         if (this.uploadAcc - this.uploadDone >= 512 * 1024 || n < buf.byteLength) {
           this.uploadDone = this.uploadAcc;
           this.updateTransferSpeed(this.uploadAcc);
-        }
+          }
       }
       testNapi.sftpUploadEnd(this.activeTab.sessionId);
       this.addTransfer(name, size, '已完成', '上传');
@@ -2296,7 +2440,7 @@ struct Index {
         try {
           fs.closeSync(file.fd);
         } catch (e) {
-        }
+          }
       }
     }
   }
@@ -2590,7 +2734,7 @@ struct Index {
           fg = '#' + [r0, g0, b0].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
         } else if (fgCode > 0) {
           fg = idxToColor(fgCode - 1);
-        }
+          }
         if (bgCode === 257) {
           const r0 = data[off];
           const g0 = data[off + 1];
@@ -2599,7 +2743,7 @@ struct Index {
           bg = '#' + [r0, g0, b0].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
         } else if (bgCode > 0) {
           bg = idxToColor(bgCode - 1);
-        }
+          }
         const sub = data.subarray(off, off + textLen);
         off += textLen;
         const text = this.decoder.decodeToString(sub);
@@ -2645,7 +2789,7 @@ struct Index {
           fg = '#' + [r0, g0, b0].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
         } else if (fgCode > 0) {
           fg = idxToColor(fgCode - 1);
-        }
+          }
         if (bgCode === 257) {
           const r0 = data[off];
           const g0 = data[off + 1];
@@ -2654,7 +2798,7 @@ struct Index {
           bg = '#' + [r0, g0, b0].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
         } else if (bgCode > 0) {
           bg = idxToColor(bgCode - 1);
-        }
+          }
         const sub = data.subarray(off, off + textLen);
         off += textLen;
         const text = this.decoder.decodeToString(sub);
@@ -2687,7 +2831,7 @@ struct Index {
           segs = hist[gi] ?? [];
         } else {
           segs = this.frame.segs[gi - sb] ?? [];
-        }
+          }
       }
       const y = r * this.cellH + TERM_PAD_T;
       for (const seg of segs) {
@@ -2698,7 +2842,7 @@ struct Index {
         if (effBg.length > 0) {
           ctx.fillStyle = effBg;
           ctx.fillRect(x, y, Math.max(1, seg.cells) * this.cellW, this.cellH);
-        }
+          }
         ctx.fillStyle = effFg;
         ctx.font = (seg.bold || this.termBoldNormal ? 'bold ' : '') + this.termFontPx + 'px monospace';
         ctx.fillText(seg.text, x, y + this.cellH / 2 - 1);
@@ -2768,7 +2912,7 @@ struct Index {
         if (this.searchHitRows.includes(base + r)) {
           ctx.fillRect(TERM_PAD_L, r * this.cellH + padTop,
             this.canvasW - TERM_PAD_L - 12, this.cellH);
-        }
+          }
       }
     }
     // 划选高亮（画在背景之上、文字之下；accent 40%，对齐 meatshell）
@@ -2779,7 +2923,7 @@ struct Index {
         const to = r === box[2] ? box[3] : (this.frame.cols - 1);
         if (to < from) {
           continue;
-        }
+          }
         ctx.fillStyle = '#664a90e2';
         ctx.fillRect(TERM_PAD_L + from * this.cellW, r * this.cellH + padTop,
           (to - from + 1) * this.cellW, this.cellH);
@@ -2799,7 +2943,7 @@ struct Index {
         if (effBg.length > 0) {
           ctx.fillStyle = effBg;
           ctx.fillRect(x, y, Math.max(1, seg.cells) * this.cellW, this.cellH);
-        }
+          }
         ctx.font = (seg.bold || this.termBoldNormal ? 'bold ' : '') + this.termFontPx + 'px monospace';
         // 文本高亮：seg 字符范围与匹配区间求交，命中段用规则色绘制
         const segStart = seg.col;
@@ -2811,8 +2955,8 @@ struct Index {
             const e = Math.min(h.e, segEnd);
             if (e > s) {
               chunks.push({ s: s, e: e, color: h.color });
+              }
             }
-          }
           if (chunks.length > 0) {
             chunks.sort((a: HlSpan, b: HlSpan): number => a.s - b.s);
             let cursor = segStart;
@@ -2821,20 +2965,20 @@ struct Index {
                 ctx.fillStyle = effFg;
                 ctx.fillText(seg.text.substring(cursor - segStart, c.s - segStart),
                   TERM_PAD_L + cursor * this.cellW, y + this.cellH / 2 - 1);
-              }
+                }
               ctx.fillStyle = c.color;
               ctx.fillText(seg.text.substring(c.s - segStart, c.e - segStart),
                 TERM_PAD_L + c.s * this.cellW, y + this.cellH / 2 - 1);
               cursor = c.e;
-            }
+              }
             if (cursor < segEnd) {
               ctx.fillStyle = effFg;
               ctx.fillText(seg.text.substring(cursor - segStart),
                 TERM_PAD_L + cursor * this.cellW, y + this.cellH / 2 - 1);
-            }
+              }
             continue;
+            }
           }
-        }
         ctx.fillStyle = effFg;
         ctx.fillText(seg.text, x, y + this.cellH / 2 - 1);
       }
@@ -2856,7 +3000,7 @@ struct Index {
         const curLine = this.frame.lines[this.frame.cursorRow];
         if (this.frame.cursorCol < curLine.length) {
           ctx.fillText(curLine.charAt(this.frame.cursorCol), cx, cy + this.cellH / 2 - 1);
-        }
+          }
       }
     }
 
@@ -3036,12 +3180,12 @@ struct Index {
         if (b === 13) {
           this.confirmCdEntry(this.cdSelIndex);
           return;
-        }
+          }
         if (b === 27) {
           this.closeCdPopup();
           testNapi.writeInput(this.activeTab.sessionId, bytes);
           return;
-        }
+          }
       }
       // 箭头为 ESC[A/B/C/D 三字节序列：↑↓ 选择、→ 确认、← 关闭
       if (bytes.length === 3 && bytes[0] === 0x1b && bytes[1] === 0x5b) {
@@ -3049,19 +3193,19 @@ struct Index {
         if (c === 65) {
           this.moveCdSel(-1);
           return;
-        }
+          }
         if (c === 66) {
           this.moveCdSel(1);
           return;
-        }
+          }
         if (c === 67) {
           this.confirmCdEntry(Math.max(0, this.cdSelIndex));
           return;
-        }
+          }
         if (c === 68) {
           this.closeCdPopup();
           return;
-        }
+          }
       }
     }
     this.trackCdInput(bytes);
@@ -3334,8 +3478,8 @@ struct Index {
             Text('…')
               .fontSize(FS_XS)
               .fontColor(COL_FG_DIM)
+            }
           }
-        }
         .width('100%')
         .padding(8)
         .borderRadius(RADIUS_SM)
@@ -3360,7 +3504,7 @@ struct Index {
             .onClick((): void => {
               this.confirmPaste();
             })
-        }
+          }
         .width('100%')
       }
       .width(380)
@@ -3415,7 +3559,7 @@ struct Index {
                 .layoutWeight(1)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
+              }
             .width('100%')
             .height(30)
             .padding({ left: 8, right: 8 })
@@ -3424,7 +3568,7 @@ struct Index {
             .onClick((): void => {
               this.confirmCdEntry(i);
             })
-          }
+            }
         }, (e: SftpEntry): string => e.name)
       }
       .width('100%')
@@ -3781,7 +3925,7 @@ struct Index {
       if (row !== this.selEndRow || col !== this.selEndCol) {
         if (row !== this.selStartRow || col !== this.selStartCol) {
           this.selMoved = true;
-        }
+          }
         this.selEndRow = row;
         this.selEndCol = col;
         this.draw();
@@ -4026,19 +4170,19 @@ struct Index {
               this.menuOpenedAt = Date.now();
               this.setMenuPos(e.windowX, e.windowY);
               this.showTermMenu = true;
-            }
+              }
             // 鼠标中键粘贴（设置-输入：额外粘贴快捷键，X11 惯例）
             if (e.button === MouseButton.Middle && e.action === MouseAction.Press
               && this.pasteExtraShortcuts) {
               this.pasteToTerminal();
-            }
+              }
           })
           .gesture(LongPressGesture({ duration: 400 })
             .onAction((g: GestureEvent): void => {
               // 滚动条拖动中不触发长按菜单（拖动时长按计时可能先到）
               if (this.scrollbarDragging) {
                 return;
-              }
+                }
               // 长按终端 → 上下文菜单（对齐 meatshell 右键菜单：复制/粘贴）
               this.menuOpenedAt = Date.now();
               const p = this.gestureWindowPos(g);
@@ -4083,7 +4227,7 @@ struct Index {
               .onKeyEvent((e: KeyEvent): void => {
                 if (e.type === KeyType.Down && e.keyCode === KeyCode.KEYCODE_ESCAPE) {
                   this.closeSearchBar();
-                }
+                  }
               })
             Text(this.searchHitRows.length > 0
               ? (this.searchCur + 1) + '/' + this.searchHitRows.length
@@ -4123,17 +4267,17 @@ struct Index {
               .onClick((): void => {
                 this.closeSearchBar();
               })
-          }
+            }
           .width('100%')
           .padding({ left: 10, right: 10, top: 6, bottom: 6 })
           .backgroundColor('#1e2026')
           .border({ width: { bottom: 1 }, color: COL_BORDER })
           .position({ x: 0, y: 0 })
-        }
+          }
         // cd 目录补全弹窗（跟随终端光标位置）
         if (this.cdPopupOpen) {
           this.cdPopup()
-        }
+          }
       }
       .width('100%')
       .layoutWeight(1)
@@ -4285,7 +4429,7 @@ struct Index {
                     .width(14)
                 } else {
                   Row().width(14)
-                }
+                  }
                 SymbolGlyph($r('sys.symbol.folder'))
                   .fontSize(12)
                   .fontColor(['#e2c08d'])
@@ -4296,7 +4440,7 @@ struct Index {
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .layoutWeight(1)
-              }
+                }
               .width('100%')
               .height(28)
               .padding({ left: 6, right: 6 })
@@ -4311,9 +4455,9 @@ struct Index {
               .onClick((): void => {
                 this.sftpTreeClick(node);
               })
-            }
+              }
           }, (node: SftpTreeNode): string => node.path)
-        }
+          }
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Off)
@@ -4372,10 +4516,10 @@ struct Index {
                   .width(44)
                   .textAlign(TextAlign.End)
                   .margin({ left: 6 })
-              }
+                }
               .width('100%')
               .alignItems(VerticalAlign.Center)
-            }
+              }
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)
             Button('取消')
@@ -4388,14 +4532,14 @@ struct Index {
               .onClick((): void => {
                 this.cancelUpload();
               })
-          }
+            }
           .width('100%')
           .height(44)
           .padding({ left: 6, right: 6 })
           .backgroundColor(Color.Transparent) // 融入毛玻璃文件面板
           .border({ width: { bottom: 1 }, color: COL_BORDER })
           .alignItems(VerticalAlign.Center)
-        }
+          }
         if (this.downloading) {
           // 下载进度条：文件名 + 百分比 + 取消
           Row() {
@@ -4425,10 +4569,10 @@ struct Index {
                   .width(44)
                   .textAlign(TextAlign.End)
                   .margin({ left: 6 })
-              }
+                }
               .width('100%')
               .alignItems(VerticalAlign.Center)
-            }
+              }
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)
             Button('取消')
@@ -4441,14 +4585,14 @@ struct Index {
               .onClick((): void => {
                 this.cancelDownload();
               })
-          }
+            }
           .width('100%')
           .height(44)
           .padding({ left: 6, right: 6 })
           .backgroundColor(Color.Transparent) // 融入毛玻璃文件面板
           .border({ width: { bottom: 1 }, color: COL_BORDER })
           .alignItems(VerticalAlign.Center)
-        }
+          }
         Row() {
           Text(this.selectedNames.length === this.sftpEntries.length && this.sftpEntries.length > 0 ? '☑' : '☐')
             .fontSize(14)
@@ -4472,7 +4616,7 @@ struct Index {
             .fontColor(COL_FG_DIM)
             .width(130)
             .textAlign(TextAlign.End)
-        }
+          }
         .width('100%')
         .height(32)
         .padding({ left: 10, right: 12 })
@@ -4485,7 +4629,7 @@ struct Index {
             Text(this.isTerminalActive() && this.activeTab.connected ? '目录为空或加载失败' : '连接后自动加载文件')
               .fontSize(FS_MD)
               .fontColor(COL_FG_DIM)
-          }
+            }
           .layoutWeight(1)
           .width('100%')
           .justifyContent(FlexAlign.Center)
@@ -4520,7 +4664,7 @@ struct Index {
                     .fontColor(COL_FG_DIM)
                     .width(130)
                     .textAlign(TextAlign.End)
-                }
+                  }
                 .width('100%')
                 .height(34)
                 .padding({ left: 10, right: 12 })
@@ -4541,7 +4685,7 @@ struct Index {
                   if (e2.button === MouseButton.Right &&
                     (e2.action === MouseAction.Press || e2.action === MouseAction.Release)) {
                     this.openFileMenu(e, e2.windowX, e2.windowY);
-                  }
+                    }
                 })
                 .gesture(LongPressGesture({ duration: 400 })
                   .onAction((g: GestureEvent): void => {
@@ -4549,19 +4693,19 @@ struct Index {
                     const p = this.gestureWindowPos(g);
                     this.openFileMenu(e, p[0], p[1]);
                   }))
-              }
+                }
             }, (e: SftpEntry): string => e.name)
-          }
+            }
           .layoutWeight(1)
           .width('100%')
           .scrollBar(BarState.Off)
-        }
+          }
       } else {
         Column() {
           Text('隧道功能开发中（Phase 4）')
             .fontSize(FS_MD)
             .fontColor(COL_FG_DIM)
-        }
+          }
         .layoutWeight(1)
         .width('100%')
         .justifyContent(FlexAlign.Center)
@@ -4587,7 +4731,7 @@ struct Index {
         if (this.fileTab === 0 && this.fileMenuEntry === null) {
           const p = this.gestureWindowPos(g);
           this.openBlankMenu(p[0], p[1]);
-        }
+          }
       }))
   }
 
@@ -4610,7 +4754,7 @@ struct Index {
               cursorControl.setCursor(pointer.PointerStyle.RESIZE_UP_DOWN);
             } else {
               cursorControl.restoreDefault();
-            }
+              }
           })
           .gesture(PanGesture({ direction: PanDirection.Vertical, distance: 4 })
             .onActionStart((_e: GestureEvent): void => {
@@ -4620,7 +4764,7 @@ struct Index {
             .onActionUpdate((e: GestureEvent): void => {
               if (this.mainAreaH <= 0) {
                 return;
-              }
+                }
               const pct = this.termHStart + e.offsetY / this.mainAreaH * 100;
               this.terminalHeightPct = Math.min(75, Math.max(15, pct));
             })
@@ -4630,7 +4774,7 @@ struct Index {
             .onActionCancel((): void => {
               cursorControl.restoreDefault();
             }))
-        }
+          }
       }
       if (!this.sftpCollapsed) {
         Column() {
@@ -4650,7 +4794,7 @@ struct Index {
                 cursorControl.setCursor(pointer.PointerStyle.RESIZE_LEFT_RIGHT);
               } else {
                 cursorControl.restoreDefault();
-              }
+                }
             })
             .gesture(PanGesture({ direction: PanDirection.Horizontal, distance: 4 })
               .onActionStart((_e: GestureEvent): void => {
@@ -4667,10 +4811,10 @@ struct Index {
                 cursorControl.restoreDefault();
               }))
           this.filePanel()
-        }
+          }
         .width('100%')
         .layoutWeight(1)
-        }
+          }
         .layoutWeight(1)
         .width('100%')
         // 显隐转场：向下滑出 / 从下方滑入
@@ -4792,11 +4936,11 @@ struct Index {
         } else {
           merged.push(s);
           added++;
-        }
+          }
         if (s.group !== '' && !this.extraGroups.includes(s.group)
           && !merged.some((x: Session): boolean => x.group === s.group)) {
           this.extraGroups.push(s.group);
-        }
+          }
       }
       this.sessions = merged;
       this.saveAll();
@@ -4923,7 +5067,7 @@ struct Index {
               .fontSize(FS_XS)
               .fontColor(COL_FG_DIM)
               .margin({ top: 3 })
-          }
+            }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
           Row({ space: 8 }) {
@@ -4956,9 +5100,9 @@ struct Index {
                 this.termFontPx = Math.min(32, this.termFontPx + 1);
                 this.applyTermPrefs();
               })
-          }
+            }
           .alignItems(VerticalAlign.Center)
-        }
+          }
         .width('100%')
         .alignItems(VerticalAlign.Center)
 
@@ -4972,7 +5116,7 @@ struct Index {
               .fontSize(FS_XS)
               .fontColor(COL_FG_DIM)
               .margin({ top: 3 })
-          }
+            }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
           Row({ space: 8 }) {
@@ -5005,9 +5149,9 @@ struct Index {
                 this.termLineSpacing = Math.min(200, this.termLineSpacing + 10);
                 this.applyTermPrefs();
               })
-          }
+            }
           .alignItems(VerticalAlign.Center)
-        }
+          }
         .width('100%')
         .alignItems(VerticalAlign.Center)
 
@@ -5021,7 +5165,7 @@ struct Index {
               .fontSize(FS_XS)
               .fontColor(COL_FG_DIM)
               .margin({ top: 3 })
-          }
+            }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
           Toggle({ type: ToggleType.Switch, isOn: this.termBoldNormal })
@@ -5030,7 +5174,7 @@ struct Index {
               this.termBoldNormal = on;
               this.applyTermPrefs();
             })
-        }
+          }
         .width('100%')
         .alignItems(VerticalAlign.Center)
 
@@ -5044,7 +5188,7 @@ struct Index {
               .fontSize(FS_XS)
               .fontColor(COL_FG_DIM)
               .margin({ top: 3 })
-          }
+            }
           .alignItems(HorizontalAlign.Start)
           Row({ space: 6 }) {
             Text('块状')
@@ -5086,9 +5230,9 @@ struct Index {
                 this.saveTermPrefs();
                 this.draw();
               })
-          }
+            }
           .margin({ top: 6 })
-        }
+          }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
 
@@ -5102,7 +5246,7 @@ struct Index {
               .fontSize(FS_XS)
               .fontColor(COL_FG_DIM)
               .margin({ top: 3 })
-          }
+            }
           .alignItems(HorizontalAlign.Start)
           Row({ space: 8 }) {
             Row()
@@ -5123,8 +5267,8 @@ struct Index {
                 onStateChange: (e: PopupStateChangeParam): void => {
                   if (!e.isVisible) {
                     this.cursorPickerOpen = false;
+                    }
                   }
-                }
               })
             TextInput({ text: this.cursorColorHex, placeholder: '#D4D4D4' })
               .width(140)
@@ -5139,12 +5283,12 @@ struct Index {
                 if (/^#[0-9a-fA-F]{6}$/.test(v)) {
                   this.saveTermPrefs();
                   this.draw();
-                }
+                  }
               })
-          }
+            }
           .margin({ top: 6 })
           .alignItems(VerticalAlign.Center)
-        }
+          }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
       }
@@ -5206,7 +5350,7 @@ struct Index {
             .onClick((): void => {
               this.showUIPrefs = false;
             })
-        }
+          }
         .width('100%')
         .height(44)
         .padding({ left: 16, right: 12 })
@@ -5228,7 +5372,7 @@ struct Index {
             ForEach(this.uiPrefItems, (item: UIPrefItem, i: number) => {
               this.UIPrefItemRow(item.icon, item.label, i)
             }, (item: UIPrefItem): string => item.label)
-          }
+            }
           .width(150)
           .height('100%')
           .padding({ top: 8, left: 6, right: 6 })
@@ -5249,7 +5393,7 @@ struct Index {
                       .fontSize(FS_XS)
                       .fontColor(COL_FG_DIM)
                       .margin({ top: 3 })
-                  }
+                    }
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
                   Toggle({ type: ToggleType.Switch, isOn: this.pasteConfirmMulti })
@@ -5258,7 +5402,7 @@ struct Index {
                       this.pasteConfirmMulti = on;
                       this.saveTermPrefs();
                     })
-                }
+                  }
                 .width('100%')
                 .alignItems(VerticalAlign.Center)
                 Row() {
@@ -5270,7 +5414,7 @@ struct Index {
                       .fontSize(FS_XS)
                       .fontColor(COL_FG_DIM)
                       .margin({ top: 3 })
-                  }
+                    }
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
                   Toggle({ type: ToggleType.Switch, isOn: this.pasteExtraShortcuts })
@@ -5279,10 +5423,10 @@ struct Index {
                       this.pasteExtraShortcuts = on;
                       this.saveTermPrefs();
                     })
-                }
+                  }
                 .width('100%')
                 .alignItems(VerticalAlign.Center)
-              }
+                }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
             } else if (this.uiPrefSel === 0) {
@@ -5300,7 +5444,7 @@ struct Index {
                     .fontSize(FS_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
-                }
+                  }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
 
@@ -5325,7 +5469,7 @@ struct Index {
                           Text('✕')
                             .fontSize(14)
                             .fontColor(T_TEXT_SECONDARY)
-                        }
+                          }
                         if (this.wallpaper === wp) {
                           Text('✓')
                             .fontSize(11)
@@ -5336,8 +5480,8 @@ struct Index {
                             .borderRadius(8)
                             .backgroundColor(COL_ACCENT)
                             .margin({ top: 2, right: 2 })
+                          }
                         }
-                      }
                       .onClick((): void => {
                         this.wallpaper = wp;
                         this.saveTermPrefs();
@@ -5348,10 +5492,10 @@ struct Index {
                         : wp === 'fantasy' ? '幻想3048' : 'MS')
                         .fontSize(FS_XS)
                         .fontColor(COL_FG_DIM)
-                    }
+                      }
                     .alignItems(HorizontalAlign.Center)
                   }, (wp: string): string => wp)
-                }
+                  }
                 .width('100%')
                 .alignItems(VerticalAlign.Top)
 
@@ -5379,12 +5523,12 @@ struct Index {
                           .borderRadius(8)
                           .backgroundColor(COL_ACCENT)
                           .margin({ top: 2, right: 2 })
+                        }
                       }
-                    }
                     Text('MS')
                       .fontSize(FS_XS)
                       .fontColor(COL_FG_DIM)
-                  }
+                    }
                   .alignItems(HorizontalAlign.Center)
                   .onClick((): void => {
                     this.wallpaper = 'img:ms';
@@ -5411,12 +5555,12 @@ struct Index {
                           .borderRadius(8)
                           .backgroundColor(COL_ACCENT)
                           .margin({ top: 2, right: 2 })
+                        }
                       }
-                    }
                     Text('Miku')
                       .fontSize(FS_XS)
                       .fontColor(COL_FG_DIM)
-                  }
+                    }
                   .alignItems(HorizontalAlign.Center)
                   .onClick((): void => {
                     this.wallpaper = 'img:miku';
@@ -5443,12 +5587,12 @@ struct Index {
                           .borderRadius(8)
                           .backgroundColor(COL_ACCENT)
                           .margin({ top: 2, right: 2 })
+                        }
                       }
-                    }
                     Text('初音·赛博')
                       .fontSize(FS_XS)
                       .fontColor(COL_FG_DIM)
-                  }
+                    }
                   .alignItems(HorizontalAlign.Center)
                   .onClick((): void => {
                     this.wallpaper = 'img:miku_cp';
@@ -5475,12 +5619,12 @@ struct Index {
                           .borderRadius(8)
                           .backgroundColor(COL_ACCENT)
                           .margin({ top: 2, right: 2 })
+                        }
                       }
-                    }
                     Text('MS·青')
                       .fontSize(FS_XS)
                       .fontColor(COL_FG_DIM)
-                  }
+                    }
                   .alignItems(HorizontalAlign.Center)
                   .onClick((): void => {
                     this.wallpaper = 'img:ms_cyan';
@@ -5507,12 +5651,12 @@ struct Index {
                           .borderRadius(8)
                           .backgroundColor(COL_ACCENT)
                           .margin({ top: 2, right: 2 })
+                        }
                       }
-                    }
                     Text('MS·紫')
                       .fontSize(FS_XS)
                       .fontColor(COL_FG_DIM)
-                  }
+                    }
                   .alignItems(HorizontalAlign.Center)
                   .onClick((): void => {
                     this.wallpaper = 'img:ms_purple';
@@ -5539,12 +5683,12 @@ struct Index {
                           .borderRadius(8)
                           .backgroundColor(COL_ACCENT)
                           .margin({ top: 2, right: 2 })
+                        }
                       }
-                    }
                     Text('Windows')
                       .fontSize(FS_XS)
                       .fontColor(COL_FG_DIM)
-                  }
+                    }
                   .alignItems(HorizontalAlign.Center)
                   .onClick((): void => {
                     this.wallpaper = 'img:win';
@@ -5552,7 +5696,7 @@ struct Index {
                     this.syncWallpaperTint();
                     this.draw();
                   })
-                }
+                  }
                 .width('100%')
                 .alignItems(VerticalAlign.Top)
 
@@ -5564,7 +5708,7 @@ struct Index {
                       SymbolGlyph($r('sys.symbol.arrow_up'))
                         .fontSize(16)
                         .fontColor([T_TEXT_SECONDARY])
-                    }
+                      }
                     .width(78)
                     .height(48)
                     .borderRadius(RADIUS_SM)
@@ -5575,7 +5719,7 @@ struct Index {
                     Text('自定义')
                       .fontSize(FS_XS)
                       .fontColor(COL_FG_DIM)
-                  }
+                    }
                   .alignItems(HorizontalAlign.Center)
                   .onClick((): void => {
                     this.pickWallpaper();
@@ -5588,7 +5732,7 @@ struct Index {
                     .onClick((): void => {
                       this.pickWallpaper();
                     })
-                }
+                  }
                 .width('100%')
                 .alignItems(VerticalAlign.Top)
 
@@ -5625,11 +5769,11 @@ struct Index {
                       .fontColor(COL_FG)
                       .width(44)
                       .textAlign(TextAlign.End)
-                  }
+                    }
                   .width('100%')
                   .margin({ top: 10 })
                   .alignItems(VerticalAlign.Center)
-                }
+                  }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
 
@@ -5665,17 +5809,17 @@ struct Index {
                       .fontColor(COL_FG)
                       .width(44)
                       .textAlign(TextAlign.End)
-                  }
+                    }
                   .width('100%')
                   .margin({ top: 10 })
                   .alignItems(VerticalAlign.Center)
-                }
+                  }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
-              }
+                }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
-            }
+              }
             .align(Alignment.Top)
             .layoutWeight(1)
             .width('100%')
@@ -5692,7 +5836,7 @@ struct Index {
                     .fontSize(FS_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
-                }
+                  }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
 
@@ -5741,9 +5885,9 @@ struct Index {
                         this.rendererFps = 60;
                         this.saveTermPrefs();
                       })
-                  }
+                    }
                   .margin({ top: 6 })
-                }
+                  }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
 
@@ -5763,7 +5907,7 @@ struct Index {
                           ForEach(t.ansi16.slice(0, 8), (c: string): void => {
                             Row().width(8).height(20).backgroundColor(c)
                           }, (c: string): string => c)
-                        }
+                          }
                         .borderRadius(4)
                         .clip(true)
                         Text(t.name)
@@ -5774,8 +5918,8 @@ struct Index {
                           Text('✓')
                             .fontSize(FS_SM)
                             .fontColor(COL_ACCENT)
+                          }
                         }
-                      }
                       .width('100%')
                       .height(34)
                       .padding({ left: 10, right: 10 })
@@ -5790,10 +5934,10 @@ struct Index {
                         this.draw();
                       })
                     }, (t: TermTheme): string => t.key)
-                  }
+                    }
                   .width('100%')
                   .margin({ top: 6 })
-                }
+                  }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
 
@@ -5816,14 +5960,14 @@ struct Index {
                         this.notifyOnDone = isOn;
                         this.saveTermPrefs();
                       })
-                  }
+                    }
                   .width('100%')
                   .margin({ top: 6 })
                   .alignItems(VerticalAlign.Center)
-                }
+                  }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
-              }
+                }
               .width('100%')
                 .alignItems(HorizontalAlign.Start)
             } else if (this.uiPrefSel === 4) {
@@ -5852,14 +5996,14 @@ struct Index {
                             ignoreCase: r.ignoreCase, enabled: false, builtin: true } : r);
                         this.saveHighlightRules();
                       })
-                  }
+                    }
                   .width('100%')
                   Text('覆盖 IP、URL、日志等级、时间和路径')
                     .fontSize(FS_XS)
                     .fontColor(COL_FG_DIM)
                     .width('100%')
                     .margin({ top: 2 })
-                }
+                  }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
 
@@ -5868,7 +6012,7 @@ struct Index {
                     (r: HighlightRule): void => {
                       this.hlRuleCard(r)
                     }, (r: HighlightRule): string => r.id + r.enabled.toString())
-                }
+                  }
                 .width('100%')
 
                 Row() {
@@ -5885,7 +6029,7 @@ struct Index {
                           ignoreCase: r.ignoreCase, enabled: true, builtin: false } : r);
                       this.saveHighlightRules();
                     })
-                }
+                  }
                 .width('100%')
                 .alignItems(VerticalAlign.Center)
 
@@ -5897,7 +6041,7 @@ struct Index {
                     Text('添加规则')
                       .fontSize(FS_SM)
                       .fontColor(T_TEXT_SECONDARY)
-                  }
+                    }
                   .width('100%')
                   .height(44)
                   .justifyContent(FlexAlign.Center)
@@ -5915,10 +6059,10 @@ struct Index {
                     (r: HighlightRule): void => {
                       this.hlRuleCard(r)
                     }, (r: HighlightRule): string => r.id + r.enabled.toString())
-                }
+                  }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
-              }
+                }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
             } else if (this.uiPrefSel === 5) {
@@ -5935,10 +6079,10 @@ struct Index {
                       this.ShortcutRowItem(r.keys, r.desc)
                     }, (r: ShortcutRowData): string => g.title + '|' + r.keys)
                   }, (g: ShortcutGroup): string => g.title)
-                }
+                  }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
-              }
+                }
               .align(Alignment.Top)
               .layoutWeight(1)
               .width('100%')
@@ -5954,7 +6098,7 @@ struct Index {
                     .fontSize(FS_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
-                }
+                  }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
                 Row() {
@@ -5968,7 +6112,7 @@ struct Index {
                       this.sidebarCollapsed = !isOn;
                       this.saveTermPrefs();
                     })
-                }
+                  }
                 .width('100%')
                 .alignItems(VerticalAlign.Center)
 
@@ -5980,7 +6124,7 @@ struct Index {
                     .fontSize(FS_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
-                }
+                  }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
                 Row() {
@@ -5994,7 +6138,7 @@ struct Index {
                       this.monitorCollapsed = !isOn;
                       this.saveTermPrefs();
                     })
-                }
+                  }
                 .width('100%')
                 .alignItems(VerticalAlign.Center)
 
@@ -6006,7 +6150,7 @@ struct Index {
                     .fontSize(FS_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
-                }
+                  }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
                 Row() {
@@ -6020,17 +6164,17 @@ struct Index {
                       this.sftpCollapsed = !isOn;
                       this.saveTermPrefs();
                     })
-                }
+                  }
                 .width('100%')
                 .alignItems(VerticalAlign.Center)
-              }
+                }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
             } else if (this.uiPrefSel === 8) {
               // 下载分类：内容与文件模块传输记录一致
               Column() {
                 this.transferHistoryBody()
-              }
+                }
               .layoutWeight(1)
               .width('100%')
             } else if (this.uiPrefSel === 9) {
@@ -6038,10 +6182,10 @@ struct Index {
               Scroll() {
                 Column() {
                   this.aboutContent()
-                }
+                  }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
-              }
+                }
               .align(Alignment.Top)
               .layoutWeight(1)
               .width('100%')
@@ -6054,13 +6198,13 @@ struct Index {
                 .fontSize(FS_SM)
                 .fontColor(COL_FG_DIM)
                 .margin({ top: 8 })
+              }
             }
-          }
           .layoutWeight(1)
           .height('100%')
           .padding(20)
           .alignItems(HorizontalAlign.Start)
-        }
+          }
         .layoutWeight(1)
         .width('100%')
       }
@@ -6105,7 +6249,7 @@ struct Index {
             .fontSize(FS_SM)
             .fontColor(COL_FG_DIM)
             .margin({ left: 8 })
-        }
+          }
         .alignItems(VerticalAlign.Center)
         // 小红书风格介绍
         Text('📱 把 SSH 终端装进平板里！\n✨ Rust 内核轻量到飞起，连接稳如老狗\n🖥️ 多标签终端 / SFTP 文件管理 / 实时监控\n⚡ 密码秒连，摸鱼运维两不误～\n🧡 灵感来自于 FinalShell 和开源项目 meatshell，鸿蒙原味开发')
@@ -6136,7 +6280,7 @@ struct Index {
       Stack() {
         Column() {
           this.aboutContent()
-        }
+          }
         .width(520)
         .padding(24)
         .backgroundColor(this.panelBlur(COL_PANEL))
@@ -6244,7 +6388,7 @@ struct Index {
               cursorControl.setCursor(pointer.PointerStyle.RESIZE_LEFT_RIGHT);
             } else {
               cursorControl.restoreDefault();
-            }
+              }
           })
           .gesture(PanGesture({ direction: PanDirection.Horizontal, distance: 4 })
             .onActionStart((_e: GestureEvent): void => {
@@ -6274,7 +6418,7 @@ struct Index {
               this.showAbout = true;
             },
           })
-        }
+          }
         .layoutWeight(1)
         .height('100%')
         .padding(2)
@@ -6356,8 +6500,8 @@ struct Index {
             Text('忽略大小写')
               .fontSize(FS_XS)
               .fontColor(COL_FG_DIM)
+            }
           }
-        }
         .alignItems(VerticalAlign.Center)
         Text(r.pattern)
           .fontSize(FS_XS)
@@ -6433,7 +6577,7 @@ struct Index {
             .onClick((): void => {
               this.showHlDialog = false;
             })
-        }
+          }
         .width('100%')
         .alignItems(VerticalAlign.Center)
 
@@ -6452,7 +6596,7 @@ struct Index {
             .onChange((v: string): void => {
               this.hlName = v;
             })
-        }
+          }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
 
@@ -6471,7 +6615,7 @@ struct Index {
             .onChange((v: string): void => {
               this.hlPattern = v;
             })
-        }
+          }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
 
@@ -6500,11 +6644,11 @@ struct Index {
                 const v2 = v.startsWith('#') ? v : '#' + v;
                 if (/^#[0-9a-fA-F]{6}$/.test(v2)) {
                   this.hlColor = v2;
-                }
+                  }
               })
-          }
+            }
           .alignItems(VerticalAlign.Center)
-        }
+          }
         .width('100%')
         .alignItems(VerticalAlign.Center)
 
@@ -6527,9 +6671,9 @@ struct Index {
                     .onClick((): void => {
                       this.hlColor = c;
                     })
-                }
+                  }
               }, (c: string): string => c)
-            }
+              }
             .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr 1fr 1fr')
             .columnsGap(6)
             .rowsGap(6)
@@ -6553,16 +6697,16 @@ struct Index {
                 .onChange((v: number): void => {
                   this.hlColor = this.hslToHex(v, 0.72, 0.55);
                 })
-            }
+              }
             .width('100%')
             .alignItems(VerticalAlign.Center)
-          }
+            }
           .width('100%')
           .padding(10)
           .borderRadius(RADIUS_SM)
           .backgroundColor('#26262B')
           .border({ width: 1, color: T_BORDER_STRONG })
-        }
+          }
 
         Row() {
           Text('忽略大小写')
@@ -6574,7 +6718,7 @@ struct Index {
             .onChange((isOn: boolean): void => {
               this.hlIgnoreCase = isOn;
             })
-        }
+          }
         .width('100%')
         .alignItems(VerticalAlign.Center)
 
@@ -6599,7 +6743,7 @@ struct Index {
             .onClick((): void => {
               this.saveHlDialog();
             })
-        }
+          }
         .width('100%')
         .margin({ top: 4 })
       }
@@ -6645,6 +6789,392 @@ struct Index {
     this.saveHighlightRules();
   }
 
+  // 批量命令执行弹窗：服务器多选 + 命令 + 执行结果
+  @Builder
+  batchExecDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#000000E6')
+        .onClick((): void => {
+          if (!this.batchRunning) {
+            this.showBatchExec = false;
+            }
+        })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
+      Column() {
+        Row() {
+          Text('批量命令执行')
+            .fontSize(FS_MD)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_FG)
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(14)
+            .fontColor([COL_FG_DIM])
+            .width(24)
+            .height(24)
+            .onClick((): void => {
+              if (!this.batchRunning) {
+                this.showBatchExec = false;
+                }
+            })
+          }
+        .width('100%')
+        .padding({ left: 12, right: 8, top: 8, bottom: 6 })
+        .border({ width: { bottom: 1 }, color: COL_BORDER })
+        .alignItems(VerticalAlign.Center)
+
+        if (!this.batchRunning) {
+          // 服务器多选列表（按分组）
+          Row() {
+            Text('选择服务器')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_SECONDARY)
+              .layoutWeight(1)
+            Text(this.allOnlineSelected() ? '全不选' : '全选')
+              .fontSize(FS_SM)
+              .fontColor(COL_ACCENT)
+              .onClick((): void => {
+                this.batchSelectAll(!this.allOnlineSelected());
+              })
+            }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 6 })
+          .alignItems(VerticalAlign.Center)
+
+          Scroll() {
+            Column({ space: 8 }) {
+              ForEach(this.sessionGroups(), (g: string): void => {
+                Column({ space: 4 }) {
+                  Row({ space: 6 }) {
+                    Text(g)
+                      .fontSize(FS_SM)
+                      .fontColor(T_TEXT_SECONDARY)
+                      .layoutWeight(1)
+                    Text(this.groupBatchAllSelected(g) ? '取消全组' : '全组选择')
+                      .fontSize(FS_XS)
+                      .fontColor(COL_ACCENT)
+                      .onClick((): void => {
+                        this.toggleGroupBatchSel(g);
+                      })
+                  }
+                  .width('100%')
+                  .padding({ left: 4, right: 4 })
+                  .alignItems(VerticalAlign.Center)
+
+                  ForEach(this.sessionsOfGroup(g), (s: Session): void => {
+                    Row({ space: 8 }) {
+                      Text(this.batchSelected.includes(s.id) ? '☑' : '☐')
+                        .fontSize(15)
+                        .fontColor(this.batchSelected.includes(s.id) ? COL_ACCENT : COL_FG_DIM)
+                      Text(s.displayName())
+                        .fontSize(FS_SM)
+                        .fontColor(s.online === 0 ? T_DANGER : COL_FG)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+                      Circle({ width: 7, height: 7 })
+                        .fill(s.online === 1 ? T_SUCCESS : (s.online === 0 ? T_DANGER : T_TEXT_MUTED))
+                    }
+                    .width('100%')
+                    .height(36)
+                    .padding({ left: 12, right: 12 })
+                    .onClick((): void => {
+                      this.toggleBatchSel(s.id);
+                    })
+                  }, (s: Session): string => s.id)
+                }
+                .width('100%')
+              }, (g: string): string => g)
+            }
+            .width('100%')
+            .padding({ left: 8, right: 8, bottom: 4 })
+          }
+          .width('100%')
+          .height(240)
+          .scrollBar(BarState.Auto)
+          .align(Alignment.Top)
+
+          TextInput({ text: this.batchCmd, placeholder: '输入命令，将对所有选中服务器执行' })
+            .height(38)
+            .margin({ left: 12, right: 12, top: 8 })
+            .borderRadius(RADIUS_SM)
+            .backgroundColor('#33FFFFFF')
+            .fontColor(COL_FG)
+            .placeholderColor(COL_FG_DIM)
+            .onChange((v: string): void => {
+              this.batchCmd = v;
+            })
+          Button('执 行')
+            .width('calc(100% - 24px)')
+            .height(36)
+            .margin({ top: 10, left: 12, right: 12 })
+            .fontSize(FS_MD)
+            .backgroundColor(COL_ACCENT)
+            .fontColor(Color.White)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
+            .onClick((): void => {
+              this.execBatch();
+            })
+        } else {
+          // 执行中：结果列表
+          Text(`正在对 ${this.batchResults.length} 台服务器执行…`)
+            .fontSize(FS_SM)
+            .fontColor(T_TEXT_SECONDARY)
+            .width('100%')
+            .padding({ left: 12, top: 8 })
+          List() {
+            ForEach(this.batchResults, (r: BatchResult): void => {
+              ListItem() {
+                Row({ space: 8 }) {
+                  if (r.state === 'connecting') {
+                    LoadingProgress().width(16).height(16).color(COL_ACCENT)
+                  } else if (r.state === 'ok') {
+                    Text('✓').fontSize(15).fontColor(T_SUCCESS)
+                  } else {
+                    Text('✕').fontSize(15).fontColor(T_DANGER)
+                    }
+                  Text(r.name)
+                    .fontSize(FS_SM)
+                    .fontColor(COL_FG)
+                    .layoutWeight(1)
+                    .maxLines(1)
+                  Text(r.state === 'ok' ? '已发送' :
+                    (r.state === 'fail' ? '失败' : '连接中'))
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                  }
+                .width('100%')
+                .height(36)
+                .padding({ left: 12, right: 12 })
+                .alignItems(VerticalAlign.Center)
+                }
+            }, (r: BatchResult): string => r.tabId)
+            }
+          .width('100%')
+          .layoutWeight(1)
+          .scrollBar(BarState.Auto)
+
+          Text('命令已在各标签页执行，可切换标签查看完整输出')
+            .fontSize(FS_XS)
+            .fontColor(COL_FG_DIM)
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .padding(8)
+          Button('完 成')
+            .width('calc(100% - 24px)')
+            .height(34)
+            .margin({ left: 12, right: 12, bottom: 10 })
+            .fontSize(FS_SM)
+            .backgroundColor(T_BTN_SECONDARY)
+            .fontColor(COL_FG)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
+            .onClick((): void => {
+              this.batchRunning = false;
+              this.showBatchExec = false;
+            })
+          }
+      }
+      .width(460)
+      .constraintSize({ maxWidth: '94%', maxHeight: '86%' })
+      .height(this.batchRunning ? 480 : 560)
+      .backgroundColor(this.panelBlur(COL_PANEL))
+      .backdropBlur(24)
+      .borderRadius(RADIUS_LG)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .clip(true)
+      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 230, curve: Curve.Friction }))
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // 服务器监控大盘：聚合所有会话的在线状态与监控指标
+  @Builder
+
+  dashboardDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#000000E6')
+        .onClick((): void => {
+          this.showDashboard = false;
+        })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
+      Column() {
+        Row() {
+          Text('服务器监控大盘')
+            .fontSize(FS_MD)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_FG)
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(14)
+            .fontColor([COL_FG_DIM])
+            .width(24)
+            .height(24)
+            .onClick((): void => {
+              this.showDashboard = false;
+            })
+        }
+        .width('100%')
+        .padding({ left: 12, right: 8, top: 8, bottom: 6 })
+        .border({ width: { bottom: 1 }, color: COL_BORDER })
+        .alignItems(VerticalAlign.Center)
+
+        Scroll() {
+          Column({ space: 14 }) {
+            ForEach(this.sessionGroups(), (g: string): void => {
+              Column({ space: 8 }) {
+                Row({ space: 6 }) {
+                  SymbolGlyph($r('sys.symbol.folder'))
+                    .fontSize(13)
+                    .fontColor(['#e2c08d'])
+                  Text(g)
+                    .fontSize(FS_SM)
+                    .fontColor(COL_FG)
+                  Text('(' + this.sessionsOfGroup(g).length.toString() + ')')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+
+                Grid() {
+                  ForEach(this.sessionsOfGroup(g), (s: Session): void => {
+                    GridItem() {
+                      Column({ space: 6 }) {
+                        Row({ space: 6 }) {
+                          Circle({ width: 8, height: 8 })
+                            .fill(s.online === 1 ? T_SUCCESS : (s.online === 0 ? T_DANGER : T_TEXT_MUTED))
+                          Text(s.displayName())
+                            .fontSize(FS_SM)
+                            .fontColor(COL_FG)
+                            .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                            .layoutWeight(1)
+                        }
+                        .width('100%')
+                        .alignItems(VerticalAlign.Center)
+                        if (this.isSessionConnected(s)) {
+                          Text('CPU ' + this.sessionCpu(s) + '% · 内存 ' + this.sessionMem(s) + '%')
+                            .fontSize(FS_XS)
+                            .fontColor(COL_FG_DIM)
+                            .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        } else if (s.online === 0) {
+                          Text('离线')
+                            .fontSize(FS_XS)
+                            .fontColor(T_DANGER)
+                        } else {
+                          Text('未连接')
+                            .fontSize(FS_XS)
+                            .fontColor(COL_FG_DIM)
+                        }
+                      }
+                      .width('100%')
+                      .padding(10)
+                      .borderRadius(RADIUS_SM)
+                      .backgroundColor('#1AFFFFFF')
+                      .alignItems(HorizontalAlign.Start)
+                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 })
+                      .onClick((): void => {
+                        if (s.online !== 0) {
+                          this.showDashboard = false;
+                          this.connectSession(s);
+                        }
+                      })
+                    }
+                  }, (s: Session): string => s.id + '#' + s.online.toString())
+                }
+                .columnsTemplate('1fr 1fr')
+                .columnsGap(8)
+                .rowsGap(8)
+                .width('100%')
+              }
+              .width('100%')
+            }, (g: string): string => g)
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 8, bottom: 12 })
+        }
+        .layoutWeight(1)
+        .scrollBar(BarState.Auto)
+        .align(Alignment.Top)
+      }
+      .width(560)
+      .constraintSize({ maxWidth: '94%', maxHeight: '86%' })
+      .height(560)
+      .backgroundColor(this.panelBlur(COL_PANEL))
+      .backdropBlur(24)
+      .borderRadius(RADIUS_LG)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .clip(true)
+      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 230, curve: Curve.Friction }))
+    }
+    .width('100%')
+    .height('100%')
+  }
+  // 大盘辅助：分组显示名（default/空 → 默认）
+  private groupDisplayName(g: string): string {
+    return (g === '' || g === 'default') ? '默认' : g;
+  }
+
+  // 大盘辅助：按首次出现顺序的分组列表
+  private sessionGroups(): string[] {
+    const groups: string[] = [];
+    for (const s of this.sessions) {
+      const g = this.groupDisplayName(s.group);
+      if (!groups.includes(g)) {
+        groups.push(g);
+      }
+    }
+    return groups;
+  }
+
+  private sessionsOfGroup(g: string): Session[] {
+    return this.sessions.filter((s: Session): boolean => this.groupDisplayName(s.group) === g);
+  }
+
+  // 大盘辅助：会话是否已连接（有对应标签且 connected）
+  private isSessionConnected(s: Session): boolean {
+    return this.tabs.some((t: TermTab): boolean =>
+      t.session !== null && t.session.id === s.id && t.connected);
+  }
+
+  private tabOfSession(s: Session): TermTab | null {
+    const t = this.tabs.find((t: TermTab): boolean =>
+      t.session !== null && t.session.id === s.id);
+    return t ?? null;
+  }
+
+  private sessionCpu(s: Session): string {
+    const tab = this.tabOfSession(s);
+    return tab ? tab.cpuUsage.toFixed(1) : '0';
+  }
+
+  private sessionMem(s: Session): string {
+    const tab = this.tabOfSession(s);
+    return tab ? tab.memUsage.toFixed(1) : '0';
+  }
+
+  private sessionNetUp(s: Session): string {
+    const tab = this.tabOfSession(s);
+    return tab ? tab.netUp : '0 KB/s';
+  }
+
+  private sessionNetDown(s: Session): string {
+    const tab = this.tabOfSession(s);
+    return tab ? tab.netDown : '0 KB/s';
+  }
+
   // 连接状态弹窗：连接中（Spinner 动画 + 取消）/ 连接失败（错误信息 + 确定）
   @Builder
   connectingDialog() {
@@ -6678,7 +7208,7 @@ struct Index {
               if (this.activeTab.kind === 'terminal') {
                 this.activeTab.status = '已取消';
                 this.status = '已取消';
-              }
+                }
               this.tabs = this.tabs.slice();
             })
         } else {
@@ -6711,7 +7241,7 @@ struct Index {
             .onClick((): void => {
               this.showConnectFail = false;
             })
-        }
+          }
       }
       .width(340)
       .constraintSize({ maxWidth: '90%' })
@@ -6755,7 +7285,7 @@ struct Index {
             .onClick((): void => {
               this.showTransferManager = false;
             })
-        }
+          }
         .width('100%')
         .padding({ left: 12, right: 8, top: 8, bottom: 6 })
         .border({ width: { bottom: 1 }, color: COL_BORDER })
@@ -6793,7 +7323,7 @@ struct Index {
                 .onClick((): void => {
                   this.cancelDownload();
                 })
-            }
+              }
             .width('100%')
             .alignItems(VerticalAlign.Center)
             Progress({ value: this.downloadTotal > 0 ? this.downloadDone : 0,
@@ -6810,7 +7340,7 @@ struct Index {
               .fontSize(FS_XS)
               .fontColor(COL_FG_DIM)
               .width('100%')
-          }
+            }
           .width('100%')
           .padding({ left: 12, right: 12, top: 10 })
           .alignItems(HorizontalAlign.Start)
@@ -6836,7 +7366,7 @@ struct Index {
                 .onClick((): void => {
                   this.cancelUpload();
                 })
-            }
+              }
             .width('100%')
             .alignItems(VerticalAlign.Center)
             Progress({ value: this.uploadTotal > 0 ? this.uploadDone : 0,
@@ -6853,7 +7383,7 @@ struct Index {
               .fontSize(FS_XS)
               .fontColor(COL_FG_DIM)
               .width('100%')
-          }
+            }
           .width('100%')
           .padding({ left: 12, right: 12, top: 10 })
           .alignItems(HorizontalAlign.Start)
@@ -6864,7 +7394,7 @@ struct Index {
             .width('100%')
             .textAlign(TextAlign.Center)
             .padding({ top: 14, bottom: 8 })
-        }
+          }
 
         // 传输记录（与文件模块 / 设置-下载一致）
         Text('传输记录')
@@ -6876,9 +7406,9 @@ struct Index {
           ForEach(this.transfers, (t: TransferItem): void => {
             ListItem() {
               this.TransferRow(t)
-            }
+              }
           }, (t: TransferItem, i: number): string => i + ':' + t.name + ':' + t.time + ':' + t.status)
-        }
+          }
         .width('100%')
         .layoutWeight(1)
         .scrollBar(BarState.Auto)
@@ -6928,7 +7458,7 @@ struct Index {
             .onClick((): void => {
               this.showSnippets = false;
             })
-        }
+          }
         .width('100%')
         .padding({ left: 12, right: 8, top: 8, bottom: 6 })
         .border({ width: { bottom: 1 }, color: COL_BORDER })
@@ -6970,7 +7500,7 @@ struct Index {
                 this.updateSnippetEdit();
               } else {
                 this.addSnippet();
-              }
+                }
             })
           Row({ space: 6 }) {
             Button(this.snippetEditId.length > 0 ? '保存修改' : '保存片段')
@@ -6984,7 +7514,7 @@ struct Index {
                   this.updateSnippetEdit();
                 } else {
                   this.addSnippet();
-                }
+                  }
               })
             if (this.snippetEditId.length > 0) {
               Button('取消')
@@ -6999,13 +7529,13 @@ struct Index {
                   this.snippetName = '';
                   this.snippetCmd = '';
                 })
-            }
+              }
             // 导出/导入（图标对齐快速连接的导出/导入连接）
             Button() {
               SymbolGlyph($r('sys.symbol.upload'))
                 .fontSize(14)
                 .fontColor([COL_FG])
-            }
+              }
             .height(30)
             .width(40)
             .backgroundColor(T_BTN_SECONDARY)
@@ -7018,7 +7548,7 @@ struct Index {
               SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
                 .fontSize(14)
                 .fontColor([COL_FG])
-            }
+              }
             .height(30)
             .width(40)
             .backgroundColor(T_BTN_SECONDARY)
@@ -7027,10 +7557,10 @@ struct Index {
             .onClick((): void => {
               this.importSnippets();
             })
-          }
+            }
           .width('100%')
           .alignItems(VerticalAlign.Center)
-        }
+          }
         .width('100%')
         .padding({ left: 12, right: 12, top: 10 })
 
@@ -7060,7 +7590,7 @@ struct Index {
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                       .width('100%')
                       .margin({ top: 2 })
-                  }
+                    }
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start)
                   .onClick((): void => {
@@ -7095,7 +7625,7 @@ struct Index {
                       .onClick((): void => {
                         this.moveSnippet(s.id, 1);
                       })
-                  }
+                    }
                   SymbolGlyph($r('sys.symbol.xmark'))
                     .fontSize(12)
                     .fontColor([COL_FG_DIM])
@@ -7104,18 +7634,18 @@ struct Index {
                     .onClick((): void => {
                       this.removeSnippet(s.id);
                     })
-                }
+                  }
                 .width('100%')
                 .padding({ top: 8, bottom: 8, left: 12, right: 6 })
                 .border({ width: { bottom: 1 }, color: COL_BORDER })
                 .alignItems(VerticalAlign.Center)
-              }
+                }
             }, (s: Snippet): string => s.id)
-          }
+            }
           .width('100%')
           .layoutWeight(1)
           .scrollBar(BarState.Auto)
-        }
+          }
       }
       .width(420)
       .constraintSize({ maxWidth: '92%', maxHeight: '80%' })
@@ -7169,7 +7699,7 @@ struct Index {
         ForEach(this.transfers, (t: TransferItem): void => {
           ListItem() {
             this.TransferRow(t)
-          }
+            }
         }, (t: TransferItem, i: number): string => i + ':' + t.name + ':' + t.time + ':' + t.status)
       }
       .width('100%')
@@ -7272,7 +7802,7 @@ struct Index {
             avail: this.fmtSize((parseInt(parts[3]) || 0) * 1024),
             mount: parts[parts.length - 1],
           });
-        }
+          }
         continue;
       }
       const colon = line.indexOf(':');
@@ -7294,7 +7824,7 @@ struct Index {
             sentRate: '-',
             recvRate: '-',
           });
-        }
+          }
       }
     }
 
@@ -7510,7 +8040,7 @@ struct Index {
         this.sysInfoTableRow(['总计', '已用', '空闲', '占用', '缓存'], [1, 1, 1, 1, 1], true)
         if (this.sysInfoMem !== null) {
           this.sysInfoMemRows(this.sysInfoMem as SysMemRow)
-        }
+          }
       }
       .layoutWeight(1)
       .backgroundColor(Color.Transparent)
@@ -7522,7 +8052,7 @@ struct Index {
         this.sysInfoTableRow(['总计', '已用', '空闲', '占用'], [1, 1, 1, 1], true)
         if (this.sysInfoSwap !== null) {
           this.sysInfoSwapRows(this.sysInfoSwap as SysSwapRow)
-        }
+          }
       }
       .layoutWeight(1)
       .margin({ left: 10 })
@@ -7612,7 +8142,7 @@ struct Index {
             .onClick((): void => {
               this.showSysInfo = false;
             })
-        }
+          }
         .width('100%')
         .padding({ left: 14, right: 10, top: 10, bottom: 8 })
 
@@ -7639,12 +8169,12 @@ struct Index {
                 .width('100%')
                 .textAlign(TextAlign.Center)
                 .padding(12)
+              }
             }
-          }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
           .padding(12)
-        }
+          }
         .align(Alignment.Top)
         .layoutWeight(1)
         .width('100%')
@@ -7677,7 +8207,7 @@ struct Index {
           // （ClickEvent 无按键信息无法区分），350ms 内的点击视为同一次操作直接忽略
           if (Date.now() - this.menuOpenedAt < 350) {
             return;
-          }
+            }
           this.fileMenuEntry = null;
           this.blankMenuOpen = false;
         })
@@ -7695,7 +8225,7 @@ struct Index {
             this.fileMenuEntry = null;
             if (e) {
               this.sftpEnterDir(e.name);
-            }
+              }
           })
         } else {
           this.MenuRow('下载', T_TEXT_PRIMARY, (): void => {
@@ -7703,53 +8233,53 @@ struct Index {
             this.fileMenuEntry = null;
             if (e) {
               this.downloadEntry(e);
-            }
+              }
           })
           this.MenuRow('查看', T_TEXT_PRIMARY, (): void => {
             const e = this.fileMenuEntry;
             this.fileMenuEntry = null;
             if (e) {
               this.sftpViewEntry(e);
-            }
+              }
           })
           this.MenuRow('编辑', T_TEXT_PRIMARY, (): void => {
             const e = this.fileMenuEntry;
             this.fileMenuEntry = null;
             if (e) {
               this.sftpViewEntry(e);
-            }
+              }
           })
-        }
+          }
         this.MenuRow('重命名', T_TEXT_PRIMARY, (): void => {
           const e = this.fileMenuEntry;
           this.fileMenuEntry = null;
           if (e) {
             this.openTextInput('重命名', e.name, 'rename_sftp', e.name);
-          }
+            }
         })
         this.MenuRow('复制路径', T_TEXT_PRIMARY, (): void => {
           const e = this.fileMenuEntry;
           this.fileMenuEntry = null;
           if (e) {
             this.sftpCopyPath(e);
-          }
+            }
         })
         this.MenuRow('删除', T_DANGER, (): void => {
           const e = this.fileMenuEntry;
           this.fileMenuEntry = null;
           if (e) {
             this.sftpDelete(e);
-          }
+            }
         })
         Divider().color(T_BORDER_SUBTLE).margin({ top: 3, bottom: 3 })
-        }
+          }
         if (this.blankMenuOpen && this.selectedNames.length > 0) {
           this.MenuRow('删除选中 (' + this.selectedNames.length + ')', T_DANGER, (): void => {
             this.blankMenuOpen = false;
             this.deleteSelected();
           })
           Divider().color(T_BORDER_SUBTLE).margin({ top: 3, bottom: 3 })
-        }
+          }
         this.MenuRow('新建文件夹', T_TEXT_PRIMARY, (): void => {
           this.fileMenuEntry = null;
           this.openTextInput('新建文件夹', '', 'new_sftp_dir', '');
@@ -7788,7 +8318,7 @@ struct Index {
           // 防误关：右键/长按打开菜单后，同一次操作的合成事件 350ms 内忽略
           if (Date.now() - this.menuOpenedAt < 350) {
             return;
-          }
+            }
           this.showTermMenu = false;
         })
       Column() {
@@ -7800,7 +8330,7 @@ struct Index {
             .fontSize(FS_MD)
             .fontColor(T_TEXT_PRIMARY)
             .layoutWeight(1)
-        }
+          }
         .width('100%')
         .height(38)
         .padding({ left: 10, right: 10 })
@@ -7819,7 +8349,7 @@ struct Index {
               .fontSize(FS_MD)
               .fontColor(T_TEXT_PRIMARY)
               .layoutWeight(1)
-          }
+            }
           .width('100%')
           .height(38)
           .padding({ left: 10, right: 10 })
@@ -7828,7 +8358,7 @@ struct Index {
             this.showTermMenu = false;
             this.copySelection();
           })
-        }
+          }
         Row() {
           SymbolGlyph($r('sys.symbol.trash'))
             .fontSize(FS_SM)
@@ -7838,7 +8368,7 @@ struct Index {
             .fontSize(FS_MD)
             .fontColor(T_TEXT_PRIMARY)
             .layoutWeight(1)
-        }
+          }
         .width('100%')
         .height(38)
         .padding({ left: 10, right: 10 })
@@ -7855,7 +8385,7 @@ struct Index {
             .fontSize(FS_MD)
             .fontColor(T_TEXT_PRIMARY)
             .layoutWeight(1)
-        }
+          }
         .width('100%')
         .height(38)
         .padding({ left: 10, right: 10 })
@@ -7891,7 +8421,7 @@ struct Index {
           // 防误关：打开菜单的同一次合成点击不立即关闭
           if (Date.now() - this.menuOpenedAt < 350) {
             return;
-          }
+            }
           this.ctxTabId = '';
         })
       Column() {
@@ -7984,7 +8514,7 @@ struct Index {
             .onClick((): void => {
               this.showMonitor = false;
             })
-        }
+          }
         .width('100%')
         Column() {
           MonitorPanel({
@@ -7996,7 +8526,7 @@ struct Index {
               this.showAbout = true;
             },
           })
-        }
+          }
         .width('100%')
         .height(360)
       }
@@ -8030,7 +8560,7 @@ struct Index {
             .onClick((): void => {
               this.showSftpTextEditor = false;
             })
-        }
+          }
         .width('100%')
 
         TextArea({ text: this.sftpTextContent })
@@ -8055,7 +8585,7 @@ struct Index {
             .onClick((): void => {
               this.sftpSaveText();
             })
-        }
+          }
         .width('100%')
       }
       .padding(20)
@@ -8172,14 +8702,14 @@ struct Index {
                 this.deleteGroup(g);
               },
             })
-          }
+            }
           .width(this.sidebarWidth)
           .height('100%')
           // 显隐转场：向左滑出 / 从左滑入
           .transition(TransitionEffect.translate({ x: -this.sidebarWidth })
             .combine(TransitionEffect.OPACITY)
             .animation({ duration: 280, curve: Curve.Friction }))
-        }
+          }
 
         // ── 左侧栏可拖动分隔条（仅展开时显示）─────────────────────────────
         if (!this.sidebarCollapsed) {
@@ -8194,7 +8724,7 @@ struct Index {
                 cursorControl.setCursor(pointer.PointerStyle.RESIZE_LEFT_RIGHT);
               } else {
                 cursorControl.restoreDefault();
-              }
+                }
             })
             .gesture(PanGesture({ direction: PanDirection.Horizontal, distance: 4 })
               .onActionStart((_e: GestureEvent): void => {
@@ -8210,7 +8740,7 @@ struct Index {
               .onActionCancel((): void => {
                 cursorControl.restoreDefault();
               }))
-        }
+          }
 
         // ── 中：标签栏 + 状态行 + 主区 ─────────────────────────────────────
         Column() {
@@ -8246,18 +8776,29 @@ struct Index {
             onSnippets: (): void => {
               this.showSnippets = true;
             },
+            onDashboard: (): void => {
+              this.showDashboard = true;
+            },
+            onBatchExec: (): void => {
+              // 打开弹窗时主动重探测一次，确保离线标红状态最新
+              if (this.sessions.length > 0) {
+                const list = this.sessions.map((s: Session): string => s.host + ':' + s.port).join(',');
+                testNapi.probeHosts(list);
+              }
+              this.showBatchExec = true;
+            },
           })
           if (this.isTerminalActive()) {
             this.mainArea()
           } else {
             // 空窗格：无标签时仅透出壁纸蒙层（提示文字已移除）
             Column() {
-            }
+              }
             .layoutWeight(1)
             .width('100%')
             .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层
+            }
           }
-        }
         .layoutWeight(1)
         .height('100%')
         .margin({ top: 2, bottom: 2, left: 2, right: 2 })
@@ -8341,6 +8882,12 @@ struct Index {
       }
       if (this.showHlDialog) {
         this.hlRuleDialog()
+      }
+      if (this.showDashboard) {
+        this.dashboardDialog()
+      }
+      if (this.showBatchExec) {
+        this.batchExecDialog()
       }
     }
     .width('100%')

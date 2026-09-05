@@ -14,6 +14,8 @@ export struct TabBarView {
   onClose: (id: string) => void = (_id: string) => {};
   onSettings: () => void = () => {};
   onSnippets: () => void = () => {};
+  onDashboard: () => void = () => {};
+  onBatchExec: () => void = () => {};
   onContextMenu: (id: string, x: number, y: number) => void =
     (_id: string, _x: number, _y: number) => {};
   onReorder: (id: string, dir: number) => boolean = (_id: string, _dir: number): boolean => false;
@@ -137,6 +139,32 @@ export struct TabBarView {
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
+
+      // 服务器监控大盘按钮（聚合所有会话的在线状态与监控指标）
+      SymbolGlyph($r('sys.symbol.pc'))
+        .fontSize(17)
+        .fontColor([T_TEXT_SECONDARY])
+        .width(28)
+        .height(28)
+        .margin({ right: 4 })
+        .onClick((): void => {
+          this.onDashboard();
+        })
+
+      // 批量命令执行按钮（多选服务器并行执行）
+      Button() {
+        SymbolGlyph($r('sys.symbol.square_grid_2x2'))
+          .fontSize(17)
+          .fontColor([T_TEXT_SECONDARY])
+      }
+      .width(28)
+      .height(28)
+      .backgroundColor(Color.Transparent)
+      .margin({ right: 4 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
+      .onClick((): void => {
+        this.onBatchExec();
+      })
 
       // 命令片段按钮（点击弹出片段面板：发送常用命令到当前终端）
       SymbolGlyph($r('sys.symbol.keyboard'))

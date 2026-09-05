@@ -62,6 +62,8 @@ export class TermTab {
   connected: boolean = false;
   status: string = '未连接';
   session: Session | null = null;
+  // 批量执行：连接成功后自动执行的命令（EVT_CONNECTED 时消费）
+  pendingCmd: string = '';
 
   // 终端屏幕（切换标签时由 Canvas 重绘）
   frame: ScreenFrame = new ScreenFrame();
