@@ -65,6 +65,7 @@ pub const EVT_TERM_LINES: i32 = 13; // data = 新增历史行的段编码（每�
 pub const EVT_SYSINFO: i32 = 14; // data = 一次性系统信息 KEY=VALUE 文本（SYS_CMD 输出，对齐 meatshell __SYS__ 节）
 pub const EVT_PROC: i32 = 15; // data = 进程列表文本（PROC_CMD 输出，__ME__ 用户名 + __PS__ ps 行，对齐 meatshell ProcessStats）
 pub const EVT_CWD: i32 = 16; // data = UTF-8 远端 cwd 路径（shell 集成 OSC 7，SFTP 面板跟随终端目录）
+pub const EVT_PROBE: i32 = 18; // data = UTF-8 JSON {"host":"..","port":n,"ok":bool}（TCP 在线探测结果，逐条上报）
 
 /// 跨 FFI 的事件负载：Rust 分配，C++ 侧解析后必须调用 meat_free_event 释放。
 #[repr(C)]
@@ -1138,12 +1139,31 @@ pub extern "C" fn meat_ssh_connect(
         // 的小包缓冲等待 ACK，堡垒机两级代理下交互回显延迟可达 1~2 秒/字符。
         // 交互式 SSH 必须禁用 Nagle（OpenSSH/PuTTY 默认即如此）。russh 无配置
         // 项，改为自建 TcpStream 设置 nodelay 后经 connect_stream 传入。
-        let connected = match tokio::net::TcpStream::connect(&addr).await {
-            Ok(stream) => {
+        // TCP 连接超时 12s：不可达主机不再无限「连接中」。
+        let tcp = tokio::time::timeout(
+            std::time::Duration::from_secs(12),
+            tokio::net::TcpStream::connect(&addr),
+        )
+        .await;
+        let connected = match tcp {
+            Ok(Ok(stream)) => {
                 let _ = stream.set_nodelay(true);
-                client::connect_stream(config, stream, handler).await
+                // SSH 握手 + 认证整体超时 20s
+                match tokio::time::timeout(
+                    std::time::Duration::from_secs(20),
+                    client::connect_stream(config, stream, handler),
+                )
+                .await
+                {
+                    Ok(r) => r,
+                    Err(_) => Err(anyhow::Error::msg("SSH 握手/认证超时（20 秒）")),
+                }
             }
-            Err(e) => Err(anyhow::Error::new(e)),
+            Ok(Err(e)) => Err(anyhow::Error::new(e)),
+            Err(_) => Err(anyhow::Error::msg(format!(
+                "连接超时（{}:{} 12 秒无响应，请确认主机在线）",
+                host, port
+            ))),
         };
         match connected {
             Ok(mut handle) => {
@@ -1491,4 +1511,45 @@ pub extern "C" fn meat_ssh_proc_query(session_id: u64) -> i32 {
         .send(SessionCmd::Query(QueryKind::Proc))
         .map(|_| 0)
         .unwrap_or(-3)
+}
+
+// ---------------------------------------------------------------------------
+// Host online probe (TCP connect, timeout 3s): sidebar red/green dots.
+// Input "host:port,host:port,...", reports each via EVT_PROBE.
+// ---------------------------------------------------------------------------
+#[no_mangle]
+pub extern "C" fn meat_ssh_probe_hosts(list: *const c_char) -> i32 {
+    if list.is_null() {
+        return -1;
+    }
+    let s = unsafe { CStr::from_ptr(list) }.to_string_lossy().to_string();
+    let rt = runtime();
+    rt.spawn(async move {
+        for item in s.split(',') {
+            let item = item.trim();
+            if item.is_empty() {
+                continue;
+            }
+            let Some((host, port)) = item.rsplit_once(':') else {
+                continue;
+            };
+            let Ok(port) = port.parse::<u16>() else {
+                continue;
+            };
+            let addr = format!("{}:{}", host, port);
+            let ok = tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                tokio::net::TcpStream::connect(&addr),
+            )
+            .await
+            .is_ok();
+            meat_info(&format!("[probe] {} -> {}", addr, ok));
+            let payload = format!(
+                "{{\"host\":\"{}\",\"port\":{},\"ok\":{}}}",
+                host.replace('"', ""), port, ok
+            );
+            dispatch(0, EVT_PROBE, payload.into_bytes());
+        }
+    });
+    0
 }

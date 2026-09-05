@@ -27,6 +27,7 @@ export const disconnect: (sessionId: number) => number;
 export const monitorQuery: (sessionId: number) => number;
 export const sysinfoQuery: (sessionId: number) => number;
 export const procQuery: (sessionId: number) => number;
+export const probeHosts: (list: string) => void;
 
 // SFTP
 export const sftpList: (sessionId: number, path: string) => number;

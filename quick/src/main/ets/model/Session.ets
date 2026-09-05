@@ -25,6 +25,9 @@ export class Session {
   group: string = '';        // 分组名，'' = 未分组
   note: string = '';
   lastUsed: string = 'never';
+  // 在线状态（会话列表红绿点）：-1 未知/探测中，0 离线（红），1 在线（绿）。
+  // 运行时由 TCP 探测填充，不持久化。
+  online: number = -1;
 
   // ── 高级设置（字符集 / 代理 / 跳板机 / shell 集成 / 隧道）──────────────
   // 先 UI + 持久化，连接时 Rust 侧后续逐项接入

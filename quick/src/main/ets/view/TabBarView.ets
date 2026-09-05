@@ -4,7 +4,7 @@
 //       水平拖拽重排序（welcome 固定首位）
 import { TermTab } from '../model/TermTab';
 import { T_BG_PANEL_ALT, T_TAB_ACTIVE_BG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_WARNING, RADIUS_SM } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, RADIUS_SM } from '../model/Theme';
 
 @Component
 export struct TabBarView {
@@ -29,9 +29,10 @@ export struct TabBarView {
   @Builder
   singleTab(tab: TermTab) {
     Row() {
-      // 状态灯
+      // 状态灯：绿=已连接 黄=连接中 红=连接失败/错误
       Circle({ width: 8, height: 8 })
-        .fill(tab.kind === 'welcome' ? T_TEXT_MUTED : (tab.connected ? T_SUCCESS : T_WARNING))
+        .fill(tab.kind === 'welcome' ? T_TEXT_MUTED : (tab.connected ? T_SUCCESS :
+          ((tab.status.indexOf('失败') >= 0 || tab.status.indexOf('错误') >= 0) ? T_DANGER : T_WARNING)))
         .margin({ right: 8 })
       Text(tab.title.length > 0 ? tab.title : (tab.kind === 'welcome' ? '欢迎' : '终端'))
         .fontSize(tab.title.length > 24 ? 10 : 12)

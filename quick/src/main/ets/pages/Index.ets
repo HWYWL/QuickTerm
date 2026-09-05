@@ -8,6 +8,8 @@ import { common } from '@kit.AbilityKit';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import dataPreferences from '@ohos.data.preferences';
+import notificationManager from '@ohos.notificationManager';
+import notification from '@ohos.notification';
 import pointer from '@ohos.multimodalInput.pointer';
 import statistics from '@ohos.net.statistics';
 import testNapi from 'libquick.so';
@@ -15,10 +17,13 @@ import testNapi from 'libquick.so';
 import { Session } from '../model/Session';
 import { SessionStore } from '../model/SessionStore';
 import { TermTab, SysCpuUsage, SysMemRow, SysSwapRow, SysNetRow, SysFsRow, ProcRow } from '../model/TermTab';
-import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCounter, idxToColor } from '../model/Types';
+import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCounter, idxToColor,
+  setTermThemeByKey, termFgColor, TERM_THEMES, TermTheme, HighlightRule, HlSpan,
+  defaultHighlightRules, computeHighlights } from '../model/Types';
 import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED,
   T_BORDER_SUBTLE, T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD, RADIUS_LG } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD, RADIUS_LG,
+  T_BTN_SECONDARY } from '../model/Theme';
 import { WelcomeView } from '../view/WelcomeView';
 import { SessionDialogView } from '../view/SessionDialogView';
 import { TextInputDialog } from '../view/TextInputDialog';
@@ -42,6 +47,7 @@ const EVT_TERM_LINES = 13;
 const EVT_SYSINFO = 14;
 const EVT_PROC = 15;
 const EVT_CWD = 16;
+const EVT_PROBE = 18;
 
 // 传输记录条目（下载/上传历史，对齐 meatshell 传输记录面板）
 interface TransferItem {
@@ -58,6 +64,13 @@ interface Snippet {
   id: string;
   name: string;
   command: string;
+}
+
+// 主机在线探测结果（EVT_PROBE 负载）
+interface ProbeResult {
+  host: string;
+  port: number;
+  ok: boolean;
 }
 
 // 下载开始事件负载（Rust EVT_SFTP_DL_START 的 JSON）
@@ -179,6 +192,7 @@ struct Index {
     { icon: $r('sys.symbol.keyboard'), label: '输入' },
     { icon: $r('sys.symbol.eye'), label: '渲染' },
     { icon: $r('sys.symbol.paintbrush'), label: '壁纸' },
+    { icon: $r('sys.symbol.paintbrush'), label: '文本高亮' },
     { icon: $r('sys.symbol.keyboard'), label: '快捷键' },
     { icon: $r('sys.symbol.square_grid_2x2'), label: '侧栏' },
     { icon: $r('sys.symbol.icloud'), label: '会话同步' },
@@ -260,6 +274,7 @@ struct Index {
   @State wallpaper: string = 'img:ms_cyan';    // 默认 MS 青 | none | color:#hex | img:ms | img:miku | img:miku_cp | img:ms_cyan | img:ms_purple | img:win | custom
   @State wallpaperOpacity: number = 90;        // 壁纸遮罩透明度%（壁纸透过终端背景的程度）
   @State dialogOpacity: number = 30;           // 弹窗面板不透明度%（底色 alpha，叠加背景模糊）
+  @State termThemeKey: string = 'quickshell';  // 终端配色主题（ANSI 16 色 + 默认前景）
   @State customWallpaperPath: string = '';     // 自定义壁纸（应用沙箱路径）
   @State wallpaperDominant: string = '#1b1d23'; // 壁纸平均主色（沉浸式蒙层基色）
   @State wallpaperPixelMap: image.PixelMap | null = null; // 自定义壁纸像素图（重启后异步加载）
@@ -401,7 +416,25 @@ struct Index {
       const savedWallpaper = this.uiPrefStore.getSync('wallpaper', 'img:ms_cyan') as string;
       this.wallpaper = savedWallpaper;
       this.wallpaperOpacity = this.uiPrefStore.getSync('wallpaperOpacity', 48) as number;
-      this.dialogOpacity = this.uiPrefStore.getSync('dialogOpacity', 78) as number;
+      this.dialogOpacity = this.uiPrefStore.getSync('dialogOpacity', 30) as number;
+      this.termThemeKey = this.uiPrefStore.getSync('termThemeKey', 'quickshell') as string;
+      setTermThemeByKey(this.termThemeKey);
+      this.notifyOnDone = this.uiPrefStore.getSync('notifyOnDone', true) as boolean;
+      // 文本高亮规则：首次无数据时写入预设
+      const savedHl = this.uiPrefStore.getSync('highlightRules', '') as string;
+      if (savedHl.length > 0) {
+        try {
+          this.highlightRules = JSON.parse(savedHl) as HighlightRule[];
+        } catch (e) {
+          this.highlightRules = defaultHighlightRules();
+        }
+      } else {
+        this.highlightRules = defaultHighlightRules();
+        try {
+          this.uiPrefStore.putSync('highlightRules', JSON.stringify(this.highlightRules));
+        } catch (e) {
+        }
+      }
       // 三栏折叠状态持久化（默认都展开显示）
       this.sidebarCollapsed = this.uiPrefStore.getSync('sidebarCollapsed', false) as boolean;
       this.monitorCollapsed = this.uiPrefStore.getSync('monitorCollapsed', false) as boolean;
@@ -430,6 +463,8 @@ struct Index {
       this.uiPrefStore.putSync('wallpaper', this.wallpaper);
       this.uiPrefStore.putSync('wallpaperOpacity', this.wallpaperOpacity);
       this.uiPrefStore.putSync('dialogOpacity', this.dialogOpacity);
+      this.uiPrefStore.putSync('termThemeKey', this.termThemeKey);
+      this.uiPrefStore.putSync('notifyOnDone', this.notifyOnDone);
       this.uiPrefStore.putSync('sidebarCollapsed', this.sidebarCollapsed);
       this.uiPrefStore.putSync('monitorCollapsed', this.monitorCollapsed);
       this.uiPrefStore.putSync('sftpCollapsed', this.sftpCollapsed);
@@ -469,10 +504,51 @@ struct Index {
       if (this.wallpaper === 'custom') {
         this.loadWallpaperPixelMap(); // 重启后异步恢复自定义壁纸
       }
+      // 主机在线探测：侧栏红绿点（超时 3s，逐条 EVT_PROBE 回报）
+      if (this.sessions.length > 0) {
+        const list = this.sessions.map((s: Session): string => s.host + ':' + s.port).join(',');
+        testNapi.probeHosts(list);
+      }
       // 传输记录启动即加载：设置-下载分类无需先点文件模块「记录」
       this.loadTransfers();
       this.loadSnippets();
     }
+    // 长命令完成通知：应用后台期间终端输出停止 ≥2.5s → 判定执行完成，发系统通知
+    setInterval((): void => {
+      const bg = AppStorage.get<boolean>('appInBackground') === true;
+      if (!bg) {
+        // 回前台：复位，等待下一次后台
+        this.bgNotified = false;
+        this.bgHadOutput = false;
+        return;
+      }
+      if (!this.notifyOnDone || this.bgNotified || !this.bgHadOutput) {
+        return;
+      }
+      const idle = Date.now() - this.lastTermOutputTick;
+      if (this.lastTermOutputTick > 0 && idle >= 2500) {
+        this.bgNotified = true;
+        this.bgHadOutput = false;
+        const conn = this.activeTab.connected && this.isTerminalActive();
+        if (!conn) {
+          return;
+        }
+        const title = (this.activeTab.session ? this.activeTab.session.displayHost() : '终端') + ' 命令执行完成';
+        const text = `已停止输出 ${Math.round(idle / 1000)} 秒，点击返回查看`;
+        notificationManager.publish({
+          id: 9001,
+          content: {
+            contentType: notification.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+            normal: { title: title, text: text, additionalText: 'QuickShell' }
+          }
+        }).catch((e: BusinessError): void => {
+          hilog.error(DOMAIN, 'meatcore', 'notify publish err %{public}d', e.code);
+        });
+      }
+    }, 1000);
+    // 首次启动请求通知授权（拒绝则静默，不影响功能）
+    notificationManager.requestEnableNotification().catch((): void => {
+    });
     // 监控轮询：对已连接标签发查询（monitorQuery 完成即 flush）。
     // 5s 周期：服务器流量/CPU 等指标按此频率刷新；超时阈值 10s 防轮询卡死
     this.monitorTimer = setInterval((): void => {
@@ -682,6 +758,10 @@ struct Index {
     tab.frame = new ScreenFrame();
     tab.connected = false;
     tab.status = '连接中...';
+    // 连接中弹窗（Spinner 动画 + 取消），失败时切换为失败弹窗
+    this.connectingName = s.displayName();
+    this.showConnecting = true;
+    this.showConnectFail = false;
     if (tab.id === this.activeTabId) {
       this.frame = tab.frame;
       this.status = tab.status;
@@ -814,6 +894,33 @@ struct Index {
   }
 
   private handleEvent(sid: number, type: number, data: Uint8Array): void {
+    if (type >= EVT_PROBE) {
+      hilog.info(DOMAIN, 'meatcore', 'evt sid=%{public}d type=%{public}d len=%{public}d',
+        sid, type, data.byteLength);
+    }
+    // 主机在线探测（全局事件，与标签无关）：侧栏红绿点
+    if (type === EVT_PROBE) {
+      const probeStr = this.decoder.decodeToString(data);
+      hilog.info(DOMAIN, 'meatcore', 'probe raw: %{public}s sessions=%{public}d',
+        probeStr, this.sessions.length);
+      try {
+        const r = JSON.parse(probeStr) as ProbeResult;
+        let changed = false;
+        this.sessions.forEach((s: Session): void => {
+          if (s.host === r.host && parseInt(s.port || '22') === r.port && s.online !== (r.ok ? 1 : 0)) {
+            s.online = r.ok ? 1 : 0;
+            changed = true;
+          }
+        });
+        hilog.info(DOMAIN, 'meatcore', 'probe done changed=%{public}s', String(changed));
+        if (changed) {
+          this.sessions = this.sessions.slice();
+        }
+      } catch (e) {
+        hilog.error(DOMAIN, 'meatcore', 'probe parse err: %{public}s', JSON.stringify(e));
+      }
+      return;
+    }
     // 连接测试会话
     if (sid === this.testSid) {
       if (type === EVT_CONNECTED) {
@@ -860,6 +967,20 @@ struct Index {
       // 本地回看中：保留该标签的本地视口位置（Rust 侧始终回实时屏 view_offset=0）
       const prevOffset = tab.frame.viewOffset;
       const newFrame = this.parseScreen(data);
+      // 后台通知：记录最近输出时刻（用于判定「后台命令执行完成」）
+      this.lastTermOutputTick = Date.now();
+      if (AppStorage.get<boolean>('appInBackground') === true) {
+        this.bgHadOutput = true;
+      }
+      // 文本高亮：对新帧逐行计算匹配区间（draw 直接消费缓存）
+      if (this.highlightRules.length > 0) {
+        this.hlCache = [];
+        const hlLines = newFrame.lines;
+        for (let r = 0; r < hlLines.length; r++) {
+          this.hlCache.push(hlLines[r].length > 0
+            ? computeHighlights(hlLines[r], this.highlightRules) : []);
+        }
+      }
       if (!this.firstScreenLogged.has(sid)) {
         this.firstScreenLogged.add(sid);
         const s = newFrame.lines.join(' | ').substring(0, 400);
@@ -877,6 +998,8 @@ struct Index {
       tab.connected = true;
       tab.status = '已连接';
       tab.monitoring = false;
+      this.showConnecting = false;
+      this.showConnectFail = false;
       if (tab.session) {
         tab.session.lastUsed = new Date().toISOString();
       }
@@ -929,6 +1052,13 @@ struct Index {
       hilog.info(DOMAIN, 'meatcore', 'error sid=%{public}d: %{public}s', sid, msg);
       if (isActive) {
         this.status = tab.status;
+      }
+      // 连接中的错误 → 连接失败弹窗（不再静默卡「连接中」）
+      if (this.showConnecting) {
+        this.showConnecting = false;
+        this.connectFailMsg = msg.length > 0 ? msg : '连接失败';
+        this.showConnectFail = true;
+      } else if (isActive) {
         promptAction.showToast({ message: '连接错误: ' + msg.substring(0, 80) });
       }
     } else if (type === EVT_DISCONNECTED) {
@@ -936,6 +1066,12 @@ struct Index {
       tab.connected = false;
       tab.status = '已断开';
       tab.monitoring = false;
+      // 连接中收到断开（服务器拒绝/断开）→ 连接失败弹窗
+      if (this.showConnecting) {
+        this.showConnecting = false;
+        this.connectFailMsg = '连接被远端关闭';
+        this.showConnectFail = true;
+      }
       tab.procs = [];
       tab.procQuerying = false;
       this.tabs = this.tabs.slice();
@@ -1651,6 +1787,38 @@ struct Index {
   @State showSnippets: boolean = false;
   @State snippetName: string = '';
   @State snippetCmd: string = '';
+  @State snippetEditId: string = '';  // 非空 = 编辑模式（保存时更新该条目）
+
+  // ── 长命令完成通知（应用后台时命令输出停止 → 系统通知）──────────────────
+  @State notifyOnDone: boolean = true;
+  private lastTermOutputTick: number = 0;   // 最近一次终端输出时刻
+  private bgHadOutput: boolean = false;     // 本次后台期间是否出现过输出
+  private bgNotified: boolean = false;      // 本次后台已通知过（通知一次）
+
+  // ── 连接状态弹窗（连接中 Spinner / 连接失败提示，均带转场动画）──────────
+  @State showConnecting: boolean = false;
+  @State connectingName: string = '';
+  @State showConnectFail: boolean = false;
+  @State connectFailMsg: string = '';
+
+  // ── 文本高亮规则（预设 + 自定义，渲染时按正则着色）──────────────────────
+  @State highlightRules: HighlightRule[] = [];
+  @State showHlDialog: boolean = false;
+  @State hlEditId: string = '';
+  @State hlName: string = '';
+  @State hlPattern: string = '';
+  @State hlColor: string = '#FF5555';
+  @State hlIgnoreCase: boolean = true;
+  @State showHlPicker: boolean = false;   // 颜色选择器展开状态
+  @State hlHue: number = 0;               // 色相滑块（0-360）
+  private hlPresets: string[] = [
+    '#FFB3BA', '#FFDFBA', '#FFFFBA', '#BAFFC9', '#BAE1FF', '#D5BAFF', '#E2E2E2', '#FFFFFF',
+    '#FF5555', '#FF7B72', '#FF6E6E', '#E50000', '#D29922', '#E5C07B', '#F1FA8C', '#E5E500',
+    '#3FB950', '#50FA7B', '#00D900', '#58A6FF', '#79C0FF', '#BD93F9', '#FF79C6', '#BC8CFF',
+    '#8B949E', '#C9D1D9', '#93A1A1', '#6E7681', '#39C5CF', '#8FBCBB', '#1F6FEB', '#000000',
+  ];
+  // 每行高亮区间缓存（parseScreen 时计算，draw 直接消费）
+  private hlCache: HlSpan[][] = [];
 
   // ── 传输记录（对齐 meatshell 传输记录面板，preferences 持久化）──────────
   @State transfers: TransferItem[] = [];
@@ -1887,6 +2055,120 @@ struct Index {
   removeSnippet(id: string): void {
     this.snippets = this.snippets.filter((s: Snippet): boolean => s.id !== id);
     this.saveSnippets();
+  }
+
+  // 开始编辑片段：表单填充内容，保存时更新原条目
+  editSnippet(id: string): void {
+    const s = this.snippets.find((x: Snippet): boolean => x.id === id);
+    if (!s) {
+      return;
+    }
+    this.snippetEditId = id;
+    this.snippetName = s.name;
+    this.snippetCmd = s.command;
+  }
+
+  // 保存编辑中的片段（updateSnippetEdit 由面板「保存修改」按钮调用）
+  updateSnippetEdit(): void {
+    if (this.snippetEditId.length === 0) {
+      return;
+    }
+    const cmd = this.snippetCmd.trim();
+    if (cmd.length === 0) {
+      promptAction.showToast({ message: '请输入命令内容' });
+      return;
+    }
+    const name = this.snippetName.trim().length > 0
+      ? this.snippetName.trim()
+      : (cmd.length > 16 ? cmd.substring(0, 16) + '…' : cmd);
+    this.snippets = this.snippets.map((s: Snippet): Snippet =>
+      s.id === this.snippetEditId ? { id: s.id, name: name, command: cmd } : s);
+    this.snippetEditId = '';
+    this.snippetName = '';
+    this.snippetCmd = '';
+    this.saveSnippets();
+  }
+
+  // 片段排序：dir=-1 上移 / 1 下移
+  moveSnippet(id: string, dir: number): void {
+    const idx = this.snippets.findIndex((s: Snippet): boolean => s.id === id);
+    const next = idx + dir;
+    if (idx < 0 || next < 0 || next >= this.snippets.length) {
+      return;
+    }
+    const arr = this.snippets.slice();
+    const tmp = arr[idx];
+    arr[idx] = arr[next];
+    arr[next] = tmp;
+    this.snippets = arr;
+    this.saveSnippets();
+  }
+
+  // 导出片段到 JSON 文件（系统保存选择器）
+  exportSnippets(): void {
+    if (this.snippets.length === 0) {
+      promptAction.showToast({ message: '暂无片段可导出' });
+      return;
+    }
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const savePicker = new picker.DocumentViewPicker(ctx);
+      const opts = new picker.DocumentSaveOptions();
+      opts.newFileNames = ['quickshell_snippets.json'];
+      savePicker.save(opts).then((uris: Array<string>): void => {
+        if (uris.length === 0) {
+          return;
+        }
+        const file = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+        fs.writeSync(file.fd, JSON.stringify(this.snippets));
+        fs.closeSync(file.fd);
+        promptAction.showToast({ message: '片段已导出' });
+      }).catch((_e: BusinessError): void => {
+      });
+    } catch (e) {
+      promptAction.showToast({ message: '导出失败' });
+    }
+  }
+
+  // 导入片段（JSON 文件，与导出格式一致；按 id 去重合并）
+  importSnippets(): void {
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const pk = new picker.DocumentViewPicker(ctx);
+      const opts = new picker.DocumentSelectOptions();
+      opts.fileSuffixFilters = ['.json'];
+      pk.select(opts).then((uris: Array<string>): void => {
+        if (uris.length === 0) {
+          return;
+        }
+        const file = fs.openSync(uris[0], fs.OpenMode.READ_ONLY);
+        const stat = fs.statSync(file.fd);
+        const buf = new ArrayBuffer(stat.size);
+        fs.readSync(file.fd, buf);
+        fs.closeSync(file.fd);
+        const arr = JSON.parse(this.decoder.decodeToString(new Uint8Array(buf))) as Snippet[];
+        if (!Array.isArray(arr)) {
+          promptAction.showToast({ message: '文件格式不正确' });
+          return;
+        }
+        const ids = new Set(this.snippets.map((s: Snippet): string => s.id));
+        const merged = this.snippets.slice();
+        arr.forEach((s: Snippet): void => {
+          if (s.id && s.command) {
+            const item: Snippet = { id: ids.has(s.id) ? Date.now().toString() + Math.random() : s.id,
+              name: s.name || s.command, command: s.command };
+            ids.add(item.id);
+            merged.push(item);
+          }
+        });
+        this.snippets = merged.slice(0, 100);
+        this.saveSnippets();
+        promptAction.showToast({ message: '已导入片段' });
+      }).catch((_e: BusinessError): void => {
+      });
+    } catch (e) {
+      promptAction.showToast({ message: '导入失败' });
+    }
   }
 
   // 发送片段到当前终端并执行（追加回车）
@@ -2411,8 +2693,8 @@ struct Index {
       for (const seg of segs) {
         const x = TERM_PAD_L + seg.col * this.cellW;
         const effFg = seg.inverse ? (seg.bg.length > 0 ? seg.bg : COL_BG)
-          : (seg.fg.length > 0 ? seg.fg : COL_TERM_FG);
-        const effBg = seg.inverse ? (seg.fg.length > 0 ? seg.fg : COL_TERM_FG) : seg.bg;
+          : (seg.fg.length > 0 ? seg.fg : termFgColor());
+        const effBg = seg.inverse ? (seg.fg.length > 0 ? seg.fg : termFgColor()) : seg.bg;
         if (effBg.length > 0) {
           ctx.fillStyle = effBg;
           ctx.fillRect(x, y, Math.max(1, seg.cells) * this.cellW, this.cellH);
@@ -2506,19 +2788,54 @@ struct Index {
     for (let r = 0; r < segsAll.length; r++) {
       const segs = segsAll[r];
       const y = r * this.cellH + padTop;
+      const rowHl = this.hlCache[r] ?? [];
       for (const seg of segs) {
         const x = TERM_PAD_L + seg.col * this.cellW;
         // inverse：交换前景/背景。默认色互换规则对齐 meatshell vt_span_colors：
         // 文字 = 原bg（默认→term-bg 深色），底色 = 原fg（默认→term-fg 亮色）
         const effFg = seg.inverse ? (seg.bg.length > 0 ? seg.bg : COL_BG)
-          : (seg.fg.length > 0 ? seg.fg : COL_TERM_FG);
-        const effBg = seg.inverse ? (seg.fg.length > 0 ? seg.fg : COL_TERM_FG) : seg.bg;
+          : (seg.fg.length > 0 ? seg.fg : termFgColor());
+        const effBg = seg.inverse ? (seg.fg.length > 0 ? seg.fg : termFgColor()) : seg.bg;
         if (effBg.length > 0) {
           ctx.fillStyle = effBg;
           ctx.fillRect(x, y, Math.max(1, seg.cells) * this.cellW, this.cellH);
         }
-        ctx.fillStyle = effFg;
         ctx.font = (seg.bold || this.termBoldNormal ? 'bold ' : '') + this.termFontPx + 'px monospace';
+        // 文本高亮：seg 字符范围与匹配区间求交，命中段用规则色绘制
+        const segStart = seg.col;
+        const segEnd = segStart + seg.text.length;
+        if (rowHl.length > 0 && segEnd > segStart) {
+          const chunks: HlSpan[] = [];
+          for (const h of rowHl) {
+            const s = Math.max(h.s, segStart);
+            const e = Math.min(h.e, segEnd);
+            if (e > s) {
+              chunks.push({ s: s, e: e, color: h.color });
+            }
+          }
+          if (chunks.length > 0) {
+            chunks.sort((a: HlSpan, b: HlSpan): number => a.s - b.s);
+            let cursor = segStart;
+            for (const c of chunks) {
+              if (c.s > cursor) {
+                ctx.fillStyle = effFg;
+                ctx.fillText(seg.text.substring(cursor - segStart, c.s - segStart),
+                  TERM_PAD_L + cursor * this.cellW, y + this.cellH / 2 - 1);
+              }
+              ctx.fillStyle = c.color;
+              ctx.fillText(seg.text.substring(c.s - segStart, c.e - segStart),
+                TERM_PAD_L + c.s * this.cellW, y + this.cellH / 2 - 1);
+              cursor = c.e;
+            }
+            if (cursor < segEnd) {
+              ctx.fillStyle = effFg;
+              ctx.fillText(seg.text.substring(cursor - segStart),
+                TERM_PAD_L + cursor * this.cellW, y + this.cellH / 2 - 1);
+            }
+            continue;
+          }
+        }
+        ctx.fillStyle = effFg;
         ctx.fillText(seg.text, x, y + this.cellH / 2 - 1);
       }
     }
@@ -3048,7 +3365,8 @@ struct Index {
       }
       .width(380)
       .padding(16)
-      .backgroundColor(COL_PANEL)
+      .backgroundColor(this.panelBlur(COL_PANEL))
+      .backdropBlur(24)
       .borderRadius(RADIUS_LG)
       .border({ width: 1, color: T_BORDER_STRONG })
       .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
@@ -3263,6 +3581,32 @@ struct Index {
     }
   }
 
+  // 保存高亮规则并重算当前帧
+  private saveHighlightRules(): void {
+    if (!this.uiPrefStore) {
+      return;
+    }
+    try {
+      this.uiPrefStore.putSync('highlightRules', JSON.stringify(this.highlightRules));
+      this.uiPrefStore.flush();
+    } catch (e) {
+    }
+    this.recomputeHl();
+  }
+
+  // 对当前帧逐行计算高亮区间（规则启用数 > 0 时才跑正则）
+  private recomputeHl(): void {
+    this.hlCache = [];
+    if (this.highlightRules.length === 0) {
+      return;
+    }
+    const lines = this.frame.lines;
+    for (let r = 0; r < lines.length; r++) {
+      this.hlCache.push(lines[r].length > 0 ? computeHighlights(lines[r], this.highlightRules) : []);
+    }
+    this.draw();
+  }
+
   // ── 滚轮回看 ───────────────────────────────────────────────────────────
   // 按像素滚动：dyPx>0 向下（向实时屏），<0 向上（向历史）
   // 本地设置回看视口（无远端往返，即时重绘）
@@ -3275,6 +3619,17 @@ struct Index {
     }
     this.frame.viewOffset = target;
     this.draw();
+  }
+
+  // 色相滑块 → 颜色（固定 S/L，拖动选色相）
+  private hslToHex(h: number, s: number, l: number): string {
+    const a = s * Math.min(l, 1 - l);
+    const f = (n: number): number => {
+      const k = (n + h / 30) % 12;
+      return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+    };
+    return '#' + [f(0), f(8), f(4)].map((x: number): string =>
+      Math.round(x).toString(16).padStart(2, '0')).join('');
   }
 
   // 滚动条拖动/点击跳转：触点 y → 视口 offset（几何与 draw 的滚动条一致：
@@ -3855,26 +4210,29 @@ struct Index {
         .backgroundColor(COL_ACCENT)
         .fontColor(Color.White)
         .margin({ left: 2 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
         .onClick((): void => {
           this.uploadAction();
         })
       Button('记录')
         .height(28)
         .fontSize(FS_SM)
-        .backgroundColor(COL_PANEL)
+        .backgroundColor(T_BTN_SECONDARY)
         .fontColor(COL_FG)
         .border({ width: 1, color: COL_BORDER })
         .margin({ left: 4 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
         .onClick((): void => {
           this.openTransfers();
         })
       Button('刷新')
         .height(28)
         .fontSize(FS_SM)
-        .backgroundColor(COL_PANEL)
+        .backgroundColor(T_BTN_SECONDARY)
         .fontColor(COL_FG)
         .border({ width: 1, color: COL_BORDER })
         .margin({ left: 4 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
         .onClick((): void => {
           this.sftpList();
         })
@@ -4829,7 +5187,7 @@ struct Index {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('#00000080')
+        .backgroundColor('#000000E6')
         .onClick((): void => {
           this.showUIPrefs = false;
         })
@@ -5388,10 +5746,182 @@ struct Index {
                 }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
+
+                Column() {
+                  Text('配色方案')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('终端 ANSI 16 色与默认前景色；终端背景仍由壁纸/遮罩控制。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  Column({ space: 6 }) {
+                    ForEach(TERM_THEMES, (t: TermTheme): void => {
+                      Row({ space: 8 }) {
+                        // 色板预览：主题 16 色前 8 色
+                        Row({ space: 2 }) {
+                          ForEach(t.ansi16.slice(0, 8), (c: string): void => {
+                            Row().width(8).height(20).backgroundColor(c)
+                          }, (c: string): string => c)
+                        }
+                        .borderRadius(4)
+                        .clip(true)
+                        Text(t.name)
+                          .fontSize(FS_SM)
+                          .fontColor(this.termThemeKey === t.key ? COL_FG : T_TEXT_SECONDARY)
+                          .layoutWeight(1)
+                        if (this.termThemeKey === t.key) {
+                          Text('✓')
+                            .fontSize(FS_SM)
+                            .fontColor(COL_ACCENT)
+                        }
+                      }
+                      .width('100%')
+                      .height(34)
+                      .padding({ left: 10, right: 10 })
+                      .borderRadius(RADIUS_SM)
+                      .border({ width: 1, color: this.termThemeKey === t.key ? COL_ACCENT : T_BORDER_STRONG })
+                      .backgroundColor(this.termThemeKey === t.key ? '#4a90e233' : Color.Transparent)
+                      .alignItems(VerticalAlign.Center)
+                      .onClick((): void => {
+                        this.termThemeKey = t.key;
+                        setTermThemeByKey(t.key);
+                        this.saveTermPrefs();
+                        this.draw();
+                      })
+                    }, (t: TermTheme): string => t.key)
+                  }
+                  .width('100%')
+                  .margin({ top: 6 })
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+
+                Column() {
+                  Text('命令完成通知')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('应用切到后台后，命令输出停止时发送系统通知提醒你回来。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  Row() {
+                    Text('后台执行完成时通知我')
+                      .fontSize(FS_SM)
+                      .fontColor(T_TEXT_SECONDARY)
+                      .layoutWeight(1)
+                    Toggle({ type: ToggleType.Switch, isOn: this.notifyOnDone })
+                      .selectedColor(COL_ACCENT)
+                      .onChange((isOn: boolean): void => {
+                        this.notifyOnDone = isOn;
+                        this.saveTermPrefs();
+                      })
+                  }
+                  .width('100%')
+                  .margin({ top: 6 })
+                  .alignItems(VerticalAlign.Center)
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
               }
               .width('100%')
                 .alignItems(HorizontalAlign.Start)
             } else if (this.uiPrefSel === 4) {
+              // 文本高亮分类：预设规则 + 自定义规则
+              Column({ space: 18 }) {
+                Text('文本高亮')
+                  .fontSize(FS_MD)
+                  .fontColor(COL_FG)
+                Text('按规则自动为终端文本着色（IP、日志级别、时间戳等），规则随偏好保存。')
+                  .fontSize(FS_XS)
+                  .fontColor(COL_FG_DIM)
+                  .margin({ top: 3 })
+
+                Column() {
+                  Row() {
+                    Text('预设规则')
+                      .fontSize(FS_MD)
+                      .fontColor(COL_FG)
+                      .layoutWeight(1)
+                    Text('一键全关')
+                      .fontSize(FS_SM)
+                      .fontColor(COL_ACCENT)
+                      .onClick((): void => {
+                        this.highlightRules = this.highlightRules.map((r: HighlightRule): HighlightRule =>
+                          r.builtin ? { id: r.id, name: r.name, pattern: r.pattern, color: r.color,
+                            ignoreCase: r.ignoreCase, enabled: false, builtin: true } : r);
+                        this.saveHighlightRules();
+                      })
+                  }
+                  .width('100%')
+                  Text('覆盖 IP、URL、日志等级、时间和路径')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .width('100%')
+                    .margin({ top: 2 })
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+
+                Column({ space: 8 }) {
+                  ForEach(this.highlightRules.filter((r: HighlightRule): boolean => r.builtin),
+                    (r: HighlightRule): void => {
+                      this.hlRuleCard(r)
+                    }, (r: HighlightRule): string => r.id + r.enabled.toString())
+                }
+                .width('100%')
+
+                Row() {
+                  Text('自定义规则')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                    .layoutWeight(1)
+                  Text('一键全开')
+                    .fontSize(FS_SM)
+                    .fontColor(COL_ACCENT)
+                    .onClick((): void => {
+                      this.highlightRules = this.highlightRules.map((r: HighlightRule): HighlightRule =>
+                        !r.builtin ? { id: r.id, name: r.name, pattern: r.pattern, color: r.color,
+                          ignoreCase: r.ignoreCase, enabled: true, builtin: false } : r);
+                      this.saveHighlightRules();
+                    })
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+
+                Column() {
+                  Row({ space: 6 }) {
+                    SymbolGlyph($r('sys.symbol.plus_circle'))
+                      .fontSize(18)
+                      .fontColor([T_TEXT_SECONDARY])
+                    Text('添加规则')
+                      .fontSize(FS_SM)
+                      .fontColor(T_TEXT_SECONDARY)
+                  }
+                  .width('100%')
+                  .height(44)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(RADIUS_SM)
+                  .border({ width: 1, color: T_BORDER_STRONG })
+                  .onClick((): void => {
+                    this.hlEditId = '';
+                    this.hlName = '';
+                    this.hlPattern = '';
+                    this.hlColor = '#FF5555';
+                    this.hlIgnoreCase = true;
+                    this.showHlDialog = true;
+                  })
+                  ForEach(this.highlightRules.filter((r: HighlightRule): boolean => !r.builtin),
+                    (r: HighlightRule): void => {
+                      this.hlRuleCard(r)
+                    }, (r: HighlightRule): string => r.id + r.enabled.toString())
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+            } else if (this.uiPrefSel === 5) {
               // 快捷键分类（原独立弹窗内容并入设置页）
               Scroll() {
                 Column() {
@@ -5413,7 +5943,7 @@ struct Index {
               .layoutWeight(1)
               .width('100%')
               .scrollBar(BarState.Auto)
-            } else if (this.uiPrefSel === 5) {
+            } else if (this.uiPrefSel === 6) {
               // 侧栏分类：快速连接 / 运行状态 / 文件系统的显示与隐藏
               Column({ space: 18 }) {
                 Column() {
@@ -5496,14 +6026,14 @@ struct Index {
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
-            } else if (this.uiPrefSel === 7) {
+            } else if (this.uiPrefSel === 8) {
               // 下载分类：内容与文件模块传输记录一致
               Column() {
                 this.transferHistoryBody()
               }
               .layoutWeight(1)
               .width('100%')
-            } else if (this.uiPrefSel === 8) {
+            } else if (this.uiPrefSel === 9) {
               // 关于分类：内容与关于弹窗一致
               Scroll() {
                 Column() {
@@ -5598,7 +6128,7 @@ struct Index {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('#00000080')
+        .backgroundColor('#000000E6')
         .onClick((): void => {
           this.showAbout = false;
         })
@@ -5810,6 +6340,395 @@ struct Index {
     .alignItems(VerticalAlign.Center)
   }
 
+  // 高亮规则卡片：名称 + 色点 | 正则 | 开关 | （自定义）删除
+  @Builder
+  hlRuleCard(r: HighlightRule) {
+    Row() {
+      Circle({ width: 8, height: 8 })
+        .fill(r.color)
+        .margin({ right: 8 })
+      Column() {
+        Row({ space: 6 }) {
+          Text(r.name)
+            .fontSize(FS_SM)
+            .fontColor(COL_FG)
+          if (r.ignoreCase) {
+            Text('忽略大小写')
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+          }
+        }
+        .alignItems(VerticalAlign.Center)
+        Text(r.pattern)
+          .fontSize(FS_XS)
+          .fontColor(COL_FG_DIM)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .margin({ top: 2 })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      .onClick((): void => {
+        // 点击卡片：编辑该规则（预设也可改色/正则）
+        this.hlEditId = r.id;
+        this.hlName = r.name;
+        this.hlPattern = r.pattern;
+        this.hlColor = r.color;
+        this.hlIgnoreCase = r.ignoreCase;
+        this.showHlDialog = true;
+      })
+      Toggle({ type: ToggleType.Switch, isOn: r.enabled })
+        .selectedColor(COL_ACCENT)
+        .onChange((isOn: boolean): void => {
+          this.highlightRules = this.highlightRules.map((x: HighlightRule): HighlightRule =>
+            x.id === r.id ? { id: x.id, name: x.name, pattern: x.pattern, color: x.color,
+              ignoreCase: x.ignoreCase, enabled: isOn, builtin: x.builtin } : x);
+          this.saveHighlightRules();
+        })
+      if (!r.builtin) {
+        Text('✕')
+          .fontSize(13)
+          .fontColor(COL_FG_DIM)
+          .width(24)
+          .height(28)
+          .textAlign(TextAlign.Center)
+          .onClick((): void => {
+            this.highlightRules = this.highlightRules.filter((x: HighlightRule): boolean => x.id !== r.id);
+            this.saveHighlightRules();
+          })
+      }
+    }
+    .width('100%')
+    .padding({ top: 10, bottom: 10, left: 12, right: 8 })
+    .borderRadius(RADIUS_SM)
+    .backgroundColor('#26FFFFFF')
+    .alignItems(VerticalAlign.Center)
+  }
+
+  // 高亮规则编辑弹窗（新增/编辑）
+  @Builder
+  hlRuleDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#000000E6')
+        .onClick((): void => {
+          this.showHlDialog = false;
+        })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
+      Column({ space: 12 }) {
+        Row() {
+          Text(this.hlEditId.length > 0 ? '编辑高亮规则' : '添加高亮规则')
+            .fontSize(FS_MD)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_FG)
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(14)
+            .fontColor([COL_FG_DIM])
+            .width(24)
+            .height(24)
+            .onClick((): void => {
+              this.showHlDialog = false;
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Column() {
+          Text('规则名称')
+            .fontSize(FS_SM)
+            .fontColor(T_TEXT_SECONDARY)
+            .width('100%')
+          TextInput({ text: this.hlName, placeholder: '例如：业务错误码' })
+            .height(34)
+            .borderRadius(RADIUS_SM)
+            .backgroundColor('#33FFFFFF')
+            .fontColor(COL_FG)
+            .placeholderColor(COL_FG_DIM)
+            .margin({ top: 4 })
+            .onChange((v: string): void => {
+              this.hlName = v;
+            })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
+        Column() {
+          Text('正则表达式')
+            .fontSize(FS_SM)
+            .fontColor(T_TEXT_SECONDARY)
+            .width('100%')
+          TextInput({ text: this.hlPattern, placeholder: '例如：\\bERROR\\b' })
+            .height(34)
+            .borderRadius(RADIUS_SM)
+            .backgroundColor('#33FFFFFF')
+            .fontColor(COL_FG)
+            .placeholderColor(COL_FG_DIM)
+            .margin({ top: 4 })
+            .onChange((v: string): void => {
+              this.hlPattern = v;
+            })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
+        Row() {
+          Text('高亮颜色')
+            .fontSize(FS_SM)
+            .fontColor(T_TEXT_SECONDARY)
+            .layoutWeight(1)
+          Row({ space: 6 }) {
+            Row()
+              .width(20)
+              .height(20)
+              .borderRadius(4)
+              .backgroundColor(this.hlColor)
+              .border({ width: 1, color: T_BORDER_STRONG })
+              .onClick((): void => {
+                this.showHlPicker = !this.showHlPicker;
+              })
+            TextInput({ text: this.hlColor })
+              .width(90)
+              .height(30)
+              .borderRadius(RADIUS_SM)
+              .backgroundColor('#33FFFFFF')
+              .fontColor(COL_FG)
+              .onChange((v: string): void => {
+                const v2 = v.startsWith('#') ? v : '#' + v;
+                if (/^#[0-9a-fA-F]{6}$/.test(v2)) {
+                  this.hlColor = v2;
+                }
+              })
+          }
+          .alignItems(VerticalAlign.Center)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        // 颜色选择器（点击色块展开）：预设色板 + 色相滑块 + Hex 输入
+        if (this.showHlPicker) {
+          Column({ space: 8 }) {
+            Text('系统预设颜色')
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .width('100%')
+            Grid() {
+              ForEach(this.hlPresets, (c: string): void => {
+                GridItem() {
+                  Row()
+                    .height(22)
+                    .borderRadius(4)
+                    .backgroundColor(c)
+                    .border({ width: this.hlColor === c ? 2 : 0.5,
+                      color: this.hlColor === c ? Color.White : '#4a4e59' })
+                    .onClick((): void => {
+                      this.hlColor = c;
+                    })
+                }
+              }, (c: string): string => c)
+            }
+            .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr 1fr 1fr')
+            .columnsGap(6)
+            .rowsGap(6)
+            .height(96)
+
+            Row({ space: 8 }) {
+              Text('色相')
+                .fontSize(FS_XS)
+                .fontColor(COL_FG_DIM)
+                .width(30)
+              Slider({ value: this.hlHue, min: 0, max: 360, step: 1 })
+                .layoutWeight(1)
+                .trackColor('#30333c')
+                .selectedColor(Color.Transparent)
+                .blockColor(Color.White)
+                .linearGradient({
+                  angle: 90,
+                  colors: [['#FF0000', 0], ['#FFFF00', 0.17], ['#00FF00', 0.33], ['#00FFFF', 0.5],
+                    ['#0000FF', 0.67], ['#FF00FF', 0.83], ['#FF0000', 1]]
+                })
+                .onChange((v: number): void => {
+                  this.hlColor = this.hslToHex(v, 0.72, 0.55);
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          }
+          .width('100%')
+          .padding(10)
+          .borderRadius(RADIUS_SM)
+          .backgroundColor('#26262B')
+          .border({ width: 1, color: T_BORDER_STRONG })
+        }
+
+        Row() {
+          Text('忽略大小写')
+            .fontSize(FS_SM)
+            .fontColor(T_TEXT_SECONDARY)
+            .layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.hlIgnoreCase })
+            .selectedColor(COL_ACCENT)
+            .onChange((isOn: boolean): void => {
+              this.hlIgnoreCase = isOn;
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Row({ space: 10 }) {
+          Button('取消')
+            .layoutWeight(1)
+            .height(34)
+            .fontSize(FS_SM)
+            .backgroundColor(T_BTN_SECONDARY)
+            .fontColor(COL_FG)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
+            .onClick((): void => {
+              this.showHlDialog = false;
+            })
+          Button('确定')
+            .layoutWeight(1)
+            .height(34)
+            .fontSize(FS_SM)
+            .backgroundColor(COL_ACCENT)
+            .fontColor(Color.White)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
+            .onClick((): void => {
+              this.saveHlDialog();
+            })
+        }
+        .width('100%')
+        .margin({ top: 4 })
+      }
+      .width(400)
+      .constraintSize({ maxWidth: '92%' })
+      .padding(16)
+      .backgroundColor(this.panelBlur(COL_PANEL))
+      .backdropBlur(24)
+      .borderRadius(RADIUS_LG)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 230, curve: Curve.Friction }))
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // 确定保存高亮规则（新增或更新）
+  saveHlDialog(): void {
+    if (this.hlPattern.trim().length === 0) {
+      promptAction.showToast({ message: '请输入正则表达式' });
+      return;
+    }
+    try {
+      // 校验正则合法性
+      new RegExp(this.hlPattern, this.hlIgnoreCase ? 'i' : '');
+    } catch (e) {
+      promptAction.showToast({ message: '正则表达式无效' });
+      return;
+    }
+    const name = this.hlName.trim().length > 0 ? this.hlName.trim() : this.hlPattern;
+    if (this.hlEditId.length > 0) {
+      this.highlightRules = this.highlightRules.map((x: HighlightRule): HighlightRule =>
+        x.id === this.hlEditId ? { id: x.id, name: name, pattern: this.hlPattern,
+          color: this.hlColor, ignoreCase: this.hlIgnoreCase, enabled: true, builtin: x.builtin } : x);
+    } else {
+      this.highlightRules = this.highlightRules.concat({ id: 'hl-' + Date.now().toString(),
+        name: name, pattern: this.hlPattern, color: this.hlColor,
+        ignoreCase: this.hlIgnoreCase, enabled: true, builtin: false });
+    }
+    this.showHlDialog = false;
+    this.saveHighlightRules();
+  }
+
+  // 连接状态弹窗：连接中（Spinner 动画 + 取消）/ 连接失败（错误信息 + 确定）
+  @Builder
+  connectingDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#000000E6')
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
+      Column({ space: 14 }) {
+        if (this.showConnecting) {
+          LoadingProgress()
+            .width(52)
+            .height(52)
+            .color(T_ACCENT)
+          Text('正在连接 ' + this.connectingName)
+            .fontSize(FS_MD)
+            .fontColor(COL_FG)
+          Text('最长等待 20 秒，超时将提示失败')
+            .fontSize(FS_XS)
+            .fontColor(COL_FG_DIM)
+          Button('取消连接')
+            .height(32)
+            .fontSize(FS_SM)
+            .backgroundColor(T_BTN_SECONDARY)
+            .fontColor(COL_FG)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+            .onClick((): void => {
+              testNapi.disconnect(this.activeTab.sessionId);
+              this.showConnecting = false;
+              if (this.activeTab.kind === 'terminal') {
+                this.activeTab.status = '已取消';
+                this.status = '已取消';
+              }
+              this.tabs = this.tabs.slice();
+            })
+        } else {
+          Text('✕')
+            .fontSize(26)
+            .fontColor(T_DANGER)
+            .width(52)
+            .height(52)
+            .textAlign(TextAlign.Center)
+            .borderRadius(26)
+            .backgroundColor('#33FF5555')
+          Text('连接失败')
+            .fontSize(FS_MD)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_FG)
+          Text(this.connectFailMsg)
+            .fontSize(FS_SM)
+            .fontColor(T_TEXT_SECONDARY)
+            .maxLines(3)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+            .textAlign(TextAlign.Center)
+          Button('确定')
+            .width(120)
+            .height(34)
+            .fontSize(FS_SM)
+            .backgroundColor(T_BTN_SECONDARY)
+            .fontColor(COL_FG)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+            .onClick((): void => {
+              this.showConnectFail = false;
+            })
+        }
+      }
+      .width(340)
+      .constraintSize({ maxWidth: '90%' })
+      .padding(20)
+      .backgroundColor(this.panelBlur(COL_PANEL))
+      .backdropBlur(24)
+      .borderRadius(RADIUS_LG)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .transition(TransitionEffect.scale({ x: 0.92, y: 0.92 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 230, curve: Curve.Friction }))
+      .alignItems(HorizontalAlign.Center)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
   // 传输管理弹窗（对齐原版：下载/上传时自动弹出，当前任务进度 + 网速 + 记录）
   @Builder
   transferManagerDialog() {
@@ -5817,7 +6736,7 @@ struct Index {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('#00000080')
+        .backgroundColor('#000000E6')
         .onClick((): void => {
           this.showTransferManager = false; // 仅关闭弹窗，传输继续
         })
@@ -5867,9 +6786,10 @@ struct Index {
               Button('取消')
                 .height(24)
                 .fontSize(FS_XS)
-                .backgroundColor(COL_PANEL)
+                .backgroundColor(T_BTN_SECONDARY)
                 .fontColor(COL_RED)
                 .border({ width: 1, color: COL_BORDER })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                 .onClick((): void => {
                   this.cancelDownload();
                 })
@@ -5909,9 +6829,10 @@ struct Index {
               Button('取消')
                 .height(24)
                 .fontSize(FS_XS)
-                .backgroundColor(COL_PANEL)
+                .backgroundColor(T_BTN_SECONDARY)
                 .fontColor(COL_RED)
                 .border({ width: 1, color: COL_BORDER })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                 .onClick((): void => {
                   this.cancelUpload();
                 })
@@ -6022,9 +6943,10 @@ struct Index {
             this.tmOffY = this.tmDragStart[1] + e.offsetY;
           }))
 
-        // 内联添加表单：名称（可选）+ 命令（必填）
+        // 内联表单：新增 / 编辑（点条目 ✎ 进入编辑）
         Column({ space: 6 }) {
-          TextInput({ text: this.snippetName, placeholder: '名称（可选，留空取命令前缀）' })
+          TextInput({ text: this.snippetName,
+            placeholder: (this.snippetEditId.length > 0 ? '编辑中：' : '') + '名称（可选，留空取命令前缀）' })
             .height(34)
             .borderRadius(RADIUS_SM)
             .backgroundColor('#33FFFFFF')
@@ -6044,17 +6966,70 @@ struct Index {
               this.snippetCmd = v;
             })
             .onSubmit((): void => {
-              this.addSnippet();
+              if (this.snippetEditId.length > 0) {
+                this.updateSnippetEdit();
+              } else {
+                this.addSnippet();
+              }
             })
-          Button('保存片段')
-            .width('100%')
+          Row({ space: 6 }) {
+            Button(this.snippetEditId.length > 0 ? '保存修改' : '保存片段')
+              .layoutWeight(1)
+              .height(30)
+              .fontSize(FS_SM)
+              .backgroundColor(COL_ACCENT)
+              .fontColor(Color.White)
+              .onClick((): void => {
+                if (this.snippetEditId.length > 0) {
+                  this.updateSnippetEdit();
+                } else {
+                  this.addSnippet();
+                }
+              })
+            if (this.snippetEditId.length > 0) {
+              Button('取消')
+                .height(30)
+                .fontSize(FS_SM)
+                .backgroundColor(T_BTN_SECONDARY)
+                .fontColor(COL_FG)
+                .border({ width: 1, color: COL_BORDER })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .onClick((): void => {
+                  this.snippetEditId = '';
+                  this.snippetName = '';
+                  this.snippetCmd = '';
+                })
+            }
+            // 导出/导入（图标对齐快速连接的导出/导入连接）
+            Button() {
+              SymbolGlyph($r('sys.symbol.upload'))
+                .fontSize(14)
+                .fontColor([COL_FG])
+            }
             .height(30)
-            .fontSize(FS_SM)
-            .backgroundColor(COL_ACCENT)
-            .fontColor(Color.White)
+            .width(40)
+            .backgroundColor(T_BTN_SECONDARY)
+            .border({ width: 1, color: COL_BORDER })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick((): void => {
-              this.addSnippet();
+              this.exportSnippets();
             })
+            Button() {
+              SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
+                .fontSize(14)
+                .fontColor([COL_FG])
+            }
+            .height(30)
+            .width(40)
+            .backgroundColor(T_BTN_SECONDARY)
+            .border({ width: 1, color: COL_BORDER })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+            .onClick((): void => {
+              this.importSnippets();
+            })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
         }
         .width('100%')
         .padding({ left: 12, right: 12, top: 10 })
@@ -6091,6 +7066,36 @@ struct Index {
                   .onClick((): void => {
                     this.sendSnippet(s.command);
                   })
+                  // 编辑（✎ 填充表单）+ 上下排序（▲▼）
+                  Text('✎')
+                    .fontSize(13)
+                    .fontColor(COL_FG_DIM)
+                    .width(26)
+                    .height(28)
+                    .textAlign(TextAlign.Center)
+                    .onClick((): void => {
+                      this.editSnippet(s.id);
+                    })
+                  Column({ space: 2 }) {
+                    Text('▲')
+                      .fontSize(9)
+                      .fontColor(COL_FG_DIM)
+                      .width(18)
+                      .height(13)
+                      .textAlign(TextAlign.Center)
+                      .onClick((): void => {
+                        this.moveSnippet(s.id, -1);
+                      })
+                    Text('▼')
+                      .fontSize(9)
+                      .fontColor(COL_FG_DIM)
+                      .width(18)
+                      .height(13)
+                      .textAlign(TextAlign.Center)
+                      .onClick((): void => {
+                        this.moveSnippet(s.id, 1);
+                      })
+                  }
                   SymbolGlyph($r('sys.symbol.xmark'))
                     .fontSize(12)
                     .fontColor([COL_FG_DIM])
@@ -6140,9 +7145,10 @@ struct Index {
       Button('清空')
         .height(26)
         .fontSize(FS_XS)
-        .backgroundColor(COL_PANEL)
+        .backgroundColor(T_BTN_SECONDARY)
         .fontColor(COL_RED)
         .border({ width: 1, color: COL_BORDER })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
         .onClick((): void => {
           this.clearTransfers();
         })
@@ -6414,7 +7420,7 @@ struct Index {
       }, (r: string[]): string => 'ov|' + r[0])
     }
     .width('100%')
-    .backgroundColor(COL_PANEL)
+    .backgroundColor(Color.Transparent)
     .borderRadius(RADIUS_SM)
     .border({ width: 1, color: COL_BORDER })
     .clip(true)
@@ -6431,7 +7437,7 @@ struct Index {
     }
     .width('100%')
     .margin({ top: 10 })
-    .backgroundColor(COL_PANEL)
+    .backgroundColor(Color.Transparent)
     .borderRadius(RADIUS_SM)
     .border({ width: 1, color: COL_BORDER })
     .clip(true)
@@ -6456,7 +7462,7 @@ struct Index {
     }
     .width('100%')
     .margin({ top: 10 })
-    .backgroundColor(COL_PANEL)
+    .backgroundColor(Color.Transparent)
     .borderRadius(RADIUS_SM)
     .border({ width: 1, color: COL_BORDER })
     .clip(true)
@@ -6479,7 +7485,7 @@ struct Index {
     }
     .width('100%')
     .margin({ top: 10 })
-    .backgroundColor(COL_PANEL)
+    .backgroundColor(Color.Transparent)
     .borderRadius(RADIUS_SM)
     .border({ width: 1, color: COL_BORDER })
     .clip(true)
@@ -6507,7 +7513,7 @@ struct Index {
         }
       }
       .layoutWeight(1)
-      .backgroundColor(COL_PANEL)
+      .backgroundColor(Color.Transparent)
       .borderRadius(RADIUS_SM)
       .border({ width: 1, color: COL_BORDER })
       .clip(true)
@@ -6520,7 +7526,7 @@ struct Index {
       }
       .layoutWeight(1)
       .margin({ left: 10 })
-      .backgroundColor(COL_PANEL)
+      .backgroundColor(Color.Transparent)
       .borderRadius(RADIUS_SM)
       .border({ width: 1, color: COL_BORDER })
       .clip(true)
@@ -6549,7 +7555,7 @@ struct Index {
     }
     .width('100%')
     .margin({ top: 10 })
-    .backgroundColor(COL_PANEL)
+    .backgroundColor(Color.Transparent)
     .borderRadius(RADIUS_SM)
     .border({ width: 1, color: COL_BORDER })
     .clip(true)
@@ -6574,7 +7580,7 @@ struct Index {
     }
     .width('100%')
     .margin({ top: 10 })
-    .backgroundColor(COL_PANEL)
+    .backgroundColor(Color.Transparent)
     .borderRadius(RADIUS_SM)
     .border({ width: 1, color: COL_BORDER })
     .clip(true)
@@ -6767,7 +7773,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#00000080')
+    .backgroundColor('#000000E6')
   }
 
   // 终端长按菜单（对齐 meatshell 右键菜单的 粘贴/复制 项）
@@ -6871,7 +7877,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#00000080')
+    .backgroundColor('#000000E6')
   }
 
   // 标签长按/右键上下文菜单覆盖层
@@ -7327,8 +8333,14 @@ struct Index {
       if (this.showTransferManager) {
         this.transferManagerDialog()
       }
+      if (this.showConnecting || this.showConnectFail) {
+        this.connectingDialog()
+      }
       if (this.showSnippets) {
         this.snippetsDialog()
+      }
+      if (this.showHlDialog) {
+        this.hlRuleDialog()
       }
     }
     .width('100%')

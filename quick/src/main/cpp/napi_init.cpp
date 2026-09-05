@@ -31,6 +31,7 @@ extern "C" {
     int32_t meat_ssh_monitor_query(uint64_t session_id);
     int32_t meat_ssh_sysinfo_query(uint64_t session_id);
     int32_t meat_ssh_proc_query(uint64_t session_id);
+    int32_t meat_ssh_probe_hosts(const char* list);
 
     // SFTP
     int32_t meat_sftp_list(uint64_t session_id, const char* path);
@@ -292,6 +293,21 @@ static napi_value ProcQuery(napi_env env, napi_callback_info info) {
     napi_value result;
     napi_create_int32(env, rc, &result);
     return result;
+}
+
+// ArkTS: probeHosts(list) — 主机在线探测（"host:port,..."，逐条 EVT_PROBE 回报）
+static napi_value ProbeHosts(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+    size_t len = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &len);
+    std::string list(len, '\0');
+    napi_get_value_string_utf8(env, args[0], &list[0], len + 1, &len);
+
+    meat_ssh_probe_hosts(list.c_str());
+    return nullptr;
 }
 
 // ── SFTP ────────────────────────────────────────────────────────────────────
@@ -598,6 +614,7 @@ static napi_value Init(napi_env env, napi_value exports)
         { "monitorQuery", nullptr, MonitorQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sysinfoQuery", nullptr, SysinfoQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "procQuery", nullptr, ProcQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "probeHosts", nullptr, ProbeHosts, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpList", nullptr, SftpList, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpMkdir", nullptr, SftpMkdir, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpRm", nullptr, SftpRm, nullptr, nullptr, nullptr, napi_default, nullptr },

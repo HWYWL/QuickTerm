@@ -7,7 +7,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { Session } from '../model/Session';
 import { WelcomeRow } from '../model/Types';
 import { T_BG_ROOT, T_BG_PANEL, T_BG_ELEVATED, T_BG_HOVER, T_BORDER_SUBTLE, T_BORDER_STRONG,
-  T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DELETE_RED,
+  T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DELETE_RED, T_SUCCESS, T_DANGER,
   FS_XS, FS_SM, FS_MD, FS_LG, RADIUS_SM, RADIUS_MD } from '../model/Theme';
 
 const ROW_H: number = 36;
@@ -136,14 +136,15 @@ export struct WelcomeView {
   }
 
   groupLabel(g: string): string {
-    return g === '' ? 'default' : g;
+    return (g === '' || g === 'default') ? '默认' : g;
   }
 
   rowKey(r: WelcomeRow): string {
     if (r.isHeader) {
       return '#hdr#' + r.group;
     }
-    return r.session ? r.session.id : '';
+    // 键含在线状态：探测更新后（online 变化）行组件重建，红绿点即时刷新
+    return r.session ? r.session.id + '#' + r.session.online.toString() : '';
   }
 
   // ── 上下文菜单项 ────────────────────────────────────────────────────────
@@ -452,6 +453,7 @@ export struct WelcomeView {
                     this.sessionLine(row)
                   }
                 }, (row: WelcomeRow): string => this.rowKey(row))
+                // HDC Shell 固定条目：本机 shell，不可删除
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
@@ -504,7 +506,7 @@ export struct WelcomeView {
       SymbolGlyph($r('sys.symbol.folder'))
         .fontSize(FS_SM)
         .fontColor(['#e2c08d'])
-      Text(row.group)
+      Text(this.groupLabel(row.group))
         .fontSize(FS_XS)
         .fontWeight(FontWeight.Bold)
         .fontColor(T_TEXT_MUTED)
@@ -542,10 +544,19 @@ export struct WelcomeView {
   @Builder
   sessionLine(row: WelcomeRow) {
     Row() {
-      // 彩色主机图标（多色分层渲染，无气泡底）
-      SymbolGlyph($r('sys.symbol.computer_host_fill'))
-        .fontSize(18)
-        .fontColor(['#0a84ff', '#34c759', '#ff9f0a'])
+      // 彩色主机图标 + 在线状态点（绿=在线 红=离线 灰=探测中/未知）
+      Stack() {
+        SymbolGlyph($r('sys.symbol.computer_host_fill'))
+          .fontSize(18)
+          .fontColor(['#0a84ff', '#34c759', '#ff9f0a'])
+        if (row.session && row.session.online >= 0) {
+          Circle({ width: 8, height: 8 })
+            .fill(row.session.online === 1 ? T_SUCCESS : T_DANGER)
+            .position({ x: 15, y: -4 })
+        }
+      }
+      .width(20)
+      .height(20)
 
       if (this.compact) {
         // 侧栏模式：双行（名称 / user@host:port），对应桌面版 SessionRow compact
