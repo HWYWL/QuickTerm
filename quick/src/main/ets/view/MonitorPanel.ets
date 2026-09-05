@@ -369,7 +369,7 @@ export struct MonitorPanel {
 
       // 版本行 + 关于入口（exclamationmark_circle，颜色对齐上方系统信息图标的 accent）
       Row({ space: 5 }) {
-        Text('QuickShell v1.0')
+        Text('QuickShell v1.0.0')
           .fontSize(FS_XS)
           .fontColor(T_TEXT_MUTED)
         SymbolGlyph($r('sys.symbol.exclamationmark_circle'))

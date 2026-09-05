@@ -13,6 +13,19 @@
           "storeFile": "C:\\Users\\Administrator\\.ohos\\config\\default_QuickTerm_oRBJickK8Wis2FukE5UOCOEc5Gr0bX0zSYztGfimZrw=.p12",
           "storePassword": "0000001B6096289B38ED0B63371EE89A7816DD3BC3183E17D05AB9C545FB76EA053BB2759FE2468348D363"
         }
+      },
+      {
+        "name": "release",
+        "type": "HarmonyOS",
+        "material": {
+          "storeFile": "C:\\Users\\Administrator\\.ohos\\release\\iStore-release.p12",
+          "storePassword": "000000229D626CCB042C262099A70715876F98EE3DB89EC9FAB019149405CF31AEC50F4BDA755AA51DAD2D83077CF03E4640",
+          "keyAlias": "releasekey",
+          "keyPassword": "00000022C0873C1893DA723104CE7CC8CEA45D3426A8E28152C4A350EB7591422594EABD794DA58D5320485C0F09B5908954",
+          "signAlg": "SHA256withECDSA",
+          "profile": "C:\\Users\\Administrator\\.ohos\\release\\QuickShellRelease.p7b",
+          "certpath": "C:\\Users\\Administrator\\.ohos\\release\\Release-v1.cer"
+        }
       }
     ],
     "products": [
@@ -35,6 +48,25 @@
             ]
           }
         }
+      },
+      {
+        "name": "release",
+        "signingConfig": "release",
+        "targetSdkVersion": "6.1.1(24)",
+        "compatibleSdkVersion": "6.1.0(23)",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "nativeCompiler": "BiSheng",
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          },
+          "externalNativeOptions": {
+            "abiFilters": [
+              "arm64-v8a"
+            ]
+          }
+        }
       }
     ],
     "buildModeSet": [
@@ -54,7 +86,8 @@
         {
           "name": "default",
           "applyToProducts": [
-            "default"
+            "default",
+            "release"
           ]
         }
       ]

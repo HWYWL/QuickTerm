@@ -15,11 +15,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinHandle;
 
-use crate::ssh::{self, SessionCtx};
-
-/// 会话 ID → SftpSession（操作级互斥：同一时间一个会话只有一个 SFTP 操作）。
-static SFTP_SESSIONS: LazyLock<Mutex<HashMap<u64, Arc<SftpSession>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+use crate::ssh;
 
 /// 会话 ID → 下载取消标志（cancel 置位后 worker 读循环中止）。
 static DOWNLOADS: LazyLock<Mutex<HashMap<u64, Arc<AtomicBool>>>> =
@@ -36,26 +32,6 @@ async fn open_sftp_session(
         Some(Arc::new(sftp))
     };
     tokio::time::timeout(std::time::Duration::from_secs(8), open).await.ok()?
-}
-
-/// 从会话上下文打开（或复用）SFTP 会话。
-async fn get_sftp(
-    session_id: u64,
-    handle: &Handle<ssh::SshHandler>,
-) -> Option<Arc<SftpSession>> {
-    if let Some(s) = SFTP_SESSIONS.lock().unwrap().get(&session_id).cloned() {
-        return Some(s);
-    }
-    match open_sftp_session(handle).await {
-        Some(sftp) => {
-            SFTP_SESSIONS.lock().unwrap().insert(session_id, sftp.clone());
-            Some(sftp)
-        }
-        None => {
-            SFTP_SESSIONS.lock().unwrap().remove(&session_id);
-            None
-        }
-    }
 }
 
 /// 目录列表 → JSON：`[{"name":"..","is_dir":true,"size":4096,"mtime":123}, ...]`
@@ -492,7 +468,6 @@ pub extern "C" fn meat_sftp_upload_cancel(session_id: u64) -> i32 {
 /// 关闭 SFTP 会话（断开连接时调用）。同时终止进行中的上传（worker 收尾清理）。
 #[no_mangle]
 pub extern "C" fn meat_sftp_close(session_id: u64) -> i32 {
-    SFTP_SESSIONS.lock().unwrap().remove(&session_id);
     UPLOADS.lock().unwrap().remove(&session_id);
     0
 }

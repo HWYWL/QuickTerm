@@ -13,6 +13,7 @@ export struct TabBarView {
   onSelect: (id: string) => void = (_id: string) => {};
   onClose: (id: string) => void = (_id: string) => {};
   onSettings: () => void = () => {};
+  onSnippets: () => void = () => {};
   onContextMenu: (id: string, x: number, y: number) => void =
     (_id: string, _x: number, _y: number) => {};
   onReorder: (id: string, dir: number) => boolean = (_id: string, _dir: number): boolean => false;
@@ -135,6 +136,17 @@ export struct TabBarView {
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
+
+      // 命令片段按钮（点击弹出片段面板：发送常用命令到当前终端）
+      SymbolGlyph($r('sys.symbol.keyboard'))
+        .fontSize(17)
+        .fontColor([T_TEXT_SECONDARY])
+        .width(28)
+        .height(28)
+        .margin({ right: 4 })
+        .onClick((): void => {
+          this.onSnippets();
+        })
 
       // 设置按钮（对齐原版顶部工具栏齿轮；菜单由 Index 按本按钮窗口坐标自绘定位）
       SymbolGlyph($r('sys.symbol.gearshape'))

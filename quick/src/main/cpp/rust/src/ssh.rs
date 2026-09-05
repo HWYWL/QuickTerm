@@ -181,7 +181,7 @@ impl Handler for SshHandler {
 // ---------------------------------------------------------------------------
 
 /// 主循环的写命令。
-enum SessionCmd {
+pub(crate) enum SessionCmd {
     Write(Vec<u8>),
     Resize(u32, u32),
     /// 辅助通道查询（monitor/sysinfo/proc）：必须由主循环 task 打开，
@@ -192,7 +192,7 @@ enum SessionCmd {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum QueryKind {
+pub(crate) enum QueryKind {
     Monitor,
     Sysinfo,
     Proc,
@@ -200,7 +200,7 @@ enum QueryKind {
 
 pub struct SessionCtx {
     pub handle: Handle<SshHandler>,
-    pub cmd_tx: UnboundedSender<SessionCmd>,
+    pub(crate) cmd_tx: UnboundedSender<SessionCmd>,
     pub parser: Arc<Mutex<vt100::Parser>>,
 }
 

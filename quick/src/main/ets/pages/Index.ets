@@ -53,6 +53,13 @@ interface TransferItem {
   dir: string;    // 方向：下载 | 上传
 }
 
+// 命令片段（常用命令收藏，点击发送到当前终端执行）
+interface Snippet {
+  id: string;
+  name: string;
+  command: string;
+}
+
 // 下载开始事件负载（Rust EVT_SFTP_DL_START 的 JSON）
 interface DlStartInfo {
   name: string;
@@ -218,24 +225,14 @@ struct Index {
   // 系统剪贴板为空时用最近一次复制内容粘贴，真机上走系统剪贴板
   private lastCopied: string = '';
   // ── 滚轮回看（对齐 meatshell terminal-scroll / scrollbar）──────────────
-  private scrollPending: number = -1; // 待请求的视口 offset
-  private scrollTimer: number = -1; // 40ms 合流定时器
-  private scrollPanLast: number = 0; // 双指滑动上次 offsetY
   private scrollbarDragging: boolean = false; // 滚动条拖动中（Down 命中 track 后 Move 直接映射 offset）
-  private nativeScrolling: boolean = false; // 原生 Scroll 滚动中（抑制划选）
-  private scrollFrac: number = 0; // 轴滚动亚行残量（-1..1，双指手势用）
+  private scrollPanLast: number = 0; // 双指滑动上次 offsetY
   // 终端边界回弹（自绘弹性动画）：overscrollY 为视觉偏移（负=顶部回弹方向）
   private overscrollY: number = 0;
   private overscrollAnim: number = -1;
   private overscrollFired: boolean = false; // 本次连续超界已回弹过（滑回界内才重置）
   // 终端重绘节流：find / 等高频输出时合并同一批事件，避免每 chunk 全量重绘卡死
   private drawPending: boolean = false;
-  // 透明 Scroll 容器（终端顶层）：触摸拖动/触摸板/滚轮全向滚动，由系统处理方向
-  private termScroller: Scroller = new Scroller();
-  @State termBufferH: number = 0; // Scroll 内容高（缓冲总行高 vp）
-  private termScrollY: number = 0; // 虚拟滚动位置（vp，onDidScroll 为增量需累计）
-  private termScrollSyncing: boolean = false; // 回帧同步滚动层位置时防环
-  private lastTouchY: number = 0; // 滚动条拖拽上次 y
 
   // ── 监控轮询 / 连接测试 ────────────────────────────────────────────────
   private monitorTimer: number = -1;
@@ -261,8 +258,8 @@ struct Index {
   @State pasteConfirmText: string = '';        // 非空 = 多行粘贴确认弹窗待确认内容
   @State rendererFps: number = 0;              // 终端重绘帧率限制（0=自动，30/60 限帧省电）
   @State wallpaper: string = 'img:ms_cyan';    // 默认 MS 青 | none | color:#hex | img:ms | img:miku | img:miku_cp | img:ms_cyan | img:ms_purple | img:win | custom
-  @State wallpaperOpacity: number = 48;        // 壁纸遮罩透明度%（壁纸透过终端背景的程度）
-  @State dialogOpacity: number = 78;           // 弹窗面板不透明度%（底色 alpha，叠加背景模糊）
+  @State wallpaperOpacity: number = 90;        // 壁纸遮罩透明度%（壁纸透过终端背景的程度）
+  @State dialogOpacity: number = 30;           // 弹窗面板不透明度%（底色 alpha，叠加背景模糊）
   @State customWallpaperPath: string = '';     // 自定义壁纸（应用沙箱路径）
   @State wallpaperDominant: string = '#1b1d23'; // 壁纸平均主色（沉浸式蒙层基色）
   @State wallpaperPixelMap: image.PixelMap | null = null; // 自定义壁纸像素图（重启后异步加载）
@@ -474,6 +471,7 @@ struct Index {
       }
       // 传输记录启动即加载：设置-下载分类无需先点文件模块「记录」
       this.loadTransfers();
+      this.loadSnippets();
     }
     // 监控轮询：对已连接标签发查询（monitorQuery 完成即 flush）。
     // 5s 周期：服务器流量/CPU 等指标按此频率刷新；超时阈值 10s 防轮询卡死
@@ -521,10 +519,12 @@ struct Index {
       }
     }, 500);
     // 定期恢复终端焦点：连接后焦点偶尔被系统/组件抢走
+    // （任何含输入框的弹窗打开期间必须跳过，否则输入框焦点每 2s 被抢走）
     setInterval((): void => {
       if (this.isTerminalActive() && this.activeTab.connected && this.showTerminal
         && !this.showSessionDialog && !this.showMonitor
-        && !this.showSftpTextEditor && !this.showTextInput && !this.showSearchBar) {
+        && !this.showSftpTextEditor && !this.showTextInput && !this.showSearchBar
+        && !this.showSnippets && !this.showTransferManager) {
         this.getUIContext().getFocusController().requestFocus('terminal_area');
       }
     }, 2000);
@@ -849,7 +849,6 @@ struct Index {
         }
         if (active.id === this.activeTabId) {
           const sm = active.histSegs.length;
-          this.termBufferH = sm * this.cellH + this.canvasH;
           // 回看锚点：新行推入历史时视口跟随（保持所见内容不动）
           if (this.frame.viewOffset > 0) {
             this.frame.viewOffset = Math.min(sm, this.frame.viewOffset + added);
@@ -1647,6 +1646,12 @@ struct Index {
   private speedLastTick: number = 0;
   private speedLastBytes: number = 0;
 
+  // ── 命令片段库（常用命令收藏，点击发送到当前终端执行）──────────────────
+  @State snippets: Snippet[] = [];
+  @State showSnippets: boolean = false;
+  @State snippetName: string = '';
+  @State snippetCmd: string = '';
+
   // ── 传输记录（对齐 meatshell 传输记录面板，preferences 持久化）──────────
   @State transfers: TransferItem[] = [];
   private prefStore: dataPreferences.Preferences | null = null;
@@ -1833,6 +1838,68 @@ struct Index {
     this.loadTransfers();
     this.showTransferManager = true;
   }
+
+  // ── 命令片段库 ─────────────────────────────────────────────────────────
+  // 从偏好存储加载（uiPrefStore 在 loadTermPrefs 初始化）
+  private loadSnippets(): void {
+    if (!this.uiPrefStore) {
+      return;
+    }
+    try {
+      const raw = this.uiPrefStore.getSync('snippetList', '') as string;
+      if (raw.length > 0) {
+        this.snippets = JSON.parse(raw) as Snippet[];
+      }
+    } catch (e) {
+      hilog.error(DOMAIN, 'meatcore', 'loadSnippets err');
+    }
+  }
+
+  private saveSnippets(): void {
+    if (!this.uiPrefStore) {
+      return;
+    }
+    try {
+      this.uiPrefStore.putSync('snippetList', JSON.stringify(this.snippets));
+      this.uiPrefStore.flush();
+    } catch (e) {
+      hilog.error(DOMAIN, 'meatcore', 'saveSnippets err');
+    }
+  }
+
+  // 新增片段：名称留空时自动取命令前 16 字符
+  addSnippet(): void {
+    const cmd = this.snippetCmd.trim();
+    if (cmd.length === 0) {
+      promptAction.showToast({ message: '请输入命令内容' });
+      return;
+    }
+    const name = this.snippetName.trim().length > 0
+      ? this.snippetName.trim()
+      : (cmd.length > 16 ? cmd.substring(0, 16) + '…' : cmd);
+    const item: Snippet = { id: Date.now().toString(), name: name, command: cmd };
+    this.snippets = [item, ...this.snippets].slice(0, 100);
+    this.snippetName = '';
+    this.snippetCmd = '';
+    this.saveSnippets();
+  }
+
+  removeSnippet(id: string): void {
+    this.snippets = this.snippets.filter((s: Snippet): boolean => s.id !== id);
+    this.saveSnippets();
+  }
+
+  // 发送片段到当前终端并执行（追加回车）
+  sendSnippet(command: string): void {
+    if (!this.isTerminalActive() || !this.activeTab.connected) {
+      promptAction.showToast({ message: '请先连接会话' });
+      return;
+    }
+    this.showSnippets = false;
+    this.sendTermBytes(this.strBytes(command + '\r'));
+  }
+
+  // ── 标签页切换：镜像状态双向同步 ────────────────────────────────────────
 
   // 取消当前下载：Rust 置位取消标志 → EVT_ERROR → failDownload 删除半成品
   cancelDownload(): void {
@@ -3197,7 +3264,7 @@ struct Index {
   }
 
   // ── 滚轮回看 ───────────────────────────────────────────────────────────
-  // 按像素滚动：dyPx>0 向下（向实时屏），<0 向上（向历史）；40ms 合流请求
+  // 按像素滚动：dyPx>0 向下（向实时屏），<0 向上（向历史）
   // 本地设置回看视口（无远端往返，即时重绘）
   setViewOffset(off: number): void {
     const sm = this.activeTab.histSegs.length;
@@ -3207,7 +3274,6 @@ struct Index {
       return;
     }
     this.frame.viewOffset = target;
-    this.termScrollY = target * this.cellH;
     this.draw();
   }
 
@@ -3273,35 +3339,6 @@ struct Index {
       }
       this.draw();
     }, 16);
-  }
-
-  // 透明 Scroll 的滚动回调：触摸拖动/触摸板/滚轮（系统携带方向）→ 本地回看。
-  // delta 放大 4 倍：原生步长约 3vp/事件（不足 1/6 行），放大后滚动接近终端惯例。
-  // 超出边界时产生回弹偏移（自绘弹性动画）
-  onTermAxisScroll(delta: number): void {
-    if (!this.isTerminalActive() || !this.activeTab.connected) {
-      return;
-    }
-    const sm = Math.max(this.frame.scrollMax, this.activeTab.histSegs.length);
-    if (sm <= 0) {
-      return;
-    }
-    const maxPx = sm * this.cellH;
-    const raw = this.termScrollY + delta * 4;
-    const clamped = Math.max(0, Math.min(maxPx, raw));
-    if (raw !== clamped) {
-      // 同 scrollByPixel：一次连续滚动只在首次跨界时回弹一次
-      if (!this.overscrollFired) {
-        this.overscrollFired = true;
-        this.overscrollY = Math.max(-60, Math.min(60, (raw - clamped) * 0.35));
-        this.startOverscrollAnim();
-      }
-    } else {
-      this.overscrollY = 0;
-      this.overscrollFired = false;
-    }
-    this.termScrollY = clamped;
-    this.setViewOffset(this.termScrollY / this.cellH);
   }
 
   // 定位到指定回看 offset（键盘滚动等，clamp 到合法范围）
@@ -3383,10 +3420,6 @@ struct Index {
         this.dragScrollbarTo(y);
         return;
       }
-      // 原生 Scroll 滚动接管中（大幅拖动=滚动）：不参与划选
-      if (this.nativeScrolling) {
-        return;
-      }
       if (this.selStartRow < 0) {
         return;
       }
@@ -3401,9 +3434,6 @@ struct Index {
     } else if (e.type === TouchType.Up || e.type === TouchType.Cancel) {
       if (this.scrollbarDragging) {
         this.scrollbarDragging = false;
-        return;
-      }
-      if (this.nativeScrolling) {
         return;
       }
       if (this.selMoved && this.hasActiveSelection()) {
@@ -5523,17 +5553,7 @@ struct Index {
     .height('100%')
   }
 
-  // ── 关于弹窗（对齐原版 About 卡片：logo + 名称/版本 + 小红书风介绍 + 链接）──
-  openRepoLink(): void {
-    try {
-      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      ctx.openLink('https://github.com/HWYWL/QuickTerm');
-    } catch (e) {
-      promptAction.showToast({ message: '无法打开链接' });
-    }
-  }
-
-  // 关于内容（logo + 名称/版本 + 介绍 + 开源链接 + 许可证）：
+  // 关于内容（logo + 名称/版本 + 介绍）：
   // 关于弹窗与设置页「关于」分类共用
   @Builder
   aboutContent() {
@@ -5558,30 +5578,11 @@ struct Index {
         }
         .alignItems(VerticalAlign.Center)
         // 小红书风格介绍
-        Text('📱 把 SSH 终端装进平板里！\n✨ Rust 内核轻量到飞起，连接稳如老狗\n🖥️ 多标签终端 / SFTP 文件管理 / 实时监控\n⚡ 密码秒连，摸鱼运维两不误～\n🧡 灵感来自开源项目 meatshell，鸿蒙原味移植')
+        Text('📱 把 SSH 终端装进平板里！\n✨ Rust 内核轻量到飞起，连接稳如老狗\n🖥️ 多标签终端 / SFTP 文件管理 / 实时监控\n⚡ 密码秒连，摸鱼运维两不误～\n🧡 灵感来自于 FinalShell 和开源项目 meatshell，鸿蒙原味开发')
           .fontSize(FS_SM)
           .fontColor(T_TEXT_SECONDARY)
           .margin({ top: 8 })
           .lineHeight(20)
-        Row() {
-          Text('开源')
-            .fontSize(FS_SM)
-            .fontColor(COL_FG_DIM)
-          Text('github.com/HWYWL/QuickShell')
-            .fontSize(FS_SM)
-            .fontColor(COL_ACCENT)
-            .padding({ left: 4, right: 4 })
-            .borderRadius(RADIUS_SM)
-            .onClick((): void => {
-              this.openRepoLink();
-            })
-        }
-        .margin({ top: 8 })
-        .alignItems(VerticalAlign.Center)
-        Text('MIT / Apache-2.0')
-          .fontSize(FS_XS)
-          .fontColor(COL_FG_DIM)
-          .margin({ top: 6 })
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
@@ -5970,6 +5971,155 @@ struct Index {
       .border({ width: 1, color: T_BORDER_STRONG })
       .clip(true)
       // 标题栏拖拽偏移（相对居中位置）
+      .translate({ x: this.tmOffX, y: this.tmOffY })
+      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 230, curve: Curve.Friction }))
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // 命令片段面板：内联添加 + 片段列表（点击发送执行、✕ 删除）
+  @Builder
+  snippetsDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#000000E6')
+        .onClick((): void => {
+          this.showSnippets = false;
+        })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
+      Column() {
+        Row() {
+          Text('命令片段')
+            .fontSize(FS_MD)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_FG)
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(14)
+            .fontColor([COL_FG_DIM])
+            .width(24)
+            .height(24)
+            .onClick((): void => {
+              this.showSnippets = false;
+            })
+        }
+        .width('100%')
+        .padding({ left: 12, right: 8, top: 8, bottom: 6 })
+        .border({ width: { bottom: 1 }, color: COL_BORDER })
+        .alignItems(VerticalAlign.Center)
+        .hoverEffect(HoverEffect.None)
+        .gesture(PanGesture({ direction: PanDirection.All, distance: 3 })
+          .onActionStart((_e: GestureEvent): void => {
+            this.tmDragStart = [this.tmOffX, this.tmOffY];
+          })
+          .onActionUpdate((e: GestureEvent): void => {
+            this.tmOffX = this.tmDragStart[0] + e.offsetX;
+            this.tmOffY = this.tmDragStart[1] + e.offsetY;
+          }))
+
+        // 内联添加表单：名称（可选）+ 命令（必填）
+        Column({ space: 6 }) {
+          TextInput({ text: this.snippetName, placeholder: '名称（可选，留空取命令前缀）' })
+            .height(34)
+            .borderRadius(RADIUS_SM)
+            .backgroundColor('#33FFFFFF')
+            .fontColor(COL_FG)
+            .placeholderColor(COL_FG_DIM)
+            .onChange((v: string): void => {
+              this.snippetName = v;
+            })
+          TextInput({ text: this.snippetCmd, placeholder: '命令内容，如 docker logs -f web' })
+            .id('snippet_cmd_input')
+            .height(34)
+            .borderRadius(RADIUS_SM)
+            .backgroundColor('#33FFFFFF')
+            .fontColor(COL_FG)
+            .placeholderColor(COL_FG_DIM)
+            .onChange((v: string): void => {
+              this.snippetCmd = v;
+            })
+            .onSubmit((): void => {
+              this.addSnippet();
+            })
+          Button('保存片段')
+            .width('100%')
+            .height(30)
+            .fontSize(FS_SM)
+            .backgroundColor(COL_ACCENT)
+            .fontColor(Color.White)
+            .onClick((): void => {
+              this.addSnippet();
+            })
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 10 })
+
+        if (this.snippets.length === 0) {
+          Text('暂无片段，先在上方添加一条吧')
+            .fontSize(FS_SM)
+            .fontColor(COL_FG_DIM)
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .padding(24)
+        } else {
+          List() {
+            ForEach(this.snippets, (s: Snippet): void => {
+              ListItem() {
+                Row() {
+                  Column() {
+                    Text(s.name)
+                      .fontSize(FS_SM)
+                      .fontColor(COL_FG)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                    Text(s.command)
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                      .margin({ top: 2 })
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+                  .onClick((): void => {
+                    this.sendSnippet(s.command);
+                  })
+                  SymbolGlyph($r('sys.symbol.xmark'))
+                    .fontSize(12)
+                    .fontColor([COL_FG_DIM])
+                    .width(28)
+                    .height(28)
+                    .onClick((): void => {
+                      this.removeSnippet(s.id);
+                    })
+                }
+                .width('100%')
+                .padding({ top: 8, bottom: 8, left: 12, right: 6 })
+                .border({ width: { bottom: 1 }, color: COL_BORDER })
+                .alignItems(VerticalAlign.Center)
+              }
+            }, (s: Snippet): string => s.id)
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .scrollBar(BarState.Auto)
+        }
+      }
+      .width(420)
+      .constraintSize({ maxWidth: '92%', maxHeight: '80%' })
+      .height(480)
+      .backgroundColor(this.panelBlur(COL_PANEL))
+      .backdropBlur(24)
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .clip(true)
       .translate({ x: this.tmOffX, y: this.tmOffY })
       .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
         .combine(TransitionEffect.OPACITY)
@@ -7087,6 +7237,9 @@ struct Index {
             onShowMonitor: (): void => {
               this.monitorCollapsed = false;
             },
+            onSnippets: (): void => {
+              this.showSnippets = true;
+            },
           })
           if (this.isTerminalActive()) {
             this.mainArea()
@@ -7173,6 +7326,9 @@ struct Index {
       }
       if (this.showTransferManager) {
         this.transferManagerDialog()
+      }
+      if (this.showSnippets) {
+        this.snippetsDialog()
       }
     }
     .width('100%')
