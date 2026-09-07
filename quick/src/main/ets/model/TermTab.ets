@@ -43,7 +43,7 @@ export interface SysFsRow {
   mount: string;
 }
 
-// 进程行（ps top-40 by CPU，对齐 meatshell ProcInfo）
+// 进程行（ps top-18 by CPU，对齐 meatshell ProcInfo）
 export interface ProcRow {
   pid: string;
   user: string;
@@ -51,6 +51,20 @@ export interface ProcRow {
   mem: string;   // 百分比，1 位小数
   command: string;
   cpuV: number;  // 数值（0-100，行底负载色块 / 高亮配色）
+}
+
+// 隧道状态（Rust EVT_TUNNEL JSON 解析结果）
+export interface TunnelInfo {
+  key: string;       // Rust 内部索引（重建时的键）
+  kind: string;      // 'L' | 'R' | 'D'
+  name: string;
+  state: string;     // 'starting' | 'listening' | 'error' | 'closed'
+  listen: string;
+  listenPort: number;
+  actualPort: number;
+  target: string;
+  targetPort: number;
+  msg: string;
 }
 
 @Observed
@@ -115,6 +129,9 @@ export class TermTab {
   treeDirs: Map<string, SftpEntry[]> = new Map();
   treeExpanded: Set<string> = new Set();
   selectedNames: string[] = [];
+
+  // 隧道（端口转发）状态
+  tunnels: TunnelInfo[] = [];
 
   constructor(id: string, kind: string, title: string) {
     this.id = id;

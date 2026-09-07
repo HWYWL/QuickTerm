@@ -50,6 +50,10 @@ extern "C" {
     int32_t meat_ssh_term_search(uint64_t session_id, const char* keyword);
     int32_t meat_sftp_close(uint64_t session_id);
 
+    // 隧道（端口转发）
+    int32_t meat_ssh_tunnel_start(uint64_t session_id, const char* rules);
+    int32_t meat_ssh_tunnel_stop(uint64_t session_id);
+
     void meat_set_event_callback(MeatEventCallback cb, void* user_data);
     void meat_free_event(MeatEventData* ev);
 }
@@ -554,6 +558,38 @@ static napi_value SftpClose(napi_env env, napi_callback_info info) {
     return result;
 }
 
+// ── 隧道（端口转发）────────────────────────────────────────────────────────
+
+// ArkTS: tunnelStart(sessionId, rules): number — 启动/重建隧道（每行一条规则）
+static napi_value TunnelStart(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    int64_t sid = 0;
+    napi_get_value_int64(env, args[0], &sid);
+    size_t rlen = 0;
+    napi_get_value_string_utf8(env, args[1], nullptr, 0, &rlen);
+    std::string rules(rlen, '\0');
+    napi_get_value_string_utf8(env, args[1], &rules[0], rlen + 1, &rlen);
+    int32_t rc = meat_ssh_tunnel_start((uint64_t)sid, rules.c_str());
+    napi_value result;
+    napi_create_int32(env, rc, &result);
+    return result;
+}
+
+// ArkTS: tunnelStop(sessionId): number
+static napi_value TunnelStop(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    int64_t sid = 0;
+    napi_get_value_int64(env, args[0], &sid);
+    int32_t rc = meat_ssh_tunnel_stop((uint64_t)sid);
+    napi_value result;
+    napi_create_int32(env, rc, &result);
+    return result;
+}
+
 // ── 原有探测函数 ───────────────────────────────────────────────────────────
 
 static napi_value Version(napi_env env, napi_callback_info info)
@@ -627,7 +663,9 @@ static napi_value Init(napi_env env, napi_value exports)
         { "sftpUploadChunk", nullptr, SftpUploadChunk, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpUploadEnd", nullptr, SftpUploadEnd, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpUploadCancel", nullptr, SftpUploadCancel, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sftpClose", nullptr, SftpClose, nullptr, nullptr, nullptr, napi_default, nullptr }
+        { "sftpClose", nullptr, SftpClose, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "tunnelStart", nullptr, TunnelStart, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "tunnelStop", nullptr, TunnelStop, nullptr, nullptr, nullptr, napi_default, nullptr }
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;

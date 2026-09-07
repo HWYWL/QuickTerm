@@ -5,6 +5,7 @@
 
 pub mod sftp;
 pub mod ssh;
+pub mod tunnel;
 
 use std::ffi::{CStr, c_char};
 

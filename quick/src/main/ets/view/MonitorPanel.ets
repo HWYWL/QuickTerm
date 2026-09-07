@@ -164,6 +164,12 @@ export struct MonitorPanel {
   onSysInfo: () => void = () => {};
   onAbout: () => void = () => {};
 
+  // 安全读取系统信息 KV（未采集返回空串，避免 Text 显示 undefined）
+  private sysKvOf(key: string): string {
+    const v: string | undefined = this.tab.sysKv[key] as string | undefined;
+    return (v === undefined || v === '') ? '' : v;
+  }
+
   build() {
     Column() {
       // ── 状态头（圆点 + 标题 + 折叠钮；host 行点击复制）──────────────────
@@ -204,20 +210,42 @@ export struct MonitorPanel {
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      Text(this.tab.session ? this.tab.session.displayHost() : '未连接')
-        .fontSize(FS_SM)
-        .fontColor(T_TEXT_SECONDARY)
-        .width('100%')
-        .margin({ top: 4 })
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .onClick((): void => {
-          if (this.tab.session) {
-            const data = pasteboard.createPlainTextData(this.tab.session.host);
-            pasteboard.getSystemPasteboard().setData(data);
-            promptAction.showToast({ message: '已复制' });
-          }
-        })
+      // host 行：IP 右侧常驻硬件架构，下一行操作系统（sysinfoQuery 采集后显示）
+      Row() {
+        Text(this.tab.session ? this.tab.session.displayHost() : '未连接')
+          .fontSize(FS_SM)
+          .fontColor(T_TEXT_SECONDARY)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+          .onClick((): void => {
+            if (this.tab.session) {
+              const data = pasteboard.createPlainTextData(this.tab.session.host);
+              pasteboard.getSystemPasteboard().setData(data);
+              promptAction.showToast({ message: '已复制' });
+            }
+          })
+        if (this.sysKvOf('ARCH') !== '') {
+          Text(this.sysKvOf('ARCH'))
+            .fontSize(FS_XS)
+            .fontColor(T_TEXT_MUTED)
+            .maxLines(1)
+            .margin({ left: 6 })
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .margin({ top: 4 })
+
+      if (this.sysKvOf('OS') !== '') {
+        Text(this.sysKvOf('OS'))
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_MUTED)
+          .width('100%')
+          .margin({ top: 2 })
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
 
       Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
 
@@ -309,7 +337,7 @@ export struct MonitorPanel {
 
       Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
 
-      // ── 进程（ps top-40 by CPU，活动标签 3s 轮询，对齐 meatshell 进程窗口）──
+      // ── 进程（ps top-18 by CPU，活动标签 3s 轮询，对齐 meatshell 进程窗口）──
       Row() {
         Text('进程')
           .fontSize(FS_SM)

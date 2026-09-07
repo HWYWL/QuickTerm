@@ -16,7 +16,7 @@ import testNapi from 'libquick.so';
 
 import { Session } from '../model/Session';
 import { SessionStore } from '../model/SessionStore';
-import { TermTab, SysCpuUsage, SysMemRow, SysSwapRow, SysNetRow, SysFsRow, ProcRow } from '../model/TermTab';
+import { TermTab, SysCpuUsage, SysMemRow, SysSwapRow, SysNetRow, SysFsRow, ProcRow, TunnelInfo } from '../model/TermTab';
 import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCounter, idxToColor,
   setTermThemeByKey, termFgColor, TERM_THEMES, TermTheme, HighlightRule, HlSpan,
   defaultHighlightRules, computeHighlights } from '../model/Types';
@@ -48,6 +48,7 @@ const EVT_SYSINFO = 14;
 const EVT_PROC = 15;
 const EVT_CWD = 16;
 const EVT_PROBE = 18;
+const EVT_TUNNEL = 19;
 
 // 传输记录条目（下载/上传历史，对齐 meatshell 传输记录面板）
 interface TransferItem {
@@ -71,6 +72,12 @@ interface ProbeResult {
   host: string;
   port: number;
   ok: boolean;
+}
+
+// 隧道地址解析结果（"host:port"，host 可省略默认 127.0.0.1）
+interface TunnelAddr {
+  host: string;
+  port: number;
 }
 
 // 批量执行结果条目（每台服务器一行）
@@ -143,6 +150,7 @@ struct Index {
   // 活动标签镜像（@State 触发渲染；切换标签时与 TermTab 双向同步）
   @State status: string = '未连接';
   @State sftpEntries: SftpEntry[] = [];
+  @State tunnels: TunnelInfo[] = [];
   @State sftpPath: string = '/';
   @State sftpTreeNodes: SftpTreeNode[] = [];
   @State selectedNames: string[] = [];
@@ -212,6 +220,12 @@ struct Index {
   @State showTerminal: boolean = true;
   @State fileTab: number = 0; // 0=Files 1=Tunnels
   @State showMonitor: boolean = false;
+  // 隧道（端口转发）添加对话框表单
+  @State showTunnelDialog: boolean = false;
+  @State tunnelKind: string = 'L';
+  @State tunnelListen: string = '';
+  @State tunnelTarget: string = '';
+  @State tunnelName: string = '';
   // 三栏布局折叠状态（左侧快速连接 / 右侧运行状态 / 下方文件模块）
   @State sidebarCollapsed: boolean = false;
   @State monitorCollapsed: boolean = false;
@@ -679,6 +693,7 @@ struct Index {
     t.sftpPath = this.sftpPath;
     t.sftpEntries = this.sftpEntries;
     t.selectedNames = this.selectedNames;
+    t.tunnels = this.tunnels;
   }
 
   loadActive(): void {
@@ -697,6 +712,7 @@ struct Index {
     this.sftpPath = t.sftpPath;
     this.sftpEntries = t.sftpEntries;
     this.selectedNames = t.selectedNames;
+    this.tunnels = t.tunnels;
     this.frame = t.frame;
     this.sftpLoading = false;
     this.rebuildTree();
@@ -727,6 +743,7 @@ struct Index {
       this.status = '未连接';
       this.sftpEntries = [];
       this.selectedNames = [];
+      this.tunnels = [];
       this.sftpTreeNodes = [];
       this.sftpPath = '/';
       this.draw();
@@ -1027,6 +1044,13 @@ struct Index {
       if (tab.session) {
         tab.session.lastUsed = new Date().toISOString();
       }
+      // 自动采集一次系统信息：运行状态栏常驻显示硬件架构 / 操作系统
+      // （sysinfoQuery 为一次性 exec，不随监控轮询；延迟确保 shell 就绪）
+      setTimeout((): void => {
+        if (tab.connected) {
+          testNapi.sysinfoQuery(tab.sessionId);
+        }
+      }, 800);
       // 初始化该标签的 SFTP 状态
       tab.sftpPath = '/';
       tab.treeDirs.clear();
@@ -1103,11 +1127,20 @@ struct Index {
       }
       tab.procs = [];
       tab.procQuerying = false;
+      tab.tunnels = [];
+      // 断开清空系统信息缓存：避免运行状态栏残留旧的硬件架构/操作系统
+      tab.sysKv = {};
+      tab.sysCpu = null;
+      tab.sysMem = null;
+      tab.sysSwap = null;
+      tab.sysNets = [];
+      tab.sysFss = [];
       this.tabs = this.tabs.slice();
       if (isActive) {
         this.status = tab.status;
         this.sftpEntries = [];
         this.selectedNames = [];
+        this.tunnels = [];
         this.sftpTreeNodes = [];
       }
     } else if (type === EVT_MONITOR) {
@@ -1204,7 +1237,92 @@ struct Index {
             }
           }
       }
+    } else if (type === EVT_TUNNEL) {
+      // 隧道状态上报：按 key 增量更新（-L/-D/-R 启动/错误/关闭逐条回报）
+      this.parseTunnel(tab, this.decoder.decodeToString(data));
     }
+  }
+
+  // 解析 EVT_TUNNEL JSON，增量更新 tab.tunnels；活动标签同步组件级镜像
+  private parseTunnel(tab: TermTab, json: string): void {
+    let info: TunnelInfo;
+    try {
+      info = JSON.parse(json) as TunnelInfo;
+    } catch (e) {
+      return;
+    }
+    const list = tab.tunnels.slice();
+    const idx = list.findIndex((t: TunnelInfo): boolean => t.key === info.key);
+    if (info.state === 'closed') {
+      if (idx >= 0) {
+        list.splice(idx, 1);
+      }
+    } else if (idx >= 0) {
+      list.splice(idx, 1, info);
+    } else {
+      list.push(info);
+    }
+    tab.tunnels = list;
+    if (tab.id === this.activeTabId) {
+      this.tunnels = list;
+    }
+  }
+
+  // 打开隧道添加对话框（默认 -L 本地转发）
+  openTunnelDialog(): void {
+    this.tunnelKind = 'L';
+    this.tunnelListen = '';
+    this.tunnelTarget = '';
+    this.tunnelName = '';
+    this.showTunnelDialog = true;
+  }
+
+  // 解析 "host:port"（host 可省略，默认 127.0.0.1）
+  private parseHostPort(s: string): TunnelAddr | null {
+    const str = s.trim();
+    if (str === '') {
+      return null;
+    }
+    const idx = str.lastIndexOf(':');
+    if (idx < 0) {
+      return null;
+    }
+    const host = idx === 0 ? '127.0.0.1' : str.substring(0, idx);
+    const port = parseInt(str.substring(idx + 1));
+    if (isNaN(port) || port <= 0 || port > 65535) {
+      return null;
+    }
+    return { host: host, port: port };
+  }
+
+  // 提交隧道：组装规则字符串并调用 tunnelStart
+  submitTunnel(): void {
+    const t = this.activeTab;
+    if (t.kind !== 'terminal' || !t.connected) {
+      promptAction.showToast({ message: '请先连接会话' });
+      return;
+    }
+    const listen = this.parseHostPort(this.tunnelListen);
+    const target: TunnelAddr | null = this.tunnelKind === 'D'
+      ? { host: '0.0.0.0', port: 0 }
+      : this.parseHostPort(this.tunnelTarget);
+    if (!listen || !target) {
+      promptAction.showToast({ message: '请输入有效的监听地址与目标地址（host:port）' });
+      return;
+    }
+    const sep = '\u001f';
+    const rule = `${this.tunnelKind}${sep}${listen.host}${sep}${listen.port}${sep}${target.host}${sep}${target.port}${sep}${this.tunnelName.trim()}`;
+    testNapi.tunnelStart(t.sessionId, rule);
+    this.showTunnelDialog = false;
+  }
+
+  // 停止活动会话的全部隧道
+  stopAllTunnels(): void {
+    const t = this.activeTab;
+    if (t.kind !== 'terminal' || !t.connected) {
+      return;
+    }
+    testNapi.tunnelStop(t.sessionId);
   }
 
   // ── 连接测试（SessionDialog「测试连接」）────────────────────────────────
@@ -4701,14 +4819,67 @@ struct Index {
           .scrollBar(BarState.Off)
           }
       } else {
+        // Tunnels 面板：隧道列表 + 添加/停止
         Column() {
-          Text('隧道功能开发中（Phase 4）')
-            .fontSize(FS_MD)
-            .fontColor(COL_FG_DIM)
+          Row() {
+            Text('隧道')
+              .fontSize(FS_MD)
+              .fontColor(COL_FG)
+              .fontWeight(FontWeight.Medium)
+              .layoutWeight(1)
+            Button('添加')
+              .height(26)
+              .fontSize(FS_XS)
+              .backgroundColor(COL_ACCENT)
+              .fontColor(Color.White)
+              .onClick((): void => {
+                this.openTunnelDialog();
+              })
+            Button('全部停止')
+              .height(26)
+              .fontSize(FS_XS)
+              .backgroundColor(Color.Transparent)
+              .fontColor(COL_FG_DIM)
+              .border({ width: 1, color: COL_BORDER })
+              .margin({ left: 6 })
+              .onClick((): void => {
+                this.stopAllTunnels();
+              })
+            }
+          .width('100%')
+          .height(38)
+          .padding({ left: 10, right: 10 })
+          .alignItems(VerticalAlign.Center)
+          .border({ width: { bottom: 1 }, color: COL_BORDER })
+
+          if (this.tunnels.length === 0) {
+            Column() {
+              Text('暂无隧道')
+                .fontSize(FS_MD)
+                .fontColor(COL_FG_DIM)
+              Text('添加本地(-L)/远程(-R)/动态(-D)端口转发')
+                .fontSize(FS_SM)
+                .fontColor(COL_FG_DIM)
+                .margin({ top: 4 })
+              }
+            .layoutWeight(1)
+            .width('100%')
+            .justifyContent(FlexAlign.Center)
+          } else {
+            List() {
+              ForEach(this.tunnels, (tun: TunnelInfo) => {
+                ListItem() {
+                  this.tunnelRow(tun)
+                  }
+              }, (tun: TunnelInfo): string => tun.key)
+              }
+            .layoutWeight(1)
+            .width('100%')
+            .scrollBar(BarState.Off)
           }
+        }
         .layoutWeight(1)
         .width('100%')
-        .justifyContent(FlexAlign.Center)
       }
     }
     .layoutWeight(1)
@@ -4733,6 +4904,253 @@ struct Index {
           this.openBlankMenu(p[0], p[1]);
           }
       }))
+  }
+
+  // 隧道类型徽标配色
+  private tunnelKindColor(kind: string): string {
+    if (kind === 'R') {
+      return COL_GREEN;
+    }
+    if (kind === 'D') {
+      return '#b07ce8';
+    }
+    return COL_ACCENT;
+  }
+
+  private tunnelStateColor(state: string): string {
+    if (state === 'listening') {
+      return COL_GREEN;
+    }
+    if (state === 'error') {
+      return COL_RED;
+    }
+    return COL_FG_DIM;
+  }
+
+  private tunnelStateText(state: string): string {
+    if (state === 'listening') {
+      return '运行中';
+    }
+    if (state === 'error') {
+      return '错误';
+    }
+    if (state === 'closed') {
+      return '已关闭';
+    }
+    return '启动中';
+  }
+
+  // 单条隧道行
+  @Builder
+  tunnelRow(tun: TunnelInfo) {
+    Column() {
+      Row() {
+        Text(tun.kind)
+          .fontSize(FS_XS)
+          .fontColor(Color.White)
+          .fontWeight(FontWeight.Medium)
+          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .borderRadius(4)
+          .backgroundColor(this.tunnelKindColor(tun.kind))
+        Text(tun.name.length > 0 ? tun.name : `${tun.listen}:${tun.actualPort > 0 ? tun.actualPort : tun.listenPort}`)
+          .fontSize(FS_MD)
+          .fontColor(COL_FG)
+          .margin({ left: 8 })
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Text(this.tunnelStateText(tun.state))
+          .fontSize(FS_SM)
+          .fontColor(this.tunnelStateColor(tun.state))
+        }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row() {
+        Text(`${tun.listen}:${tun.actualPort > 0 ? tun.actualPort : tun.listenPort} → ${tun.target}:${tun.targetPort}`)
+          .fontSize(FS_XS)
+          .fontColor(COL_FG_DIM)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      .width('100%')
+      .margin({ top: 2, left: 26 })
+
+      if (tun.msg.length > 0) {
+        Text(tun.msg)
+          .fontSize(FS_XS)
+          .fontColor(COL_RED)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .margin({ top: 2, left: 26 })
+      }
+    }
+    .width('100%')
+    .padding({ left: 10, right: 12, top: 7, bottom: 7 })
+    .alignItems(HorizontalAlign.Start)
+    .border({ width: { bottom: 1 }, color: COL_BORDER })
+  }
+
+  // 隧道添加对话框
+  @Builder
+  tunnelDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#000000E6')
+        .onClick((): void => {
+          this.showTunnelDialog = false;
+        })
+      Column({ space: 12 }) {
+        Row() {
+          Text('添加隧道')
+            .fontSize(FS_MD)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_FG)
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(14)
+            .fontColor([COL_FG_DIM])
+            .width(24)
+            .height(24)
+            .onClick((): void => {
+              this.showTunnelDialog = false;
+            })
+          }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Row({ space: 8 }) {
+          Text('类型')
+            .fontSize(FS_SM)
+            .fontColor(T_TEXT_SECONDARY)
+            .width(40)
+          this.tunnelKindChip('L', '本地 -L', '转发到远端')
+          this.tunnelKindChip('R', '远程 -R', '回连本地')
+          this.tunnelKindChip('D', '动态 -D', 'SOCKS5')
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Column() {
+          Text('监听地址')
+            .fontSize(FS_SM)
+            .fontColor(T_TEXT_SECONDARY)
+            .width('100%')
+          TextInput({ text: this.tunnelListen, placeholder: this.tunnelKind === 'D' ? '例如 1080' : '例如 8080 或 0.0.0.0:8080' })
+            .height(34)
+            .borderRadius(RADIUS_SM)
+            .backgroundColor('#33FFFFFF')
+            .fontColor(COL_FG)
+            .placeholderColor(COL_FG_DIM)
+            .margin({ top: 4 })
+            .onChange((v: string): void => {
+              this.tunnelListen = v;
+            })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
+        if (this.tunnelKind !== 'D') {
+          Column() {
+            Text('目标地址')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_SECONDARY)
+              .width('100%')
+            TextInput({ text: this.tunnelTarget, placeholder: '例如 localhost:80' })
+              .height(34)
+              .borderRadius(RADIUS_SM)
+              .backgroundColor('#33FFFFFF')
+              .fontColor(COL_FG)
+              .placeholderColor(COL_FG_DIM)
+              .margin({ top: 4 })
+              .onChange((v: string): void => {
+                this.tunnelTarget = v;
+              })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+        }
+
+        Column() {
+          Text('名称（可选）')
+            .fontSize(FS_SM)
+            .fontColor(T_TEXT_SECONDARY)
+            .width('100%')
+          TextInput({ text: this.tunnelName, placeholder: '例如 web-dev' })
+            .height(34)
+            .borderRadius(RADIUS_SM)
+            .backgroundColor('#33FFFFFF')
+            .fontColor(COL_FG)
+            .placeholderColor(COL_FG_DIM)
+            .margin({ top: 4 })
+            .onChange((v: string): void => {
+              this.tunnelName = v;
+            })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
+        Row({ space: 10 }) {
+          Button('取消')
+            .layoutWeight(1)
+            .height(34)
+            .fontSize(FS_SM)
+            .backgroundColor(T_BTN_SECONDARY)
+            .fontColor(COL_FG)
+            .onClick((): void => {
+              this.showTunnelDialog = false;
+            })
+          Button('启动')
+            .layoutWeight(1)
+            .height(34)
+            .fontSize(FS_SM)
+            .backgroundColor(COL_ACCENT)
+            .fontColor(Color.White)
+            .onClick((): void => {
+              this.submitTunnel();
+            })
+          }
+        .width('100%')
+        .margin({ top: 4 })
+      }
+      .width(420)
+      .constraintSize({ maxWidth: '92%' })
+      .padding(16)
+      .backgroundColor(this.panelBlur(COL_PANEL))
+      .backdropBlur(24)
+      .borderRadius(RADIUS_LG)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 230, curve: Curve.Friction }))
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // 隧道类型选择 chip
+  @Builder
+  tunnelKindChip(kind: string, label: string, desc: string) {
+    Column() {
+      Text(label)
+        .fontSize(FS_SM)
+        .fontColor(this.tunnelKind === kind ? Color.White : COL_FG)
+        .fontWeight(this.tunnelKind === kind ? FontWeight.Medium : FontWeight.Normal)
+      Text(desc)
+        .fontSize(FS_XS - 1)
+        .fontColor(this.tunnelKind === kind ? '#ffffffcc' : COL_FG_DIM)
+        .margin({ top: 2 })
+    }
+    .layoutWeight(1)
+    .padding({ top: 8, bottom: 8, left: 6, right: 6 })
+    .borderRadius(RADIUS_SM)
+    .backgroundColor(this.tunnelKind === kind ? COL_ACCENT : '#33FFFFFF')
+    .border({ width: 1, color: this.tunnelKind === kind ? COL_ACCENT : T_BORDER_STRONG })
+    .onClick((): void => {
+      this.tunnelKind = kind;
+    })
   }
 
   @Builder
@@ -8888,6 +9306,9 @@ struct Index {
       }
       if (this.showBatchExec) {
         this.batchExecDialog()
+      }
+      if (this.showTunnelDialog) {
+        this.tunnelDialog()
       }
     }
     .width('100%')

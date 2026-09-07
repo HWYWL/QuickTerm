@@ -43,3 +43,7 @@ export const sftpUploadChunk: (sessionId: number, data: Uint8Array) => number;
 export const sftpUploadEnd: (sessionId: number) => number;
 export const sftpUploadCancel: (sessionId: number) => number;
 export const sftpClose: (sessionId: number) => number;
+
+// 隧道（端口转发）
+export const tunnelStart: (sessionId: number, rules: string) => number;
+export const tunnelStop: (sessionId: number) => number;

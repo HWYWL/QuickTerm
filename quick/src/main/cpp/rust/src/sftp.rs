@@ -9,7 +9,6 @@ use std::ffi::{c_char, CStr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use russh::client::Handle;
 use russh_sftp::client::SftpSession;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -21,10 +20,10 @@ use crate::ssh;
 static DOWNLOADS: LazyLock<Mutex<HashMap<u64, Arc<AtomicBool>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// 打开一个新的 SFTP 会话（限时 8s）。
-async fn open_sftp_session(
-    handle: &Handle<ssh::SshHandler>,
-) -> Option<Arc<SftpSession>> {
+/// 打开一个新的 SFTP 会话（限时 8s）。handle 经会话内的 tokio 锁获取，
+/// 与 -R 远程转发的 tcpip_forward（&mut handle）串行化。
+async fn open_sftp_session(ctx: &Arc<ssh::SessionCtx>) -> Option<Arc<SftpSession>> {
+    let handle = ctx.handle.lock().await;
     let open = async {
         let channel = handle.channel_open_session().await.ok()?;
         channel.request_subsystem(true, "sftp").await.ok()?;
@@ -70,7 +69,7 @@ pub extern "C" fn meat_sftp_list(session_id: u64, path: *const c_char) -> i32 {
     rt.spawn(async move {
         // 每次列表新建 sftp 会话：复用缓存会话可能因并发/失效句柄挂起，
         // 新建更可靠（握手开销 ~100ms 可接受）
-        match open_sftp_session(&ctx.handle).await {
+        match open_sftp_session(&ctx).await {
             Some(sftp) => match sftp.read_dir(&path).await {
                 Ok(rd) => {
                     let entries: Vec<_> = rd.collect();
@@ -101,7 +100,7 @@ pub extern "C" fn meat_sftp_mkdir(session_id: u64, path: *const c_char) -> i32 {
     let path = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
     let rt = ssh::runtime();
     rt.spawn(async move {
-        match open_sftp_session(&ctx.handle).await {
+        match open_sftp_session(&ctx).await {
             Some(sftp) => match sftp.create_dir(&path).await {
                 Ok(_) => ssh::dispatch(session_id, ssh::EVT_SFTP_DONE, Vec::new()),
                 Err(e) => ssh::dispatch(session_id, ssh::EVT_ERROR, format!("mkdir {path}: {e}").into_bytes()),
@@ -121,7 +120,7 @@ pub extern "C" fn meat_sftp_rm(session_id: u64, path: *const c_char, is_dir: i32
     let path = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
     let rt = ssh::runtime();
     rt.spawn(async move {
-        match open_sftp_session(&ctx.handle).await {
+        match open_sftp_session(&ctx).await {
             Some(sftp) => {
                 let r = if is_dir != 0 {
                     sftp.remove_dir(&path).await
@@ -149,7 +148,7 @@ pub extern "C" fn meat_sftp_rename(session_id: u64, from: *const c_char, to: *co
     let to = unsafe { CStr::from_ptr(to) }.to_string_lossy().into_owned();
     let rt = ssh::runtime();
     rt.spawn(async move {
-        match open_sftp_session(&ctx.handle).await {
+        match open_sftp_session(&ctx).await {
             Some(sftp) => match sftp.rename(&from, &to).await {
                 Ok(_) => ssh::dispatch(session_id, ssh::EVT_SFTP_DONE, Vec::new()),
                 Err(e) => ssh::dispatch(session_id, ssh::EVT_ERROR, format!("rename {from}->{to}: {e}").into_bytes()),
@@ -169,7 +168,7 @@ pub extern "C" fn meat_sftp_read_text(session_id: u64, path: *const c_char) -> i
     let path = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
     let rt = ssh::runtime();
     rt.spawn(async move {
-        match open_sftp_session(&ctx.handle).await {
+        match open_sftp_session(&ctx).await {
             Some(sftp) => match sftp.open(&path).await {
                 Ok(mut file) => {
                     use tokio::io::AsyncReadExt;
@@ -205,7 +204,7 @@ pub extern "C" fn meat_sftp_download(session_id: u64, path: *const c_char) -> i3
     DOWNLOADS.lock().unwrap().insert(session_id, flag.clone());
     rt.spawn(async move {
         let name = path.rsplit('/').next().unwrap_or(&path).to_string();
-        match open_sftp_session(&ctx.handle).await {
+        match open_sftp_session(&ctx).await {
             Some(sftp) => match sftp.open(&path).await {
                 Ok(mut file) => {
                     // 总大小：fstat 失败不阻塞下载（进度按已传字节显示）
@@ -273,7 +272,7 @@ pub extern "C" fn meat_sftp_write_text(
     let bytes = unsafe { std::slice::from_raw_parts(data, len) }.to_vec();
     let rt = ssh::runtime();
     rt.spawn(async move {
-        match open_sftp_session(&ctx.handle).await {
+        match open_sftp_session(&ctx).await {
             Some(sftp) => match sftp
                 .open_with_flags(
                     &path,
@@ -330,7 +329,7 @@ async fn upload_loop(session_id: u64, remote_path: String, mut rx: UnboundedRece
     let Some(ctx) = ssh::get_session(session_id) else {
         return;
     };
-    let Some(sftp) = open_sftp_session(&ctx.handle).await else {
+    let Some(sftp) = open_sftp_session(&ctx).await else {
         ssh::dispatch(session_id, ssh::EVT_ERROR, b"sftp open failed (upload)".to_vec());
         return;
     };

@@ -66,6 +66,7 @@ pub const EVT_SYSINFO: i32 = 14; // data = 一次性系统信息 KEY=VALUE 文�
 pub const EVT_PROC: i32 = 15; // data = 进程列表文本（PROC_CMD 输出，__ME__ 用户名 + __PS__ ps 行，对齐 meatshell ProcessStats）
 pub const EVT_CWD: i32 = 16; // data = UTF-8 远端 cwd 路径（shell 集成 OSC 7，SFTP 面板跟随终端目录）
 pub const EVT_PROBE: i32 = 18; // data = UTF-8 JSON {"host":"..","port":n,"ok":bool}（TCP 在线探测结果，逐条上报）
+pub const EVT_TUNNEL: i32 = 19; // data = UTF-8 JSON 隧道状态（-L/-R/-D 启动/错误/关闭，逐条上报）
 
 /// 跨 FFI 的事件负载：Rust 分配，C++ 侧解析后必须调用 meat_free_event 释放。
 #[repr(C)]
@@ -175,6 +176,25 @@ impl Handler for SshHandler {
         dispatch(self.session_id, EVT_SCREEN, screen);
         Ok(())
     }
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        _connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        _session: &mut russh::client::Session,
+    ) -> Result<()> {
+        // -R 远程转发：远端 SSH 服务端要求我们连接其目标地址。
+        if crate::tunnel::handle_forwarded_tcpip(self.session_id, channel, connected_port).await {
+            Ok(())
+        } else {
+            Err(anyhow::anyhow!(
+                "no matching -R tunnel for port {connected_port}"
+            ))
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -200,7 +220,9 @@ pub(crate) enum QueryKind {
 }
 
 pub struct SessionCtx {
-    pub handle: Handle<SshHandler>,
+    /// handle 需要 &mut 才能发起 tcpip_forward（-R 远程转发），而会话被
+    /// Arc 共享、handle 又不可 Clone，故用 tokio 互斥锁串行化全局请求。
+    pub handle: tokio::sync::Mutex<Handle<SshHandler>>,
     pub(crate) cmd_tx: UnboundedSender<SessionCmd>,
     pub parser: Arc<Mutex<vt100::Parser>>,
 }
@@ -530,7 +552,8 @@ async fn session_loop(
                             continue;
                         }
                         if let Some(ctx) = get_session(session_id) {
-                            if run_auxiliary_query(session_id, &ctx.handle, kind).await {
+                            let guard = ctx.handle.lock().await;
+                            if run_auxiliary_query(session_id, &guard, kind).await {
                                 aux_fail = 0;
                             } else {
                                 aux_fail += 1;
@@ -741,6 +764,9 @@ async fn session_loop(
             }
         }
     }
+    // 断开后清理该会话的全部隧道（-L/-D 关监听、-R cancel_tcpip_forward）。
+    // 必须在 SESSIONS.remove 之前：cancel 需要 ctx.handle 仍可获取。
+    crate::tunnel::stop_session(session_id).await;
     SESSIONS.lock().unwrap().remove(&session_id);
 }
 
@@ -1245,7 +1271,7 @@ pub extern "C" fn meat_ssh_connect(
                                 }
                                 let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<SessionCmd>();
                                 let ctx = Arc::new(SessionCtx {
-                                    handle,
+                                    handle: tokio::sync::Mutex::new(handle),
                                     cmd_tx,
                                     parser: parser.clone(),
                                 });
@@ -1402,6 +1428,8 @@ pub extern "C" fn meat_ssh_disconnect(session_id: u64) -> i32 {
     rt.spawn(async move {
         let _ = ctx
             .handle
+            .lock()
+            .await
             .disconnect(Disconnect::ByApplication, "client disconnect", "en")
             .await;
     });
@@ -1492,13 +1520,13 @@ pub extern "C" fn meat_ssh_sysinfo_query(session_id: u64) -> i32 {
 }
 
 /// 进程采样命令（对齐 meatshell PROC_CMD 的一次性版本，轮询由 ArkTS 驱动）：
-/// ps 取 5 列按 CPU% 降序，head 16 = 表头 + top-15，行截 200 字符防超长命令行。
+/// ps 取 5 列按 CPU% 降序，head 19 = 表头 + top-18，行截 200 字符防超长命令行。
 /// __ME__ 后为有效用户名（id -un），__PS__ 后为 ps 输出。原版用远端 while 循环
 /// + 专用通道，这里与监控采集同构：每 3s 新开临时 exec，防 ps 卡死污染主通道。
 const PROC_CMD: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
     echo __ME__; id -un 2>/dev/null; \
     echo __PS__; \
-    ps -eo pid,user:32,pcpu,pmem,args --sort=-pcpu 2>/dev/null | head -n 16 | cut -c -200\n";
+    ps -eo pid,user:32,pcpu,pmem,args --sort=-pcpu 2>/dev/null | head -n 19 | cut -c -200\n";
 
 /// 采样一次进程列表：经主循环 task 打开临时 exec channel 执行 PROC_CMD，
 /// 收满全部输出后经 EVT_PROC 上行（对齐 meatshell #264）。
