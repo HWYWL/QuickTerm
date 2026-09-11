@@ -23,6 +23,12 @@ export struct TermCtxMenu {
   onSearch: () => void = (): void => {};
   onClear: () => void = (): void => {};
   onClearAll: () => void = (): void => {};
+  // 会话录制：recording 决定显示"开始录制"还是"停止录制"
+  recording: boolean = false;
+  onToggleRecord: () => void = (): void => {};
+  // 导出录制文件（沙箱内 rec_*.log）到用户指定位置
+  onExportRecord: () => void = (): void => {};
+  onExportLog: () => void = (): void => {};
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -95,6 +101,67 @@ export struct TermCtxMenu {
           // 延迟打开：同一次点击的合成事件可能落在菜单遮罩上导致其立即关闭
           setTimeout((): void => {
             this.onSearch();
+          }, 150);
+        })
+        Divider().color(T_BORDER_SUBTLE).margin({ top: 3, bottom: 3 })
+        Row() {
+          SymbolGlyph(this.recording ? $r('sys.symbol.stop_circle') : $r('sys.symbol.record_circle'))
+            .fontSize(FS_SM)
+            .fontColor([this.recording ? T_DANGER : T_TEXT_SECONDARY])
+            .width(24)
+          Text(this.recording ? '停止录制' : '开始录制')
+            .fontSize(FS_MD)
+            .fontColor(this.recording ? T_DANGER : T_TEXT_PRIMARY)
+            .layoutWeight(1)
+          }
+        .width('100%')
+        .height(38)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(RADIUS_SM)
+        .onClick((): void => {
+          this.onClose();
+          this.onToggleRecord();
+        })
+        Row() {
+          SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
+            .fontSize(FS_SM)
+            .fontColor([T_TEXT_SECONDARY])
+            .width(24)
+          Text('导出录制')
+            .fontSize(FS_MD)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+          }
+        .width('100%')
+        .height(38)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(RADIUS_SM)
+        .onClick((): void => {
+          this.onClose();
+          // 延迟触发：避开菜单遮罩的合成事件，确保文件选择器正常弹出
+          setTimeout((): void => {
+            this.onExportRecord();
+          }, 150);
+        })
+        Row() {
+          SymbolGlyph($r('sys.symbol.doc_text'))
+            .fontSize(FS_SM)
+            .fontColor([T_TEXT_SECONDARY])
+            .width(24)
+          Text('导出日志')
+            .fontSize(FS_MD)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+          }
+        .width('100%')
+        .height(38)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(RADIUS_SM)
+        .onClick((): void => {
+          this.onClose();
+          // 延迟触发：避开菜单遮罩的合成事件，确保文件选择器正常弹出
+          setTimeout((): void => {
+            this.onExportLog();
           }, 150);
         })
         Divider().color(T_BORDER_SUBTLE).margin({ top: 3, bottom: 3 })

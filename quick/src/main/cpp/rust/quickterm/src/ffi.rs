@@ -19,17 +19,20 @@ use serde_json::{Value, json};
 use crate::bridge::{self, AppHandle, EventEmitter};
 use crate::config::TunnelConfig;
 use crate::core::rdp::{RdpConnectConfig, RdpInputEvent, RdpSessionManager};
+use crate::core::monitoring::stats::{RemoteStatsSampler, build_stats_script, parse_stats_output};
 use crate::core::remote_exec::exec_ssh_session_command;
 use crate::core::sftp::{
-    create_remote_dir, delete_remote_file, download_remote_file, get_home_dir, list_remote_dir,
-    read_remote_file_text, rename_remote_file, upload_local_file, write_remote_file_text,
+    cancel_transfer, create_remote_dir, delete_remote_file, download_remote_directory,
+    download_remote_file, get_home_dir, list_remote_dir, pause_transfer, read_remote_file_text,
+    rename_remote_file, resume_transfer, upload_local_file, write_remote_file_text,
 };
 use crate::core::ssh::{
     HostKeyVerifyManager, PendingAuthManager, PendingSshAgentAuthManager, PendingSshAuthManager,
     SshAuthResponse, SshConfig, TunnelManager, create_ssh_session,
 };
 use crate::core::{
-    InputOrigin, InputSensitivity, RecordingManager, SerialSessionConfig, SessionCommand,
+    ExistingFileBehavior, InputOrigin, InputSensitivity, RecordingContext, RecordingManager,
+    RecordingMode, RecordingProfile, RotationPolicy, SerialSessionConfig, SessionCommand,
     SessionManager, TelnetEnterMode, TelnetSessionConfig, create_serial_session,
     create_telnet_session, list_serial_ports,
 };
@@ -39,7 +42,9 @@ static HOST_KEY_MANAGER: OnceLock<Arc<HostKeyVerifyManager>> = OnceLock::new();
 static SSH_AUTH_MANAGER: OnceLock<Arc<PendingSshAuthManager>> = OnceLock::new();
 static OTP_AUTH_MANAGER: OnceLock<Arc<PendingAuthManager>> = OnceLock::new();
 static TUNNEL_MANAGER: OnceLock<Arc<TunnelManager>> = OnceLock::new();
+static RECORDING_MANAGER: OnceLock<Arc<RecordingManager>> = OnceLock::new();
 static RDP_MANAGER: OnceLock<Arc<RdpSessionManager>> = OnceLock::new();
+static MONITOR_SAMPLER: OnceLock<RemoteStatsSampler> = OnceLock::new();
 static REQ_COUNTER: AtomicI32 = AtomicI32::new(1);
 
 fn next_request_id() -> i32 {
@@ -73,6 +78,12 @@ fn manager() -> Arc<SessionManager> {
         .get()
         .cloned()
         .expect("quick_init must be called first")
+}
+
+/// 跨调用保持的远端资源采样器：CPU 使用率与网络速率需要相邻两次采样做差分，
+/// 因此必须复用同一实例（按会话保存上次计数快照）。
+fn monitor_sampler() -> &'static RemoteStatsSampler {
+    MONITOR_SAMPLER.get_or_init(RemoteStatsSampler::default)
 }
 
 fn cstr<'a>(ptr: *const c_char) -> String {
@@ -130,7 +141,9 @@ pub extern "C" fn quick_init(config_dir: *const c_char, log_dir: *const c_char) 
     let ssh_auth = Arc::new(PendingSshAuthManager::new());
     bridge::manage(host_key.clone());
     bridge::manage(tunnel.clone());
-    bridge::manage(Arc::new(RecordingManager::new()));
+    let recording = Arc::new(RecordingManager::new());
+    bridge::manage(recording.clone());
+    let _ = RECORDING_MANAGER.set(recording);
     bridge::manage(otp.clone());
     bridge::manage(ssh_auth.clone());
     bridge::manage(Arc::new(PendingSshAgentAuthManager::new()));
@@ -479,6 +492,8 @@ pub extern "C" fn quick_disconnect(session_id: *const c_char) -> i32 {
     crate::runtime::spawn(async move {
         let _ = manager.send_command(&session_id, SessionCommand::Close).await;
         manager.remove_session(&session_id).await;
+        // 清掉监控采样快照，避免会话 id 复用时沿用旧计数
+        monitor_sampler().clear_session(&session_id).await;
     });
     0
 }
@@ -785,6 +800,211 @@ pub extern "C" fn quick_sftp_upload(
     req_id
 }
 
+// ── 目录传输（递归下载远端目录）────────────────────────────────────────────
+//
+// 与单文件传输共用 `transfer-event` 进度契约：目录本身先上报一条
+// `kind = "directory"` 的 started 事件，随后每个子文件以 `parent_id` 关联到
+// 该目录并各自上报进度，目录的 `item_count_completed / item_count_total`
+// 由后端汇总。最终结果同样经 `quick-sftp-done` 回报。
+//
+// 注：未提供"上传目录"接口 —— HarmonyOS 的 DocumentViewPicker 只能选择文件、
+// 没有文件夹选择器，前端拿不到本地目录路径，因此后端不导出该入口。
+
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_sftp_download_dir(
+    session_id: *const c_char,
+    remote_path: *const c_char,
+    local_path: *const c_char,
+) -> i32 {
+    let session_id = cstr(session_id);
+    let remote_path = cstr(remote_path);
+    let local_path = cstr(local_path);
+    if session_id.is_empty() || remote_path.is_empty() || local_path.is_empty() {
+        return -1;
+    }
+    let manager = manager();
+    let app = AppHandle;
+    let req_id = next_request_id();
+    let transfer_id = format!("t{}", req_id);
+    crate::runtime::spawn(async move {
+        let result = to_value_result(
+            download_remote_directory(
+                app,
+                manager,
+                &session_id,
+                &remote_path,
+                &local_path,
+                Some(transfer_id),
+            )
+            .await,
+        );
+        emit_sftp("quick-sftp-done", req_id, &session_id, result, Value::Null);
+    });
+    req_id
+}
+
+// ── 传输控制（暂停 / 恢复 / 取消）──────────────────────────────────────────
+//
+// `transfer_id` 取自 `transfer-event` 负载的 `id` 字段。后端通过
+// `TransferController` 的 `notify` 唤醒在途传输；取消时下载侧会清理半成品。
+// 目标已结束或不存在时后端静默忽略，不视为错误。
+
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_sftp_pause(transfer_id: *const c_char) -> i32 {
+    let transfer_id = cstr(transfer_id);
+    if transfer_id.is_empty() {
+        return -1;
+    }
+    let app = AppHandle;
+    crate::runtime::spawn(async move {
+        if let Err(error) = pause_transfer(app, &transfer_id).await {
+            emit_str("quick-sftp-transfer-error", &error.to_string());
+        }
+    });
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_sftp_resume(transfer_id: *const c_char) -> i32 {
+    let transfer_id = cstr(transfer_id);
+    if transfer_id.is_empty() {
+        return -1;
+    }
+    let app = AppHandle;
+    crate::runtime::spawn(async move {
+        if let Err(error) = resume_transfer(app, &transfer_id).await {
+            emit_str("quick-sftp-transfer-error", &error.to_string());
+        }
+    });
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_sftp_cancel(transfer_id: *const c_char) -> i32 {
+    let transfer_id = cstr(transfer_id);
+    if transfer_id.is_empty() {
+        return -1;
+    }
+    let app = AppHandle;
+    crate::runtime::spawn(async move {
+        if let Err(error) = cancel_transfer(app, &transfer_id).await {
+            emit_str("quick-sftp-transfer-error", &error.to_string());
+        }
+    });
+    0
+}
+
+// ── 会话录制 ───────────────────────────────────────────────────────────────
+//
+// 会话输出由各协议的读取循环实时写入（telnet / serial / ssh 收流处均已调用
+// `RecordingManager::write_output`），因此这里只需负责启停。事件契约：
+//   quick-rec-state —— 启停结果 { session_id, recording, file_path }
+//   quick-rec-error —— 操作失败原因（纯文本）
+//
+// 录制文件路径由前端按沙箱目录指定：不同会话名与时间戳避免互相覆盖。
+
+fn recording_manager() -> Arc<RecordingManager> {
+    RECORDING_MANAGER
+        .get()
+        .cloned()
+        .expect("quick_init must be called first")
+}
+
+/// 开始录制指定会话。`mode`：0 = 文本 transcript（带 IO 标签），1 = Raw（保留转义字节）。
+/// 返回 0 表示已开始，-1 表示失败（原因经 `quick-rec-error` 回传）。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_rec_start(
+    session_id: *const c_char,
+    file_path: *const c_char,
+    mode: i32,
+) -> i32 {
+    let session_id = cstr(session_id);
+    let file_path = cstr(file_path);
+    if session_id.is_empty() || file_path.is_empty() {
+        return -1;
+    }
+    let recordings = recording_manager();
+    let context = RecordingContext {
+        session_id: session_id.clone(),
+        session_name: session_id.clone(),
+        connection_id: None,
+        connection_name: None,
+        group_path: None,
+        protocol: String::new(),
+        host: None,
+        port: None,
+        username: None,
+        started_at: time::OffsetDateTime::now_utc(),
+    };
+    let profile = RecordingProfile {
+        mode: if mode == 1 {
+            RecordingMode::Raw
+        } else {
+            RecordingMode::Transcript
+        },
+        // base_path / path_template 不会生效：下面显式传入 file_path
+        base_path: std::path::PathBuf::new(),
+        path_template: String::new(),
+        include_timestamps: true,
+        include_io_labels: true,
+        include_session_metadata: false,
+        rotation: RotationPolicy::Session,
+        existing_file_behavior: ExistingFileBehavior::Unique,
+        include_binary_transfer_payloads: false,
+    };
+    match recordings.start_with_profile(
+        &session_id,
+        context,
+        profile,
+        Some(std::path::PathBuf::from(&file_path)),
+    ) {
+        Ok(path) => {
+            emit_str(
+                "quick-rec-state",
+                &json!({
+                    "session_id": session_id,
+                    "recording": true,
+                    "file_path": path,
+                })
+                .to_string(),
+            );
+            0
+        }
+        Err(error) => {
+            emit_str("quick-rec-error", &error.to_string());
+            -1
+        }
+    }
+}
+
+/// 停止录制并收尾落盘。结果同样经 `quick-rec-state` 回传。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_rec_stop(session_id: *const c_char) -> i32 {
+    let session_id = cstr(session_id);
+    if session_id.is_empty() {
+        return -1;
+    }
+    let recordings = recording_manager();
+    match recordings.stop(&session_id) {
+        Ok(path) => {
+            emit_str(
+                "quick-rec-state",
+                &json!({
+                    "session_id": session_id,
+                    "recording": false,
+                    "file_path": path,
+                })
+                .to_string(),
+            );
+            0
+        }
+        Err(error) => {
+            emit_str("quick-rec-error", &error.to_string());
+            -1
+        }
+    }
+}
+
 // ── 隧道（端口转发）────────────────────────────────────────────────────────
 //
 // `quick_tunnel_start` 接收 JSON 序列化的 `{ ssh: SshConfig, tunnel: TunnelConfig }`，
@@ -847,20 +1067,9 @@ pub extern "C" fn quick_tunnel_stop(tunnel_id: *const c_char) -> i32 {
 // 结果经 `quick-monitor` / `quick-sysinfo` / `quick-proc` 事件回传，payload 为
 // {"session_id": "...", "ok": bool, "data": "<stdout>"}。
 
-/// 一次性监控命令：CPU + 内存 + 网络 + 磁盘（awk 过滤，输出精简）。
-/// `__DF__` 标记之后的行是 df 的磁盘数据。
-const MON_CMD_ONCE: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
-    awk '/^cpu /{print}' /proc/stat; \
-    awk '/^MemTotal:/{print}' /proc/meminfo; \
-    awk '/^MemFree:/{print}' /proc/meminfo; \
-    awk '/^MemAvailable:/{print}' /proc/meminfo; \
-    awk '/^Buffers:/{print}' /proc/meminfo; \
-    awk '/^Cached:/{print}' /proc/meminfo; \
-    awk '/^SwapTotal:/{print}' /proc/meminfo; \
-    awk '/^SwapFree:/{print}' /proc/meminfo; \
-    cat /proc/net/dev; \
-    echo __DF__; \
-    df -kP 2>/dev/null || df -k 2>/dev/null || df 2>/dev/null\n";
+// 监控采集已升级为 core::monitoring::stats 的结构化脚本 + 跨调用采样器：
+// 输出 UPTIME/LOAD/CPUTICKS/MEMORY/NETDEV/DISK 分节，由 parse_stats_output 解析后
+// 经 RemoteStatsSampler 差分得到 CPU 使用率与网络速率，最终以 RemoteStats JSON 回传。
 
 /// 一次性系统信息命令：__SYS__ 之前为轻量样本节（cpu/meminfo/net/dev/df），
 /// 之后为 KEY=VALUE 详情行（lspci/hostname 较慢，故仅手动触发）。
@@ -912,10 +1121,30 @@ pub extern "C" fn quick_monitor_query(session_id: *const c_char) -> i32 {
     }
     let manager = manager();
     crate::runtime::spawn(async move {
-        let result = exec_ssh_session_command(&manager, &session_id, MON_CMD_ONCE, Duration::from_secs(8))
-            .await
-            .map(|o| o.stdout)
-            .map_err(|e| e.to_string());
+        let sampler = monitor_sampler();
+        // 采样租约：同一会话的采集串行化，避免并发请求打乱差分快照
+        let lease = sampler.lock_session(&session_id).await;
+        let plan = sampler.probe_plan(&session_id).await;
+        let script = build_stats_script(plan);
+        let result = match exec_ssh_session_command(
+            &manager,
+            &session_id,
+            script.as_bytes(),
+            Duration::from_secs(8),
+        )
+        .await
+        {
+            Ok(output) => match parse_stats_output(&output.stdout) {
+                Ok(parsed) => {
+                    let stats = sampler
+                        .complete_snapshot_with_lease(&session_id, &lease, parsed)
+                        .await;
+                    serde_json::to_string(&stats).map_err(|e| e.to_string())
+                }
+                Err(error) => Err(error.to_string()),
+            },
+            Err(error) => Err(error.to_string()),
+        };
         emit_query("quick-monitor", &session_id, result);
     });
     0

@@ -5,7 +5,7 @@ import { inputMethod } from '@kit.IMEKit';
 import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
 import { promptAction, componentUtils, display, window } from '@kit.ArkUI';
 import { abilityAccessCtrl, common, PermissionRequestResult } from '@kit.AbilityKit';
-import { fileIo as fs, picker } from '@kit.CoreFileKit';
+import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import dataPreferences from '@ohos.data.preferences';
 import notificationManager from '@ohos.notificationManager';
@@ -79,6 +79,70 @@ const EVT_PROBE = 18;
 const EVT_TUNNEL = 19;
 const EVT_MFA_PROMPT = 20;
 
+
+// 远端资源监控（core::monitoring::stats 的 RemoteStats JSON，quick-monitor 事件负载）
+interface RemoteSystemStats {
+  hostname: string;
+  uptime_sec: number;
+  os: string;
+  arch: string;
+}
+
+interface RemoteLoadStats {
+  load1: number;
+  load5: number;
+  load15: number;
+}
+
+interface RemoteCpuCoreStats {
+  id: number;
+  usage: number;
+}
+
+interface RemoteCpuStats {
+  model: string;
+  cores: number;
+  usage: number | null;
+  per_core: RemoteCpuCoreStats[];
+  sample_window_ms: number | null;
+  usage_source: string;
+}
+
+interface RemoteMemoryStats {
+  used: number;
+  available: number;
+  cached: number;
+}
+
+interface RemoteNetworkStats {
+  nic: string;
+  state: string;
+  rx_bytes_per_sec: number;
+  tx_bytes_per_sec: number;
+}
+
+interface RemoteNetworkSummaryStats {
+  rx_bytes_per_sec: number;
+  tx_bytes_per_sec: number;
+}
+
+interface RemoteDiskStats {
+  device: string;
+  mount: string;
+  total: number;
+  available: number;
+  use_percent: number;
+}
+
+interface RemoteMonitorStats {
+  system: RemoteSystemStats;
+  load: RemoteLoadStats;
+  cpu: RemoteCpuStats;
+  memory: RemoteMemoryStats;
+  networks: RemoteNetworkStats[];
+  network_summary: RemoteNetworkSummaryStats;
+  disks: RemoteDiskStats[];
+}
 
 // 命令片段（常用命令收藏，点击发送到当前终端执行）
 // 主机在线探测结果（EVT_PROBE 负载）
@@ -1075,6 +1139,7 @@ struct Index {
       this.tunnels = [];
       this.sftpTreeNodes = [];
       this.sftpPath = '/';
+      this.termRecording = false;
       this.draw();
       return;
     }
@@ -1085,6 +1150,7 @@ struct Index {
     this.activeTab = tab;
     this.activeTabId = id;
     this.loadActive();
+    this.syncRecordingState();
   }
 
   // ── 连接管理 ───────────────────────────────────────────────────────────
@@ -1556,8 +1622,232 @@ struct Index {
 
   // 释放标签的连接与 SFTP 资源（批量关闭共用）
   releaseTab(tab: TermTab): void {
+    // 会话若在录制中，先落盘收尾再断开（stop 由后端完成 flush 并回传文件名）
+    if (tab.sessionId !== '' && this.recordingSids.has(tab.sessionId)) {
+      testNapi.quickRecStop(tab.sessionId);
+      this.recordingSids.delete(tab.sessionId);
+      if (tab.sessionId === this.activeTab.sessionId) {
+        this.termRecording = false;
+      }
+    }
     if (tab.connected || tab.sessionId !== '') {
       testNapi.quickDisconnect(tab.sessionId);
+    }
+  }
+
+  // ── 会话录制 ───────────────────────────────────────────────────────────
+  // 落盘位置：应用沙箱 filesDir/recordings（持久化，不会被系统清理缓存），
+  // 文件名带会话名与时间戳，避免多会话 / 多次录制互相覆盖。
+  private recordingDir(): string {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    return ctx.filesDir + '/recordings';
+  }
+
+  // 把会话名转成安全的文件名片段（去掉路径分隔符与空白等非法字符）
+  private recordingFileName(tab: TermTab): string {
+    const raw = tab.session ? tab.session.displayName() : tab.title;
+    const safe = raw.replace(/[\\/:*?"<>|\s]+/g, '_');
+    return 'rec_' + (safe.length > 0 ? safe : 'session') + '_' + Date.now() + '.log';
+  }
+
+  // 切换当前活动会话的录制状态（终端右键菜单入口）
+  toggleRecording(): void {
+    const tab = this.activeTab;
+    if (!tab.connected || tab.sessionId === '') {
+      this.getUIContext().getPromptAction().showToast({ message: '会话未连接，无法录制' });
+      return;
+    }
+    if (this.recordingSids.has(tab.sessionId)) {
+      // 用户主动停止：标记待导出，停止回调到达后自动弹出系统保存选择器
+      this.pendingRecExportSid = tab.sessionId;
+      testNapi.quickRecStop(tab.sessionId);
+      return;
+    }
+    const dir = this.recordingDir();
+    try {
+      if (!fs.accessSync(dir)) {
+        fs.mkdirSync(dir, true);
+      }
+    } catch (e) {
+      hilog.info(DOMAIN, 'quickcore', 'rec dir err: %{public}s', JSON.stringify(e));
+    }
+    // mode 0 = transcript（去除转义序列、带时间戳与 IO 标签）
+    const rc = testNapi.quickRecStart(tab.sessionId, dir + '/' + this.recordingFileName(tab), 0);
+    if (rc < 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '启动录制失败' });
+    }
+  }
+
+  // 依据活动会话刷新 termRecording（切换标签 / 收到录制事件后调用）
+  private syncRecordingState(): void {
+    const tab = this.activeTab;
+    this.termRecording = tab.connected && tab.sessionId !== '' && this.recordingSids.has(tab.sessionId);
+  }
+
+  // 录制启停结果（quick-rec-state 负载：session_id / recording / file_path）
+  private onQuickRecState(payload: string): void {
+    const info = JSON.parse(payload) as Record<string, string | boolean>;
+    const sid = (info['session_id'] ?? '') as string;
+    const recording = info['recording'] === true;
+    const path = (info['file_path'] ?? '') as string;
+    if (sid === '') {
+      return;
+    }
+    if (path !== '') {
+      this.recordingPaths.set(sid, path);
+    }
+    if (recording) {
+      this.recordingSids.add(sid);
+    } else {
+      this.recordingSids.delete(sid);
+    }
+    this.syncRecordingState();
+    const fileName = path.substring(path.lastIndexOf('/') + 1);
+    // 用户主动停止录制：直接弹出系统保存选择器（保存即导出，无需再点菜单）
+    if (!recording && sid === this.pendingRecExportSid) {
+      this.pendingRecExportSid = '';
+      if (path !== '') {
+        // 延迟触发：等回调所在帧结束后再弹选择器，避免与菜单/合成事件抢焦点
+        setTimeout((): void => {
+          this.exportRecordingFile(path, fileName);
+        }, 150);
+      }
+      return;
+    }
+    this.getUIContext().getPromptAction().showToast({
+      message: (recording ? '已开始录制: ' : '录制已保存: ') + fileName,
+    });
+  }
+
+  // 手动导出当前会话最近一次的录制文件（右键菜单"导出录制"）
+  exportRecording(): void {
+    const tab = this.activeTab;
+    if (tab.sessionId !== '' && this.recordingSids.has(tab.sessionId)) {
+      this.getUIContext().getPromptAction().showToast({ message: '录制进行中，请先停止录制' });
+      return;
+    }
+    const filePath = this.latestRecordingPath(tab);
+    if (filePath === '') {
+      this.getUIContext().getPromptAction().showToast({ message: '该会话暂无录制文件' });
+      return;
+    }
+    this.exportRecordingFile(filePath, filePath.substring(filePath.lastIndexOf('/') + 1));
+  }
+
+  // 查最近一次录制文件：优先内存记录，重启后回退为按会话名扫描录制目录
+  private latestRecordingPath(tab: TermTab): string {
+    const remembered: string | undefined =
+      tab.sessionId !== '' ? this.recordingPaths.get(tab.sessionId) : undefined;
+    if (remembered !== undefined && fs.accessSync(remembered)) {
+      return remembered;
+    }
+    const raw = tab.session ? tab.session.displayName() : tab.title;
+    const safe = raw.replace(/[\\/:*?"<>|\s]+/g, '_');
+    const prefix = 'rec_' + (safe.length > 0 ? safe : 'session') + '_';
+    try {
+      const dir = this.recordingDir();
+      if (!fs.accessSync(dir)) {
+        return '';
+      }
+      const names: string[] = fs.listFileSync(dir);
+      let best = '';
+      let bestTs = -1;
+      for (let i = 0; i < names.length; i++) {
+        const name = names[i];
+        if (!name.startsWith(prefix) || !name.endsWith('.log')) {
+          continue;
+        }
+        const ts = parseInt(name.substring(prefix.length, name.length - 4), 10);
+        if (ts > bestTs) {
+          bestTs = ts;
+          best = dir + '/' + name;
+        }
+      }
+      return best;
+    } catch (e) {
+      hilog.info(DOMAIN, 'quickcore', 'scan rec dir err: %{public}s', JSON.stringify(e));
+      return '';
+    }
+  }
+
+  // 把沙箱内的录制文件另存到用户指定位置（系统保存选择器）
+  private exportRecordingFile(filePath: string, fileName: string): void {
+    if (filePath === '' || !fs.accessSync(filePath)) {
+      this.getUIContext().getPromptAction().showToast({ message: '录制文件不存在' });
+      return;
+    }
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const savePicker = new picker.DocumentViewPicker(ctx);
+      const opts = new picker.DocumentSaveOptions();
+      opts.newFileNames = [fileName];
+      savePicker.save(opts).then((uris: Array<string>): void => {
+        if (uris.length === 0) {
+          return; // 用户取消保存
+        }
+        const src = fs.openSync(filePath, fs.OpenMode.READ_ONLY);
+        const dst = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+        fs.copyFileSync(src.fd, dst.fd);
+        fs.closeSync(src.fd);
+        fs.closeSync(dst.fd);
+        this.getUIContext().getPromptAction().showToast({ message: '录制已导出: ' + fileName });
+      }).catch((_e: BusinessError): void => {
+        this.getUIContext().getPromptAction().showToast({ message: '导出失败' });
+      });
+    } catch (e) {
+      this.getUIContext().getPromptAction().showToast({ message: '导出失败' });
+    }
+  }
+
+  // ── 终端日志导出 ────────────────────────────────────────────────────────
+  // 把当前会话的完整回看缓冲（scrollback）与实时屏拼接为纯文本，
+  // 经系统保存选择器写入用户指定位置（文件名带会话名与时间戳）。
+  exportTerminalLog(): void {
+    if (!this.isTerminalActive()) {
+      this.getUIContext().getPromptAction().showToast({ message: '当前无终端会话' });
+      return;
+    }
+    const tab = this.activeTab;
+    const vt = tab.vt;
+    if (vt === null) {
+      this.getUIContext().getPromptAction().showToast({ message: '终端尚未就绪' });
+      return;
+    }
+    const lines: string[] = [];
+    const sb = vt.getScrollback();
+    for (let i = 0; i < sb.length; i++) {
+      lines.push(this.segsToLine(sb[i]).replace(/\s+$/, ''));
+    }
+    const screen = tab.frame.lines;
+    for (let j = 0; j < screen.length; j++) {
+      lines.push(screen[j].replace(/\s+$/, ''));
+    }
+    // 去掉末尾连续空行，避免日志尾部残留大段空白
+    while (lines.length > 0 && lines[lines.length - 1] === '') {
+      lines.pop();
+    }
+    const text = lines.join('\n') + '\n';
+    const rawName = tab.session ? tab.session.displayName() : tab.title;
+    const safe = rawName.replace(/[\\/:*?"<>|\s]+/g, '_');
+    const fileName = 'terminal_' + (safe.length > 0 ? safe : 'session') + '_' + Date.now() + '.log';
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const savePicker = new picker.DocumentViewPicker(ctx);
+      const opts = new picker.DocumentSaveOptions();
+      opts.newFileNames = [fileName];
+      savePicker.save(opts).then((uris: Array<string>): void => {
+        if (uris.length === 0) {
+          return; // 用户取消保存
+        }
+        const file = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+        fs.writeSync(file.fd, text);
+        fs.closeSync(file.fd);
+        this.getUIContext().getPromptAction().showToast({ message: '日志已导出: ' + fileName });
+      }).catch((_e: BusinessError): void => {
+        this.getUIContext().getPromptAction().showToast({ message: '导出失败' });
+      });
+    } catch (e) {
+      this.getUIContext().getPromptAction().showToast({ message: '导出失败' });
     }
   }
 
@@ -1866,6 +2156,11 @@ struct Index {
         this.onQuickSftpDone(payload);
         return;
       }
+      if (event === 'quick-sftp-transfer-error') {
+        // 暂停/恢复/取消失败（目标传输已结束或不存在时后端静默处理，不会走到这里）
+        this.getUIContext().getPromptAction().showToast({ message: '传输控制失败: ' + payload });
+        return;
+      }
       if (event === 'quick-sftp-home') {
         // home 目录回传：作为刚连接会话的初始目录
         this.onQuickSftpHome(payload);
@@ -1896,6 +2191,15 @@ struct Index {
       }
       if (event === 'quick-proc') {
         this.onQuickProc(payload);
+        return;
+      }
+      // 10. 会话录制状态（payload 含 session_id + recording + file_path）
+      if (event === 'quick-rec-state') {
+        this.onQuickRecState(payload);
+        return;
+      }
+      if (event === 'quick-rec-error') {
+        this.getUIContext().getPromptAction().showToast({ message: '录制失败: ' + payload });
         return;
       }
     } catch (e) {
@@ -2756,7 +3060,7 @@ struct Index {
         return;
       }
       if (p['ok'] === true) {
-        this.parseMonitor(tab, p['data'] as string);
+        this.parseMonitorJson(tab, p['data'] as string);
       }
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'quick monitor parse err');
@@ -3036,6 +3340,8 @@ struct Index {
           this.getUIContext().getPromptAction().showToast({ message: '上传失败: ' + String(p['error'] ?? '') });
         }
         this.uploadReqId = -1;
+        this.uploadTransferId = '';
+        this.uploadPaused = false;
         // 继续队列中下一个文件；队列耗尽时内部复位 uploading
         this.uploadStartNext();
         if (tab.id === this.activeTabId) {
@@ -3086,9 +3392,30 @@ struct Index {
     }
   }
 
-  // 文件传输进度（整文件传输，进度由 transfer-event 持续回报）
+  // 文件传输进度（进度 / 暂停 / 恢复 / 目录子项计数均由 transfer-event 回报）
   private onQuickTransfer(ev: QuickTransferEvent): void {
     if (ev.direction === 'download' && this.downloading) {
+      // 记录 transferId：暂停/恢复/取消需要它（事件先于用户操作到达）
+      if (ev.id.length > 0) {
+        this.downloadTransferId = ev.id;
+      }
+      // 目录传输：顶层目录事件携带子项总数/完成数，进度按"已传文件数"呈现
+      if (ev.kind === 'directory') {
+        this.downloadIsDir = true;
+        if (ev.item_count_total != null && ev.item_count_total > 0) {
+          this.downloadDirTotal = ev.item_count_total;
+        }
+        if (ev.item_count_completed != null) {
+          this.downloadDirDone = ev.item_count_completed;
+        }
+      }
+      if (ev.status === 'paused') {
+        this.downloadPaused = true;
+        return;
+      }
+      if (ev.status === 'resumed') {
+        this.downloadPaused = false;
+      }
       this.downloadAcc = ev.bytes_transferred;
       this.downloadTotal = ev.total_size;
       // 节流渲染：每累计 256KB 或到达末尾才刷新进度与网速（后端 50ms 一次回报）
@@ -3098,6 +3425,16 @@ struct Index {
         this.updateTransferSpeed(ev.bytes_transferred);
       }
     } else if (ev.direction === 'upload' && this.uploading) {
+      if (ev.id.length > 0) {
+        this.uploadTransferId = ev.id;
+      }
+      if (ev.status === 'paused') {
+        this.uploadPaused = true;
+        return;
+      }
+      if (ev.status === 'resumed') {
+        this.uploadPaused = false;
+      }
       this.uploadAcc = ev.bytes_transferred;
       this.uploadTotal = ev.total_size;
       if (ev.bytes_transferred - this.uploadDone >= 256 * 1024 ||
@@ -4109,6 +4446,61 @@ struct Index {
     tab.diskList = disks.slice(0, 8);
   }
 
+  // 解析 quick-monitor 的结构化 JSON（RemoteStats）：
+  // CPU 使用率与网络速率已由 Rust 采样器跨次差分计算，这里只做单位格式化与历史入栈。
+  parseMonitorJson(tab: TermTab, text: string): void {
+    let s: RemoteMonitorStats;
+    try {
+      s = JSON.parse(text) as RemoteMonitorStats;
+    } catch (e) {
+      return;
+    }
+    // CPU（usage 可能为 null：采样器尚在预热）
+    if (s.cpu !== undefined && s.cpu !== null) {
+      const cu: number | null = s.cpu.usage;
+      if (cu !== null && cu !== undefined) {
+        tab.cpuUsage = Math.min(100, Math.max(0, Math.round(cu)));
+      }
+    }
+    // 内存：新数据源无总量字段，已用 + 可用 ≈ 总量；cached 单列展示
+    if (s.memory !== undefined && s.memory !== null) {
+      const total = s.memory.used + s.memory.available;
+      if (total > 0) {
+        tab.memUsage = Math.min(100, Math.round(s.memory.used / total * 100));
+        tab.memUsed = this.fmtSize(s.memory.used);
+        tab.memTotal = this.fmtSize(total);
+        tab.cacheUsage = Math.min(100, Math.round(s.memory.cached / total * 100));
+        tab.cacheUsed = this.fmtSize(s.memory.cached);
+        tab.cacheTotal = this.fmtSize(total);
+      }
+    }
+    // 负载（1/5/15 分钟）
+    if (s.load !== undefined && s.load !== null) {
+      tab.loadText = s.load.load1.toFixed(2) + ' / ' + s.load.load5.toFixed(2) + ' / ' + s.load.load15.toFixed(2);
+    }
+    // 网络：Rust 已排除 lo 与虚拟网卡，汇总速率可直接使用
+    if (s.network_summary !== undefined && s.network_summary !== null) {
+      tab.netDown = this.fmtRate(s.network_summary.rx_bytes_per_sec);
+      tab.netUp = this.fmtRate(s.network_summary.tx_bytes_per_sec);
+      tab.netHistory = tab.netHistory.concat(Math.min(1e6, s.network_summary.rx_bytes_per_sec)).slice(-60);
+      tab.localHistory = tab.localHistory.concat(0).slice(-60);
+    }
+    if (s.networks !== undefined && s.networks !== null && s.networks.length > 0) {
+      tab.netIface = s.networks[0].nic;
+    }
+    // 磁盘
+    if (s.disks !== undefined && s.disks !== null) {
+      const list: DiskInfo[] = [];
+      for (const d of s.disks) {
+        if (d.total > 0) {
+          list.push(new DiskInfo(d.mount, this.fmtSize(d.available), this.fmtSize(d.total),
+            Math.min(1, Math.max(0, d.use_percent / 100))));
+        }
+      }
+      tab.diskList = list.slice(0, 8);
+    }
+  }
+
   // 解析 EVT_PROC：__ME__ 后为有效用户名，
   // __PS__ 后为 ps 行；首列非数字（表头 PID）自动跳过，命令列合并内部空格。
   private parseProcs(tab: TermTab, text: string): void {
@@ -4436,6 +4828,23 @@ struct Index {
   private downloadSaveUri: string = '';
   private downloadCanceled: boolean = false;
   private downloadReqId: number = -1;    // quickSftpDownload 返回的 requestId，用于匹配完成事件
+  // 传输控制：transferId 取自 transfer-event 的 id 字段，作为暂停/恢复/取消的目标
+  private downloadTransferId: string = '';
+  @State downloadPaused: boolean = false;
+  // 目录下载：顶层目录事件带子项计数，进度改以"文件个数"呈现（字节数仍照常累加）
+  private downloadIsDir: boolean = false;
+  @State downloadDirTotal: number = 0;
+  @State downloadDirDone: number = 0;
+
+  // ── 会话录制（内核读取循环实时写盘，前端按沙箱目录指定落盘路径）──────────
+  // recordingSids 记录正在录制的会话 id（可同时录制多个后台会话）；
+  // termRecording 为当前活动会话的录制状态，驱动终端右键菜单的"开始/停止录制"。
+  private recordingSids: Set<string> = new Set();
+  // 会话最近一次录制的沙箱文件路径（sessionId → 绝对路径），供停止后自动导出与手动导出使用
+  private recordingPaths: Map<string, string> = new Map();
+  // 用户主动点"停止录制"时记录会话 id：停止回调到达后自动弹出系统保存选择器
+  private pendingRecExportSid: string = '';
+  @State termRecording: boolean = false;
 
   // ── 传输管理弹窗（下载/上传时自动弹出：当前任务进度 + 网速 + 记录）──────
   @State showTransferManager: boolean = false;
@@ -4585,6 +4994,8 @@ struct Index {
     this.downloadAcc = 0;
     this.downloadTotal = 0;
     this.downloadCanceled = false;
+    this.downloadTransferId = '';
+    this.resetDownloadDirState();
     this.downloading = true;
     this.sftpLoading = true;
     this.resetTransferSpeed();
@@ -4603,11 +5014,100 @@ struct Index {
     }
   }
 
+  // 目录下载：选保存位置 → 取其父目录作为落地目录 → 后端递归下载到缓存目录 →
+  // 完成后整目录复制到落地目录（见 finishDownload 的 downloadIsDir 分支）。
+  async downloadDirEntry(e: SftpEntry): Promise<void> {
+    const t = this.activeTab;
+    if (t.kind !== 'terminal' || !t.connected) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
+      return;
+    }
+    if (this.downloading) {
+      this.getUIContext().getPromptAction().showToast({ message: '已有下载进行中' });
+      return;
+    }
+    this.loadTransfers();
+    // 借用文件保存选择器定位目标目录：用户所选文件的父目录即下载落地目录
+    let uri = '';
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const savePicker = new picker.DocumentViewPicker(ctx);
+      const opts = new picker.DocumentSaveOptions();
+      opts.newFileNames = [e.name];
+      const uris = await savePicker.save(opts);
+      if (uris.length === 0) {
+        return; // 用户取消选择保存位置
+      }
+      uri = uris[0];
+    } catch (err) {
+      this.getUIContext().getPromptAction().showToast({ message: '保存位置选择不可用' });
+      return;
+    }
+    const ctx2 = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const tmpDir = ctx2.cacheDir + '/dldir_' + Date.now();
+    this.downloadTmpPath = tmpDir;
+    this.downloadSaveUri = uri;
+    this.downloadName = e.name;
+    this.downloadDone = 0;
+    this.downloadAcc = 0;
+    this.downloadTotal = 0;
+    this.downloadCanceled = false;
+    this.downloadTransferId = '';
+    this.resetDownloadDirState();
+    this.downloadIsDir = true;
+    this.downloading = true;
+    this.sftpLoading = true;
+    this.resetTransferSpeed();
+    this.showTransferManager = true; // 自动弹出传输管理
+    // 进度经 transfer-event（kind=directory + 子项计数）持续回报
+    const rc = testNapi.quickSftpDownloadDir(t.sessionId, this.joinPath(this.sftpPath, e.name), tmpDir);
+    if (rc < 0) {
+      this.downloading = false;
+      this.sftpLoading = false;
+      this.downloadTmpPath = '';
+      this.downloadSaveUri = '';
+      this.downloadReqId = -1;
+      this.resetDownloadDirState();
+      this.getUIContext().getPromptAction().showToast({ message: '目录下载启动失败(' + rc + ')' });
+    } else {
+      this.downloadReqId = rc;
+    }
+  }
+
+  // 递归删除目录（fileIo 无 rmSync，需自行遍历文件与子目录）
+  private removeDirRecursive(dir: string): void {
+    let names: string[] = [];
+    try {
+      names = fs.listFileSync(dir);
+    } catch (e) {
+      return;
+    }
+    for (let i = 0; i < names.length; i++) {
+      const full = dir + '/' + names[i];
+      try {
+        if (fs.statSync(full).isDirectory()) {
+          this.removeDirRecursive(full);
+        } else {
+          fs.unlinkSync(full);
+        }
+      } catch (e) {
+      }
+    }
+    try {
+      fs.rmdirSync(dir);
+    } catch (e) {
+    }
+  }
+
   // 删除下载临时缓存文件（成功/失败/取消后统一清理）
   private cleanupDownloadTmp(): void {
     if (this.downloadTmpPath.length > 0) {
       try {
-        fs.unlinkSync(this.downloadTmpPath);
+        if (this.downloadIsDir) {
+          this.removeDirRecursive(this.downloadTmpPath);
+        } else {
+          fs.unlinkSync(this.downloadTmpPath);
+        }
       } catch (e) {
       }
       this.downloadTmpPath = '';
@@ -4618,16 +5118,32 @@ struct Index {
   private finishDownload(): void {
     let saved = false;
     if (this.downloadTmpPath.length > 0 && this.downloadSaveUri.length > 0) {
-      try {
-        const src = fs.openSync(this.downloadTmpPath, fs.OpenMode.READ_ONLY);
-        const dst = fs.openSync(this.downloadSaveUri,
-          fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
-        fs.copyFileSync(src.fd, dst.fd);
-        fs.closeSync(src.fd);
-        fs.closeSync(dst.fd);
-        saved = true;
-      } catch (e) {
-        hilog.error(DOMAIN, 'quickcore', 'download save err: %{public}s', JSON.stringify(e));
+      if (this.downloadIsDir) {
+        // 目录：落地到用户所选位置所在目录，子目录名沿用远端目录名
+        try {
+          const userPath = new fileUri.FileUri(this.downloadSaveUri).path;
+          const parent = userPath.substring(0, userPath.lastIndexOf('/'));
+          const dest = parent + '/' + this.downloadName;
+          if (fs.accessSync(dest)) {
+            this.removeDirRecursive(dest);
+          }
+          fs.copyDirSync(this.downloadTmpPath, dest, 0);
+          saved = true;
+        } catch (e) {
+          hilog.error(DOMAIN, 'quickcore', 'download dir save err: %{public}s', JSON.stringify(e));
+        }
+      } else {
+        try {
+          const src = fs.openSync(this.downloadTmpPath, fs.OpenMode.READ_ONLY);
+          const dst = fs.openSync(this.downloadSaveUri,
+            fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+          fs.copyFileSync(src.fd, dst.fd);
+          fs.closeSync(src.fd);
+          fs.closeSync(dst.fd);
+          saved = true;
+        } catch (e) {
+          hilog.error(DOMAIN, 'quickcore', 'download save err: %{public}s', JSON.stringify(e));
+        }
       }
     }
     this.cleanupDownloadTmp();
@@ -4660,6 +5176,8 @@ struct Index {
     this.addTransfer(this.downloadName, this.downloadAcc, this.downloadCanceled ? '已取消' : '失败');
     this.downloadSaveUri = '';
     this.downloadReqId = -1;
+    this.downloadTransferId = '';
+    this.resetDownloadDirState();
     this.resumeSftpQueue();
   }
 
@@ -4961,9 +5479,13 @@ struct Index {
 
   // ── 标签页切换：镜像状态双向同步 ────────────────────────────────────────
 
-  // 取消当前下载：Rust 置位取消标志 → EVT_ERROR → failDownload 删除半成品
+  // 取消当前下载：先通知后端置位取消标志（停止传输并清理半成品），前端立即复位 UI；
+  // 后端随后回传的 quick-sftp-done 由 downloadCanceled 标记忽略。
   cancelDownload(): void {
-    // quickterm 未暴露传输取消接口：前端标记取消 + 清理临时文件，后续事件按 requestId 忽略
+    const tid = this.resolveTransferId(this.downloadTransferId, this.downloadReqId);
+    if (tid.length > 0) {
+      testNapi.quickSftpCancel(tid);
+    }
     this.downloadCanceled = true;
     this.downloading = false;
     this.sftpLoading = false;
@@ -4972,7 +5494,38 @@ struct Index {
     this.addTransfer(this.downloadName, this.downloadAcc, '已取消');
     this.downloadSaveUri = '';
     this.downloadReqId = -1;
+    this.downloadTransferId = '';
+    this.resetDownloadDirState();
     this.resumeSftpQueue();
+  }
+
+  // 暂停 / 恢复当前下载：后端挂起在途传输（不断开连接），进度停在当前位置
+  togglePauseDownload(): void {
+    const tid = this.resolveTransferId(this.downloadTransferId, this.downloadReqId);
+    if (tid.length === 0) {
+      return;
+    }
+    if (this.downloadPaused) {
+      testNapi.quickSftpResume(tid);
+    } else {
+      testNapi.quickSftpPause(tid);
+    }
+  }
+
+  // transferId 解析：优先用 transfer-event 回传的 id；事件未到达时按 requestId 推算
+  // （后端约定 transfer_id = "t" + requestId，见 ffi.rs 各传输导出函数）
+  private resolveTransferId(transferId: string, reqId: number): string {
+    if (transferId.length > 0) {
+      return transferId;
+    }
+    return reqId > 0 ? 't' + reqId : '';
+  }
+
+  private resetDownloadDirState(): void {
+    this.downloadIsDir = false;
+    this.downloadDirTotal = 0;
+    this.downloadDirDone = 0;
+    this.downloadPaused = false;
   }
 
   // ── 上传状态 ────────────────────────────────────────────────────────────
@@ -4986,6 +5539,8 @@ struct Index {
   private uploadQueue: string[] = [];
   private uploadReqId: number = -1;   // 当前文件 quickSftpUpload 的 requestId
   private uploadTmpPath: string = ''; // 当前文件复制到缓存的临时路径（上传完删除）
+  private uploadTransferId: string = '';
+  @State uploadPaused: boolean = false;
 
   uploadAction(): void {
     const t = this.activeTab;
@@ -5006,6 +5561,8 @@ struct Index {
           }
         this.uploadQueue = uris.slice();
         this.uploading = true;
+        this.uploadTransferId = '';
+        this.uploadPaused = false;
         this.resetTransferSpeed();
         this.showTransferManager = true; // 自动弹出传输管理
         this.uploadStartNext();
@@ -5067,6 +5624,8 @@ struct Index {
       return;
     }
     this.uploadReqId = rc;
+    this.uploadTransferId = ''; // 新文件的 transferId 待首个事件回传
+    this.uploadPaused = false;
   }
 
   // 删除上传临时缓存文件
@@ -5080,8 +5639,12 @@ struct Index {
     }
   }
 
-  // 取消当前上传：清理临时文件、停止剩余队列（后端无取消接口，完成事件按 requestId 忽略）
+  // 取消当前上传：通知后端取消 + 清理临时文件 + 清空剩余队列
   cancelUpload(): void {
+    const tid = this.resolveTransferId(this.uploadTransferId, this.uploadReqId);
+    if (tid.length > 0) {
+      testNapi.quickSftpCancel(tid);
+    }
     this.uploading = false;
     this.uploadQueue = [];
     if (this.uploadName.length > 0) {
@@ -5090,7 +5653,22 @@ struct Index {
     this.cleanupUploadTmp();
     this.uploadName = '';
     this.uploadReqId = -1;
+    this.uploadTransferId = '';
+    this.uploadPaused = false;
     this.resetTransferSpeed();
+  }
+
+  // 暂停 / 恢复当前上传
+  togglePauseUpload(): void {
+    const tid = this.resolveTransferId(this.uploadTransferId, this.uploadReqId);
+    if (tid.length === 0) {
+      return;
+    }
+    if (this.uploadPaused) {
+      testNapi.quickSftpResume(tid);
+    } else {
+      testNapi.quickSftpPause(tid);
+    }
   }
 
   // 查看/编辑：文本方式打开（readonly=true 只读高亮预览）。
@@ -8897,6 +9475,13 @@ struct Index {
                     this.sftpEnterDir(e.name);
                   }
                 })
+                this.MenuRow('下载此目录...', T_TEXT_PRIMARY, (): void => {
+                  const e = this.fileMenuEntry;
+                  this.fileMenuEntry = null;
+                  if (e) {
+                    this.downloadDirEntry(e);
+                  }
+                })
               } else {
                 this.MenuRow('下载...', T_TEXT_PRIMARY, (): void => {
                   const e = this.fileMenuEntry;
@@ -9596,6 +10181,16 @@ struct Index {
           onClearAll: (): void => {
             this.clearAllTerminal();
           },
+          recording: this.termRecording,
+          onToggleRecord: (): void => {
+            this.toggleRecording();
+          },
+          onExportRecord: (): void => {
+            this.exportRecording();
+          },
+          onExportLog: (): void => {
+            this.exportTerminalLog();
+          },
         })
       }
       if (this.fileMenuEntry !== null || this.blankMenuOpen) {
@@ -9726,11 +10321,15 @@ struct Index {
           downloadDone: this.downloadDone,
           downloadTotal: this.downloadTotal,
           downloadAcc: this.downloadAcc,
+          downloadPaused: this.downloadPaused,
+          downloadDirTotal: this.downloadDirTotal,
+          downloadDirDone: this.downloadDirDone,
           uploading: this.uploading,
           uploadName: this.uploadName,
           uploadDone: this.uploadDone,
           uploadTotal: this.uploadTotal,
           uploadAcc: this.uploadAcc,
+          uploadPaused: this.uploadPaused,
           transferSpeed: this.transferSpeed,
           transfers: this.transfers,
           dialogOpacity: $dialogOpacity,
@@ -9742,6 +10341,12 @@ struct Index {
           },
           onCancelUpload: (): void => {
             this.cancelUpload();
+          },
+          onTogglePauseDownload: (): void => {
+            this.togglePauseDownload();
+          },
+          onTogglePauseUpload: (): void => {
+            this.togglePauseUpload();
           },
         })
       }

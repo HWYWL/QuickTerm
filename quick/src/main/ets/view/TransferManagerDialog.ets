@@ -24,18 +24,25 @@ export struct TransferManagerDialog {
   @Prop downloadDone: number = 0;
   @Prop downloadTotal: number = 0;
   @Prop downloadAcc: number = 0;
+  // 传输控制：暂停态 + 目录传输的"已传文件数"（均由父组件按 transfer-event 驱动）
+  @Prop downloadPaused: boolean = false;
+  @Prop downloadDirTotal: number = 0;
+  @Prop downloadDirDone: number = 0;
   // 上传进度
   @Prop uploading: boolean = false;
   @Prop uploadName: string = '';
   @Prop uploadDone: number = 0;
   @Prop uploadTotal: number = 0;
   @Prop uploadAcc: number = 0;
+  @Prop uploadPaused: boolean = false;
   @Prop transferSpeed: string = '';
   @Prop transfers: TransferItem[] = [];
   @Link dialogOpacity: number;
   onClose: () => void = (): void => {};
   onCancelDownload: () => void = (): void => {};
   onCancelUpload: () => void = (): void => {};
+  onTogglePauseDownload: () => void = (): void => {};
+  onTogglePauseUpload: () => void = (): void => {};
   // 弹窗私有：标题栏拖拽偏移
   @State tmOffX: number = 0;
   @State tmOffY: number = 0;
@@ -45,6 +52,17 @@ export struct TransferManagerDialog {
     const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
       .toString(16).padStart(2, '0');
     return '#' + a + hex.substring(1);
+  }
+
+  // 进度描述：百分比 · 已传/总量（目录传输再追加"已完成/总数 个文件"）
+  private progressText(done: number, total: number, acc: number,
+    dirDone: number, dirTotal: number): string {
+    const pct = total > 0 ? Math.floor(done * 100 / total) + '% · ' : '';
+    const size = FormatUtil.fmtSize(acc) + (total > 0 ? ' / ' + FormatUtil.fmtSize(total) : '');
+    if (dirTotal > 0) {
+      return pct + size + ' · ' + dirDone + '/' + dirTotal + ' 个文件';
+    }
+    return pct + size;
   }
 
   build() {
@@ -99,6 +117,16 @@ export struct TransferManagerDialog {
               Text(this.transferSpeed.length > 0 ? this.transferSpeed : '--')
                 .fontSize(FS_XS)
                 .fontColor(T_ACCENT)
+              Button(this.downloadPaused ? '继续' : '暂停')
+                .height(24)
+                .fontSize(FS_XS)
+                .backgroundColor(T_BTN_SECONDARY)
+                .fontColor(COL_ACCENT)
+                .border({ width: 1, color: COL_BORDER })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .onClick((): void => {
+                  this.onTogglePauseDownload();
+                })
               Button('取消')
                 .height(24)
                 .fontSize(FS_XS)
@@ -119,10 +147,8 @@ export struct TransferManagerDialog {
               .backgroundColor('#30333c')
               .width('100%')
               .height(12)
-            Text((this.downloadTotal > 0
-              ? Math.floor(this.downloadDone * 100 / this.downloadTotal) + '% · '
-              : '') + FormatUtil.fmtSize(this.downloadAcc) +
-              (this.downloadTotal > 0 ? ' / ' + FormatUtil.fmtSize(this.downloadTotal) : ''))
+            Text(this.progressText(this.downloadDone, this.downloadTotal, this.downloadAcc,
+              this.downloadDirDone, this.downloadDirTotal))
               .fontSize(FS_XS)
               .fontColor(COL_FG_DIM)
               .width('100%')
@@ -142,6 +168,16 @@ export struct TransferManagerDialog {
               Text(this.transferSpeed.length > 0 ? this.transferSpeed : '--')
                 .fontSize(FS_XS)
                 .fontColor(T_ACCENT)
+              Button(this.uploadPaused ? '继续' : '暂停')
+                .height(24)
+                .fontSize(FS_XS)
+                .backgroundColor(T_BTN_SECONDARY)
+                .fontColor(COL_ACCENT)
+                .border({ width: 1, color: COL_BORDER })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .onClick((): void => {
+                  this.onTogglePauseUpload();
+                })
               Button('取消')
                 .height(24)
                 .fontSize(FS_XS)
@@ -162,10 +198,7 @@ export struct TransferManagerDialog {
               .backgroundColor('#30333c')
               .width('100%')
               .height(12)
-            Text((this.uploadTotal > 0
-              ? Math.floor(this.uploadDone * 100 / this.uploadTotal) + '% · '
-              : '') + FormatUtil.fmtSize(this.uploadAcc) +
-              (this.uploadTotal > 0 ? ' / ' + FormatUtil.fmtSize(this.uploadTotal) : ''))
+            Text(this.progressText(this.uploadDone, this.uploadTotal, this.uploadAcc, 0, 0))
               .fontSize(FS_XS)
               .fontColor(COL_FG_DIM)
               .width('100%')

@@ -114,6 +114,12 @@ export class TermTab {
   swapUsage: number = 0;
   swapUsed: string = '0M';
   swapTotal: string = '0M';
+  // 系统缓存（/proc/meminfo 的 Buffers+Cached+SReclaimable，新监控数据源提供）
+  cacheUsage: number = 0;
+  cacheUsed: string = '0M';
+  cacheTotal: string = '0M';
+  // 系统负载（1/5/15 分钟，新监控数据源提供）
+  loadText: string = '-';
   netUp: string = '0 KB/s';
   netDown: string = '0 KB/s';
   netIface: string = '-';

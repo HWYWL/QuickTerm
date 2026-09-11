@@ -99,6 +99,12 @@ extern "C" {
     int32_t quick_sftp_rename(const char* session_id, const char* from, const char* to);
     int32_t quick_sftp_download(const char* session_id, const char* remote_path, const char* local_path);
     int32_t quick_sftp_upload(const char* session_id, const char* local_path, const char* remote_path);
+    int32_t quick_sftp_download_dir(const char* session_id, const char* remote_path, const char* local_path);
+    int32_t quick_sftp_pause(const char* transfer_id);
+    int32_t quick_sftp_resume(const char* transfer_id);
+    int32_t quick_sftp_cancel(const char* transfer_id);
+    int32_t quick_rec_start(const char* session_id, const char* file_path, int32_t mode);
+    int32_t quick_rec_stop(const char* session_id);
 
     // 隧道（端口转发）
     int32_t quick_tunnel_start(const char* tunnel_json);
@@ -538,6 +544,67 @@ static napi_value QuickSftpUpload(napi_env env, napi_callback_info info) {
     std::string local = QuickGetStr(env, args[1]);
     std::string remote = QuickGetStr(env, args[2]);
     return QuickMakeInt(env, quick_sftp_upload(sid.c_str(), local.c_str(), remote.c_str()));
+}
+
+// ArkTS: quickSftpDownloadDir(sessionId, remotePath, localPath): number
+// 递归下载远端目录到本地沙箱路径，进度经 transfer-event，结果经 quick-sftp-done。
+static napi_value QuickSftpDownloadDir(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    std::string remote = QuickGetStr(env, args[1]);
+    std::string local = QuickGetStr(env, args[2]);
+    return QuickMakeInt(env, quick_sftp_download_dir(sid.c_str(), remote.c_str(), local.c_str()));
+}
+
+// ArkTS: quickSftpPause(transferId): number（transferId 取自 transfer-event 的 id）
+static napi_value QuickSftpPause(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string tid = QuickGetStr(env, args[0]);
+    return QuickMakeInt(env, quick_sftp_pause(tid.c_str()));
+}
+
+// ArkTS: quickSftpResume(transferId): number
+static napi_value QuickSftpResume(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string tid = QuickGetStr(env, args[0]);
+    return QuickMakeInt(env, quick_sftp_resume(tid.c_str()));
+}
+
+// ArkTS: quickSftpCancel(transferId): number
+static napi_value QuickSftpCancel(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string tid = QuickGetStr(env, args[0]);
+    return QuickMakeInt(env, quick_sftp_cancel(tid.c_str()));
+}
+
+// ArkTS: quickRecStart(sessionId, filePath, mode): number
+// mode: 0 = 文本 transcript，1 = Raw。结果经 quick-rec-state / quick-rec-error 事件回传。
+static napi_value QuickRecStart(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    std::string path = QuickGetStr(env, args[1]);
+    int32_t mode = 0;
+    napi_get_value_int32(env, args[2], &mode);
+    return QuickMakeInt(env, quick_rec_start(sid.c_str(), path.c_str(), mode));
+}
+
+// ArkTS: quickRecStop(sessionId): number
+static napi_value QuickRecStop(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    return QuickMakeInt(env, quick_rec_stop(sid.c_str()));
 }
 
 // ArkTS: quickTunnelStart(tunnelJson): number
@@ -1266,6 +1333,12 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickSftpRename", nullptr, QuickSftpRename, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpDownload", nullptr, QuickSftpDownload, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpUpload", nullptr, QuickSftpUpload, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickSftpDownloadDir", nullptr, QuickSftpDownloadDir, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickSftpPause", nullptr, QuickSftpPause, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickSftpResume", nullptr, QuickSftpResume, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickSftpCancel", nullptr, QuickSftpCancel, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickRecStart", nullptr, QuickRecStart, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickRecStop", nullptr, QuickRecStop, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickTunnelStart", nullptr, QuickTunnelStart, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickTunnelStop", nullptr, QuickTunnelStop, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickMonitorQuery", nullptr, QuickMonitorQuery, nullptr, nullptr, nullptr, napi_default, nullptr },

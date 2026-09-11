@@ -84,6 +84,15 @@ export const quickSftpRm: (sessionId: string, path: string) => number;
 export const quickSftpRename: (sessionId: string, from: string, to: string) => number;
 export const quickSftpDownload: (sessionId: string, remotePath: string, localPath: string) => number;
 export const quickSftpUpload: (sessionId: string, localPath: string, remotePath: string) => number;
+// 递归目录传输（进度经 transfer-event，结果经 quick-sftp-done）
+export const quickSftpDownloadDir: (sessionId: string, remotePath: string, localPath: string) => number;
+// 传输控制：transferId 取自 transfer-event 负载的 id 字段
+export const quickSftpPause: (transferId: string) => number;
+export const quickSftpResume: (transferId: string) => number;
+export const quickSftpCancel: (transferId: string) => number;
+// 会话录制：mode 0 = 文本 transcript，1 = Raw；结果经 quick-rec-state / quick-rec-error 事件回传
+export const quickRecStart: (sessionId: string, filePath: string, mode: number) => number;
+export const quickRecStop: (sessionId: string) => number;
 
 // 隧道（端口转发）—— tunnelJson 为 TunnelConfig JSON，结果经 tunnel-runtime 事件
 export const quickTunnelStart: (tunnelJson: string) => number;

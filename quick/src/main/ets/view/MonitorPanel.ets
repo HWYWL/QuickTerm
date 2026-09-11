@@ -1,5 +1,5 @@
 // 右侧"运行状态"监控边栏（220px 垂直停靠）
-// 结构：状态头（圆点+标题+折叠钮 / host 行可点击复制）│服务器资源（CPU/内存/交换）
+// 结构：状态头（圆点+标题+折叠钮 / host 行可点击复制）│服务器资源（CPU/内存/缓存/负载）
 //      │网络（远端图表 + 本机图表）│磁盘（路径 + 可用/大小 + 用量底色）│版本号
 // 状态观察：@ObjectLink 直读 TermTab；StatRow/NetGraph 子组件内直读属性，
 // 避免父 @Builder 传值参数导致的刷新失效
@@ -16,14 +16,14 @@ struct StatRow {
   @ObjectLink tab: TermTab;
   label: string = '';
   barColor: ResourceColor = T_ACCENT;
-  mode: string = 'cpu'; // 'cpu' | 'mem' | 'swap'
+  mode: string = 'cpu'; // 'cpu' | 'mem' | 'cache'
 
   percent(): number {
     if (this.mode === 'mem') {
       return this.tab.memUsage;
     }
-    if (this.mode === 'swap') {
-      return this.tab.swapUsage;
+    if (this.mode === 'cache') {
+      return this.tab.cacheUsage;
     }
     return this.tab.cpuUsage;
   }
@@ -32,8 +32,8 @@ struct StatRow {
     if (this.mode === 'mem') {
       return this.tab.memUsed + '/' + this.tab.memTotal;
     }
-    if (this.mode === 'swap') {
-      return this.tab.swapUsed + '/' + this.tab.swapTotal;
+    if (this.mode === 'cache') {
+      return this.tab.cacheUsed + '/' + this.tab.cacheTotal;
     }
     return '';
   }
@@ -257,10 +257,27 @@ export struct MonitorPanel {
       Column() {
         StatRow({ tab: this.tab, label: 'CPU', barColor: T_ACCENT, mode: 'cpu' })
         StatRow({ tab: this.tab, label: '内存', barColor: T_SUCCESS, mode: 'mem' })
-        StatRow({ tab: this.tab, label: '交换', barColor: T_WARNING, mode: 'swap' })
+        StatRow({ tab: this.tab, label: '缓存', barColor: T_WARNING, mode: 'cache' })
       }
       .width('100%')
       .margin({ top: 6 })
+
+      // 系统负载（1/5/15 分钟平均，新监控数据源提供）
+      Row() {
+        Text('负载')
+          .fontSize(FS_SM)
+          .fontColor(T_TEXT_SECONDARY)
+          .width(52)
+          .maxLines(1)
+        Text(this.tab.loadText)
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_MUTED)
+          .layoutWeight(1)
+          .maxLines(1)
+      }
+      .width('100%')
+      .height(20)
+      .alignItems(VerticalAlign.Center)
 
       Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
 
