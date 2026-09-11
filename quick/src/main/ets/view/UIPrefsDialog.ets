@@ -48,6 +48,17 @@ export struct UIPrefsDialog {
   @Link hlColor: string;
   @Link hlIgnoreCase: boolean;
   @Link hlEditId: string;
+  // ── 会话录制（设置 → 录制分类）──────────────────────────────────────
+  @Link recAutoStart: boolean;
+  @Link recRawMode: boolean;
+  @Link recTimestamps: boolean;
+  @Link recIoLabels: boolean;
+  @Link recSessionMeta: boolean;
+  @Link recRotation: string;
+  @Link recRotationMb: number;
+  @Link recPathTemplate: string;
+  // 打开录制文件管理面板（实现在父组件，共用沙箱文件系统访问）
+  onOpenRecManager: () => void = (): void => {};
   // ── 动作回调（实现留在父组件，涉及持久化与终端重绘）────────────────
   onClose: () => void = (): void => {};
   onSaveTermPrefs: () => void = (): void => {};
@@ -92,10 +103,29 @@ export struct UIPrefsDialog {
     { icon: $r('sys.symbol.paintbrush'), label: '文本高亮' },
     { icon: $r('sys.symbol.keyboard'), label: '快捷键' },
     { icon: $r('sys.symbol.square_grid_2x2'), label: '侧栏' },
+    { icon: $r('sys.symbol.record_circle'), label: '录制' },
     { icon: $r('sys.symbol.icloud'), label: '会话同步' },
     { icon: $r('sys.symbol.arrow_down'), label: '下载' },
     { icon: $r('sys.symbol.info_circle'), label: '关于' },
   ];
+
+  // 录制轮转策略的分段选择按钮（设置 → 录制）
+  @Builder
+  recSegBtn(label: string, value: string) {
+    Text(label)
+      .fontSize(FS_SM)
+      .fontColor(this.recRotation === value ? COL_FG : T_TEXT_SECONDARY)
+      .textAlign(TextAlign.Center)
+      .padding({ top: 6, bottom: 6 })
+      .layoutWeight(1)
+      .borderRadius(RADIUS_SM)
+      .backgroundColor(this.recRotation === value ? T_BG_ELEVATED : T_BG_PANEL_ALT)
+      .margin({ right: 6 })
+      .onClick((): void => {
+        this.recRotation = value;
+        this.onSaveTermPrefs();
+      })
+  }
 
   // 面板底色：按全局弹窗透明度合成 alpha（原 Index.panelBlur）
   private panelBlur(hex: string): string {
@@ -1330,20 +1360,225 @@ export struct UIPrefsDialog {
               .width('100%')
               .alignItems(HorizontalAlign.Start)
             } else if (this.uiPrefSel === 7) {
+              // 录制分类：启停时机、落盘格式、轮转策略与路径模板
+              Scroll() {
+                Column({ space: 16 }) {
+                  Row() {
+                    Column() {
+                      Text('连接后自动录制')
+                        .fontSize(FS_MD)
+                        .fontColor(COL_FG)
+                      Text('会话连接成功后立即开始记录，无需手动开启')
+                        .fontSize(FS_XS)
+                        .fontColor(COL_FG_DIM)
+                        .margin({ top: 3 })
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+                    Toggle({ type: ToggleType.Switch, isOn: this.recAutoStart })
+                      .selectedColor(T_ACCENT)
+                      .onChange((v: boolean): void => {
+                        this.recAutoStart = v;
+                        this.onSaveTermPrefs();
+                      })
+                  }
+                  .width('100%')
+
+                  Row() {
+                    Column() {
+                      Text('原始字节流')
+                        .fontSize(FS_MD)
+                        .fontColor(COL_FG)
+                      Text('保留 ANSI 转义序列，便于事后原样回放；关闭则记录纯文本')
+                        .fontSize(FS_XS)
+                        .fontColor(COL_FG_DIM)
+                        .margin({ top: 3 })
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+                    Toggle({ type: ToggleType.Switch, isOn: this.recRawMode })
+                      .selectedColor(T_ACCENT)
+                      .onChange((v: boolean): void => {
+                        this.recRawMode = v;
+                        this.onSaveTermPrefs();
+                      })
+                  }
+                  .width('100%')
+
+                  Row() {
+                    Column() {
+                      Text('每行时间戳')
+                        .fontSize(FS_MD)
+                        .fontColor(COL_FG)
+                      Text('文本模式下为每行输出添加时间戳（原始字节流不使用）')
+                        .fontSize(FS_XS)
+                        .fontColor(COL_FG_DIM)
+                        .margin({ top: 3 })
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+                    Toggle({ type: ToggleType.Switch, isOn: this.recTimestamps })
+                      .selectedColor(T_ACCENT)
+                      .onChange((v: boolean): void => {
+                        this.recTimestamps = v;
+                        this.onSaveTermPrefs();
+                      })
+                  }
+                  .width('100%')
+
+                  Row() {
+                    Column() {
+                      Text('标注输入/输出方向')
+                        .fontSize(FS_MD)
+                        .fontColor(COL_FG)
+                      Text('区分本机输入与远端输出，便于事后检索')
+                        .fontSize(FS_XS)
+                        .fontColor(COL_FG_DIM)
+                        .margin({ top: 3 })
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+                    Toggle({ type: ToggleType.Switch, isOn: this.recIoLabels })
+                      .selectedColor(T_ACCENT)
+                      .onChange((v: boolean): void => {
+                        this.recIoLabels = v;
+                        this.onSaveTermPrefs();
+                      })
+                  }
+                  .width('100%')
+
+                  Row() {
+                    Column() {
+                      Text('写入会话信息头')
+                        .fontSize(FS_MD)
+                        .fontColor(COL_FG)
+                      Text('文件开头记录协议、主机、用户名等上下文')
+                        .fontSize(FS_XS)
+                        .fontColor(COL_FG_DIM)
+                        .margin({ top: 3 })
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+                    Toggle({ type: ToggleType.Switch, isOn: this.recSessionMeta })
+                      .selectedColor(T_ACCENT)
+                      .onChange((v: boolean): void => {
+                        this.recSessionMeta = v;
+                        this.onSaveTermPrefs();
+                      })
+                  }
+                  .width('100%')
+
+                  // 轮转策略：单文件 / 按天新建 / 超过大小后新建
+                  Column({ space: 10 }) {
+                    Column() {
+                      Text('文件轮转')
+                        .fontSize(FS_MD)
+                        .fontColor(COL_FG)
+                      Text('长时间录制时自动切分文件，避免单文件过大')
+                        .fontSize(FS_XS)
+                        .fontColor(COL_FG_DIM)
+                        .margin({ top: 3 })
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .width('100%')
+                    Row() {
+                      this.recSegBtn('单文件', 'session')
+                      this.recSegBtn('按天', 'daily')
+                      this.recSegBtn('按大小', 'size')
+                    }
+                    .width('100%')
+                    if (this.recRotation === 'size') {
+                      Row() {
+                        Text('单文件上限')
+                          .fontSize(FS_SM)
+                          .fontColor(COL_FG)
+                          .layoutWeight(1)
+                        TextInput({ text: this.recRotationMb.toString() })
+                          .type(InputType.Number)
+                          .width(90)
+                          .height(32)
+                          .fontSize(FS_SM)
+                          .backgroundColor(T_BG_PANEL_ALT)
+                          .borderRadius(RADIUS_SM)
+                          .onChange((v: string): void => {
+                            const n = parseInt(v, 10);
+                            if (!isNaN(n) && n > 0) {
+                              this.recRotationMb = n;
+                              this.onSaveTermPrefs();
+                            }
+                          })
+                        Text('MB')
+                          .fontSize(FS_SM)
+                          .fontColor(COL_FG_DIM)
+                          .margin({ left: 6 })
+                      }
+                      .width('100%')
+                    }
+                  }
+                  .width('100%')
+
+                  // 路径模板：留空则用内核内置模板
+                  Column({ space: 8 }) {
+                    Column() {
+                      Text('路径模板')
+                        .fontSize(FS_MD)
+                        .fontColor(COL_FG)
+                      Text('留空使用内核默认模板；可用占位符 {group} {session} {yyyy} {MM} {dd} {HH} {mm} {ss} {SSS} {session_short_id}')
+                        .fontSize(FS_XS)
+                        .fontColor(COL_FG_DIM)
+                        .margin({ top: 3 })
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .width('100%')
+                    TextInput({ text: this.recPathTemplate, placeholder: '留空使用默认模板' })
+                      .width('100%')
+                      .height(34)
+                      .fontSize(FS_SM)
+                      .backgroundColor(T_BG_PANEL_ALT)
+                      .borderRadius(RADIUS_SM)
+                      .onChange((v: string): void => {
+                        this.recPathTemplate = v;
+                        this.onSaveTermPrefs();
+                      })
+                  }
+                  .width('100%')
+
+                  Row() {
+                    Text('管理录制文件（预览 / 重命名 / 删除 / 导出）')
+                      .fontSize(FS_SM)
+                      .fontColor(COL_FG)
+                      .layoutWeight(1)
+                    Text('打开')
+                      .fontSize(FS_SM)
+                      .fontColor(T_ACCENT)
+                      .onClick((): void => {
+                        this.onOpenRecManager();
+                      })
+                  }
+                  .width('100%')
+                  .padding({ top: 4 })
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+              }
+              .layoutWeight(1)
+              .width('100%')
+              .scrollBar(BarState.Auto)
+            } else if (this.uiPrefSel === 8) {
               // 会话同步：主密码 / 远端通道 / 上传拉取 / 冲突 / 历史
               CloudSyncPanel({
                 providePayload: this.provideSyncPayload,
                 onApplySessions: this.onApplySyncedSessions,
                 onUnlocked: this.onSyncUnlocked,
               })
-            } else if (this.uiPrefSel === 8) {
+            } else if (this.uiPrefSel === 9) {
               // 下载分类：内容与文件模块传输记录一致
               Column() {
                 this.transferBody()
                 }
               .layoutWeight(1)
               .width('100%')
-            } else if (this.uiPrefSel === 9) {
+            } else if (this.uiPrefSel === 10) {
               // 关于分类：内容与关于弹窗一致
               Scroll() {
                 Column() {

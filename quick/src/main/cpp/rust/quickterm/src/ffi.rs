@@ -977,6 +977,132 @@ pub extern "C" fn quick_rec_start(
     }
 }
 
+/// 录制启动请求（snake_case，字段均可省略，省略时沿用与 `quick_rec_start` 一致的默认值）。
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+struct QuickRecContextReq {
+    #[serde(default)]
+    session_name: Option<String>,
+    #[serde(default)]
+    connection_id: Option<String>,
+    #[serde(default)]
+    connection_name: Option<String>,
+    #[serde(default)]
+    group_path: Option<String>,
+    #[serde(default)]
+    protocol: Option<String>,
+    #[serde(default)]
+    host: Option<String>,
+    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default)]
+    username: Option<String>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+struct QuickRecStartReq {
+    #[serde(default)]
+    base_path: Option<String>,
+    #[serde(default)]
+    path_template: Option<String>,
+    #[serde(default)]
+    mode: Option<RecordingMode>,
+    #[serde(default)]
+    include_timestamps: Option<bool>,
+    #[serde(default)]
+    include_io_labels: Option<bool>,
+    #[serde(default)]
+    include_session_metadata: Option<bool>,
+    #[serde(default)]
+    include_binary_transfer_payloads: Option<bool>,
+    #[serde(default)]
+    rotation: Option<RotationPolicy>,
+    #[serde(default)]
+    existing_file_behavior: Option<ExistingFileBehavior>,
+    #[serde(default)]
+    context: Option<QuickRecContextReq>,
+}
+
+/// 按前端下发的完整配置开始录制（`quickRecStartProfile`）。
+///
+/// 与 `quick_rec_start` 的差异：不再由前端指定最终文件路径，而是只给出沙箱根目录，
+/// 由 Rust 依据 `path_template` 生成路径 —— 只有这样 `rotation`（按天 / 按大小）
+/// 与 `existing_file_behavior` 才会真正生效。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_rec_start_profile(
+    session_id: *const c_char,
+    request_json: *const c_char,
+) -> i32 {
+    let session_id = cstr(session_id);
+    let request_json = cstr(request_json);
+    if session_id.is_empty() {
+        return -1;
+    }
+    let request: QuickRecStartReq = if request_json.is_empty() {
+        QuickRecStartReq::default()
+    } else {
+        match serde_json::from_str(&request_json) {
+            Ok(value) => value,
+            Err(error) => {
+                emit_str("quick-rec-error", &format!("录制配置解析失败：{error}"));
+                return -1;
+            }
+        }
+    };
+    let base_path = request.base_path.unwrap_or_default();
+    if base_path.trim().is_empty() {
+        emit_str("quick-rec-error", "录制目录为空，无法开始录制");
+        return -1;
+    }
+    let raw_context = request.context.unwrap_or_default();
+    let context = RecordingContext {
+        session_id: session_id.clone(),
+        session_name: raw_context
+            .session_name
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| session_id.clone()),
+        connection_id: raw_context.connection_id,
+        connection_name: raw_context.connection_name,
+        group_path: raw_context.group_path,
+        protocol: raw_context.protocol.unwrap_or_default(),
+        host: raw_context.host,
+        port: raw_context.port,
+        username: raw_context.username,
+        started_at: time::OffsetDateTime::now_utc(),
+    };
+    let profile = RecordingProfile {
+        mode: request.mode.unwrap_or_default(),
+        base_path: PathBuf::from(base_path),
+        path_template: request.path_template.unwrap_or_default(),
+        include_timestamps: request.include_timestamps.unwrap_or(true),
+        include_io_labels: request.include_io_labels.unwrap_or(true),
+        include_session_metadata: request.include_session_metadata.unwrap_or(false),
+        rotation: request.rotation.unwrap_or_default(),
+        existing_file_behavior: request.existing_file_behavior.unwrap_or_default(),
+        include_binary_transfer_payloads: request.include_binary_transfer_payloads.unwrap_or(false),
+    };
+    let recordings = recording_manager();
+    match recordings.start_with_profile(&session_id, context, profile, None) {
+        Ok(path) => {
+            emit_str(
+                "quick-rec-state",
+                &json!({
+                    "session_id": session_id,
+                    "recording": true,
+                    "file_path": path,
+                })
+                .to_string(),
+            );
+            0
+        }
+        Err(error) => {
+            emit_str("quick-rec-error", &error.to_string());
+            -1
+        }
+    }
+}
+
 /// 停止录制并收尾落盘。结果同样经 `quick-rec-state` 回传。
 #[unsafe(no_mangle)]
 pub extern "C" fn quick_rec_stop(session_id: *const c_char) -> i32 {

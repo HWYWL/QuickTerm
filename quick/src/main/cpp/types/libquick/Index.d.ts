@@ -92,6 +92,13 @@ export const quickSftpResume: (transferId: string) => number;
 export const quickSftpCancel: (transferId: string) => number;
 // 会话录制：mode 0 = 文本 transcript，1 = Raw；结果经 quick-rec-state / quick-rec-error 事件回传
 export const quickRecStart: (sessionId: string, filePath: string, mode: number) => number;
+// 会话录制（完整配置）：requestJson 字段 snake_case，均可省略 ——
+// base_path / path_template / mode / include_timestamps / include_io_labels /
+// include_session_metadata / include_binary_transfer_payloads / rotation / existing_file_behavior / context。
+// rotation: {"type":"session"} | {"type":"daily"} | {"type":"size","max_bytes":N}；
+// context: { session_name, connection_id, connection_name, group_path, protocol, host, port, username }。
+// 文件路径由 Rust 依 base_path + path_template 生成，轮转策略据此生效；结果同样经事件回传。
+export const quickRecStartProfile: (sessionId: string, requestJson: string) => number;
 export const quickRecStop: (sessionId: string) => number;
 
 // 隧道（端口转发）—— tunnelJson 为 TunnelConfig JSON，结果经 tunnel-runtime 事件

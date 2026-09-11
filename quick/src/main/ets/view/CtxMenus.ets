@@ -28,6 +28,8 @@ export struct TermCtxMenu {
   onToggleRecord: () => void = (): void => {};
   // 导出录制文件（沙箱内 rec_*.log）到用户指定位置
   onExportRecord: () => void = (): void => {};
+  // 打开录制文件管理面板（浏览 / 预览 / 重命名 / 删除 / 导出）
+  onOpenRecManager: () => void = (): void => {};
   onExportLog: () => void = (): void => {};
 
   build() {
@@ -141,6 +143,27 @@ export struct TermCtxMenu {
           // 延迟触发：避开菜单遮罩的合成事件，确保文件选择器正常弹出
           setTimeout((): void => {
             this.onExportRecord();
+          }, 150);
+        })
+        Row() {
+          SymbolGlyph($r('sys.symbol.folder'))
+            .fontSize(FS_SM)
+            .fontColor([T_TEXT_SECONDARY])
+            .width(24)
+          Text('录制文件')
+            .fontSize(FS_MD)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+          }
+        .width('100%')
+        .height(38)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(RADIUS_SM)
+        .onClick((): void => {
+          this.onClose();
+          // 延迟触发：同一次点击的合成事件会让新弹窗立即被遮罩关闭
+          setTimeout((): void => {
+            this.onOpenRecManager();
           }, 150);
         })
         Row() {

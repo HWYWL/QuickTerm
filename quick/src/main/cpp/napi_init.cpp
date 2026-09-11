@@ -104,6 +104,7 @@ extern "C" {
     int32_t quick_sftp_resume(const char* transfer_id);
     int32_t quick_sftp_cancel(const char* transfer_id);
     int32_t quick_rec_start(const char* session_id, const char* file_path, int32_t mode);
+    int32_t quick_rec_start_profile(const char* session_id, const char* request_json);
     int32_t quick_rec_stop(const char* session_id);
 
     // 隧道（端口转发）
@@ -596,6 +597,20 @@ static napi_value QuickRecStart(napi_env env, napi_callback_info info) {
     int32_t mode = 0;
     napi_get_value_int32(env, args[2], &mode);
     return QuickMakeInt(env, quick_rec_start(sid.c_str(), path.c_str(), mode));
+}
+
+// ArkTS: quickRecStartProfile(sessionId, requestJson): number
+// requestJson 字段（snake_case，均可省略）：base_path / path_template / mode /
+// include_timestamps / include_io_labels / include_session_metadata /
+// include_binary_transfer_payloads / rotation / existing_file_behavior / context。
+// 最终文件路径由 Rust 依 base_path + path_template 生成，因此按天 / 按大小轮转才会生效。
+static napi_value QuickRecStartProfile(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    std::string request = QuickGetStr(env, args[1]);
+    return QuickMakeInt(env, quick_rec_start_profile(sid.c_str(), request.c_str()));
 }
 
 // ArkTS: quickRecStop(sessionId): number
@@ -1338,6 +1353,7 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickSftpResume", nullptr, QuickSftpResume, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpCancel", nullptr, QuickSftpCancel, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickRecStart", nullptr, QuickRecStart, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickRecStartProfile", nullptr, QuickRecStartProfile, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickRecStop", nullptr, QuickRecStop, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickTunnelStart", nullptr, QuickTunnelStart, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickTunnelStop", nullptr, QuickTunnelStop, nullptr, nullptr, nullptr, napi_default, nullptr },

@@ -10,6 +10,8 @@ import { T_BG_PANEL_ALT, T_TAB_ACTIVE_BG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TE
 export struct TabBarView {
   @Link tabs: TermTab[];
   @Link activeId: string;
+  // 正在录制的标签 id（标签上显示红点提示，避免切走后无从察觉）
+  @Prop recordingIds: string[] = [];
   onSelect: (id: string) => void = (_id: string) => {};
   onClose: (id: string) => void = (_id: string) => {};
   onSettings: () => void = () => {};
@@ -42,6 +44,12 @@ export struct TabBarView {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
+      // 录制中：标题右侧红点（与状态灯区分，避免与"连接失败"红点混淆）
+      if (this.recordingIds.includes(tab.id)) {
+        Circle({ width: 7, height: 7 })
+          .fill(T_DANGER)
+          .margin({ right: 6 })
+      }
       // 关闭按钮（welcome 无）
       if (tab.kind !== 'welcome') {
         SymbolGlyph($r('sys.symbol.xmark'))
@@ -128,7 +136,8 @@ export struct TabBarView {
                 this.tabW = w;
               }
             })
-          }, (tab: TermTab): string => tab.id + '|' + tab.status + (tab.connected ? '|c' : '|d'))
+          }, (tab: TermTab): string => tab.id + '|' + tab.status + (tab.connected ? '|c' : '|d')
+            + (this.recordingIds.includes(tab.id) ? '|r' : ''))
         }
         .padding({ left: 2, right: 2 })
         // Scroll 默认居中：标签少时会水平居中导致左侧留白，固定从最左开始

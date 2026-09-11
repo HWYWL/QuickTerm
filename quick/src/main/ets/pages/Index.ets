@@ -55,6 +55,9 @@ import { BatchExecDialog, BatchResult, BatchServerItem } from '../view/BatchExec
 import { DashboardDialog, DashboardCard } from '../view/DashboardDialog';
 import { HlRuleDialog } from '../view/HlRuleDialog';
 import { SnippetsDialog } from '../view/SnippetsDialog';
+import { RecordingDialog } from '../view/RecordingDialog';
+import { RecStartReq, RecRotationReq, RecContextReq, REC_ROT_SIZE, REC_MODE_RAW,
+  REC_MODE_TRANSCRIPT } from '../model/RecConfig';
 
 const DOMAIN = 0x0000;
 // RDP 右侧工具条（滑出面板）宽度（vp）
@@ -789,6 +792,15 @@ struct Index {
       this.termThemeKey = this.uiPrefStore.getSync('termThemeKey', 'github-dark') as string;
       setTermThemeByKey(this.termThemeKey);
       this.notifyOnDone = this.uiPrefStore.getSync('notifyOnDone', true) as boolean;
+      // 录制偏好（设置面板「录制」分类）
+      this.recAutoStart = this.uiPrefStore.getSync('recAutoStart', false) as boolean;
+      this.recRawMode = this.uiPrefStore.getSync('recRawMode', false) as boolean;
+      this.recTimestamps = this.uiPrefStore.getSync('recTimestamps', true) as boolean;
+      this.recIoLabels = this.uiPrefStore.getSync('recIoLabels', true) as boolean;
+      this.recSessionMeta = this.uiPrefStore.getSync('recSessionMeta', false) as boolean;
+      this.recRotation = this.uiPrefStore.getSync('recRotation', 'session') as string;
+      this.recRotationMb = this.uiPrefStore.getSync('recRotationMb', 8) as number;
+      this.recPathTemplate = this.uiPrefStore.getSync('recPathTemplate', '') as string;
       // 文本高亮规则：首次无数据时写入预设
       const savedHl = this.uiPrefStore.getSync('highlightRules', '') as string;
       if (savedHl.length > 0) {
@@ -834,6 +846,14 @@ struct Index {
       this.uiPrefStore.putSync('dialogOpacity', this.dialogOpacity);
       this.uiPrefStore.putSync('termThemeKey', this.termThemeKey);
       this.uiPrefStore.putSync('notifyOnDone', this.notifyOnDone);
+      this.uiPrefStore.putSync('recAutoStart', this.recAutoStart);
+      this.uiPrefStore.putSync('recRawMode', this.recRawMode);
+      this.uiPrefStore.putSync('recTimestamps', this.recTimestamps);
+      this.uiPrefStore.putSync('recIoLabels', this.recIoLabels);
+      this.uiPrefStore.putSync('recSessionMeta', this.recSessionMeta);
+      this.uiPrefStore.putSync('recRotation', this.recRotation);
+      this.uiPrefStore.putSync('recRotationMb', this.recRotationMb);
+      this.uiPrefStore.putSync('recPathTemplate', this.recPathTemplate);
       this.uiPrefStore.putSync('sidebarCollapsed', this.sidebarCollapsed);
       this.uiPrefStore.putSync('monitorCollapsed', this.monitorCollapsed);
       this.uiPrefStore.putSync('sftpCollapsed', this.sftpCollapsed);
@@ -858,6 +878,11 @@ struct Index {
     this.saveTermPrefs();
     this.onTerminalResize();
     this.draw();
+  }
+
+  aboutToDisappear(): void {
+    // 页面销毁时释放录制计时器，避免定时器句柄泄漏
+    this.stopRecTick();
   }
 
   aboutToAppear(): void {
@@ -1643,11 +1668,48 @@ struct Index {
     return ctx.filesDir + '/recordings';
   }
 
-  // 把会话名转成安全的文件名片段（去掉路径分隔符与空白等非法字符）
-  private recordingFileName(tab: TermTab): string {
-    const raw = tab.session ? tab.session.displayName() : tab.title;
-    const safe = raw.replace(/[\\/:*?"<>|\s]+/g, '_');
-    return 'rec_' + (safe.length > 0 ? safe : 'session') + '_' + Date.now() + '.log';
+  // 组装内核录制启动配置（quickRecStartProfile 的请求体）。
+  // 文件路径交由内核按 base_path + path_template 生成：旧接口显式传死路径会让
+  // 「按天/按大小轮转」与「已存在文件策略」失去作用，因此改走该接口。
+  private recStartJson(tab: TermTab): string {
+    const rotation: RecRotationReq = this.recRotation === REC_ROT_SIZE
+      ? { type: REC_ROT_SIZE, max_bytes: Math.max(1, Math.round(this.recRotationMb)) * 1024 * 1024 }
+      : { type: this.recRotation };
+    const s = tab.session;
+    const context: RecContextReq = {
+      session_name: s ? s.displayName() : tab.title,
+      connection_id: tab.id,
+      connection_name: s ? s.displayName() : tab.title,
+      group_path: s ? s.group : '',
+      protocol: s ? s.proto : '',
+      host: s ? s.host : '',
+      port: s ? (parseInt(s.port, 10) || 0) : 0,
+      username: s ? s.user : '',
+    };
+    const req: RecStartReq = {
+      base_path: this.recordingDir(),
+      path_template: this.recPathTemplate.trim(),
+      mode: this.recRawMode ? REC_MODE_RAW : REC_MODE_TRANSCRIPT,
+      include_timestamps: this.recTimestamps,
+      include_io_labels: this.recIoLabels,
+      include_session_metadata: this.recSessionMeta,
+      rotation: rotation,
+      existing_file_behavior: 'unique',
+      context: context,
+    };
+    return JSON.stringify(req);
+  }
+
+  // 确保录制根目录存在（首次录制时创建）
+  private ensureRecordingDir(): void {
+    const dir = this.recordingDir();
+    try {
+      if (!fs.accessSync(dir)) {
+        fs.mkdirSync(dir, true);
+      }
+    } catch (e) {
+      hilog.info(DOMAIN, 'quickcore', 'rec dir err: %{public}s', JSON.stringify(e));
+    }
   }
 
   // 切换当前活动会话的录制状态（终端右键菜单入口）
@@ -1663,25 +1725,87 @@ struct Index {
       testNapi.quickRecStop(tab.sessionId);
       return;
     }
-    const dir = this.recordingDir();
-    try {
-      if (!fs.accessSync(dir)) {
-        fs.mkdirSync(dir, true);
-      }
-    } catch (e) {
-      hilog.info(DOMAIN, 'quickcore', 'rec dir err: %{public}s', JSON.stringify(e));
-    }
-    // mode 0 = transcript（去除转义序列、带时间戳与 IO 标签）
-    const rc = testNapi.quickRecStart(tab.sessionId, dir + '/' + this.recordingFileName(tab), 0);
+    this.ensureRecordingDir();
+    const rc = testNapi.quickRecStartProfile(tab.sessionId, this.recStartJson(tab));
     if (rc < 0) {
       this.getUIContext().getPromptAction().showToast({ message: '启动录制失败' });
     }
+  }
+
+  // 连接成功后按设置自动开始录制（设置面板「录制 → 连接后自动录制」）
+  private maybeAutoStartRecording(tab: TermTab): void {
+    if (!this.recAutoStart || tab.kind !== 'terminal' || tab.sessionId === '') {
+      return;
+    }
+    if (this.recordingSids.has(tab.sessionId)) {
+      return;
+    }
+    this.ensureRecordingDir();
+    testNapi.quickRecStartProfile(tab.sessionId, this.recStartJson(tab));
+  }
+
+  // ── 录制时长计时（顶部录制条每秒刷新）────────────────────────────────
+  private pad2(v: number): string {
+    return v < 10 ? '0' + v : '' + v;
+  }
+
+  private startRecTick(): void {
+    if (this.recTickTimer >= 0) {
+      return;
+    }
+    this.updateRecElapsed();
+    this.recTickTimer = setInterval((): void => {
+      this.updateRecElapsed();
+    }, 1000);
+  }
+
+  private stopRecTick(): void {
+    if (this.recTickTimer >= 0) {
+      clearInterval(this.recTickTimer);
+      this.recTickTimer = -1;
+    }
+    this.recElapsed = '00:00:00';
+  }
+
+  private updateRecElapsed(): void {
+    const tab = this.activeTab;
+    const started = tab.sessionId !== '' ? this.recStartedAt.get(tab.sessionId) : undefined;
+    if (started === undefined) {
+      this.recElapsed = '00:00:00';
+      return;
+    }
+    const total = Math.max(0, Math.floor((Date.now() - started) / 1000));
+    this.recElapsed = this.pad2(Math.floor(total / 3600)) + ':'
+      + this.pad2(Math.floor((total % 3600) / 60)) + ':' + this.pad2(total % 60);
+  }
+
+  // 正在录制的标签 id 列表（传给标签栏做红点标记；recVersion 用于建立刷新依赖）
+  private recordingTabIds(): string[] {
+    const out: string[] = [];
+    if (this.recVersion >= 0) {
+      for (let i = 0; i < this.tabs.length; i++) {
+        const t = this.tabs[i];
+        if (t.sessionId !== '' && this.recordingSids.has(t.sessionId)) {
+          out.push(t.id);
+        }
+      }
+    }
+    return out;
   }
 
   // 依据活动会话刷新 termRecording（切换标签 / 收到录制事件后调用）
   private syncRecordingState(): void {
     const tab = this.activeTab;
     this.termRecording = tab.connected && tab.sessionId !== '' && this.recordingSids.has(tab.sessionId);
+    // 只要还有会话在录制就保持秒级计时器，全部停止后释放
+    if (this.recordingSids.size > 0) {
+      this.startRecTick();
+    } else {
+      this.stopRecTick();
+    }
+    this.updateRecElapsed();
+    // 通知标签栏重算红点（Set 内容变化不产生可观察依赖）
+    this.recVersion++;
   }
 
   // 录制启停结果（quick-rec-state 负载：session_id / recording / file_path）
@@ -1698,8 +1822,12 @@ struct Index {
     }
     if (recording) {
       this.recordingSids.add(sid);
+      if (!this.recStartedAt.has(sid)) {
+        this.recStartedAt.set(sid, Date.now());
+      }
     } else {
       this.recordingSids.delete(sid);
+      this.recStartedAt.delete(sid);
     }
     this.syncRecordingState();
     const fileName = path.substring(path.lastIndexOf('/') + 1);
@@ -1734,39 +1862,61 @@ struct Index {
     this.exportRecordingFile(filePath, filePath.substring(filePath.lastIndexOf('/') + 1));
   }
 
-  // 查最近一次录制文件：优先内存记录，重启后回退为按会话名扫描录制目录
+  // 查最近一次录制文件：优先内存记录，重启后回退为递归扫描录制目录
+  // （模板会按 组/会话/日期 分目录，无法再用文件名前缀定位，改为按会话 id 前缀 + 修改时间）
   private latestRecordingPath(tab: TermTab): string {
     const remembered: string | undefined =
       tab.sessionId !== '' ? this.recordingPaths.get(tab.sessionId) : undefined;
     if (remembered !== undefined && fs.accessSync(remembered)) {
       return remembered;
     }
-    const raw = tab.session ? tab.session.displayName() : tab.title;
-    const safe = raw.replace(/[\\/:*?"<>|\s]+/g, '_');
-    const prefix = 'rec_' + (safe.length > 0 ? safe : 'session') + '_';
+    this.recScanBest = '';
+    this.recScanBestTs = -1;
+    this.recScanFallback = '';
+    this.recScanFallbackTs = -1;
+    const shortId = tab.sessionId.length >= 8 ? tab.sessionId.substring(0, 8) : tab.sessionId;
+    this.scanRecordingTree(this.recordingDir(), shortId);
+    return this.recScanBest !== '' ? this.recScanBest : this.recScanFallback;
+  }
+
+  // 递归遍历录制目录：命中会话 id 前缀的取最新，同时记录全局最新作为兜底
+  private scanRecordingTree(dir: string, shortId: string): void {
+    let names: string[] = [];
     try {
-      const dir = this.recordingDir();
       if (!fs.accessSync(dir)) {
-        return '';
+        return;
       }
-      const names: string[] = fs.listFileSync(dir);
-      let best = '';
-      let bestTs = -1;
-      for (let i = 0; i < names.length; i++) {
-        const name = names[i];
-        if (!name.startsWith(prefix) || !name.endsWith('.log')) {
-          continue;
-        }
-        const ts = parseInt(name.substring(prefix.length, name.length - 4), 10);
-        if (ts > bestTs) {
-          bestTs = ts;
-          best = dir + '/' + name;
-        }
-      }
-      return best;
+      names = fs.listFileSync(dir);
     } catch (e) {
-      hilog.info(DOMAIN, 'quickcore', 'scan rec dir err: %{public}s', JSON.stringify(e));
-      return '';
+      return;
+    }
+    for (let i = 0; i < names.length; i++) {
+      const name = names[i];
+      const full = dir + '/' + name;
+      let isDir = false;
+      let mtimeMs = 0;
+      try {
+        const st = fs.statSync(full);
+        isDir = st.isDirectory();
+        mtimeMs = st.mtime * 1000;
+      } catch (e) {
+        continue;
+      }
+      if (isDir) {
+        this.scanRecordingTree(full, shortId);
+        continue;
+      }
+      if (!name.endsWith('.log')) {
+        continue;
+      }
+      if (mtimeMs > this.recScanFallbackTs) {
+        this.recScanFallbackTs = mtimeMs;
+        this.recScanFallback = full;
+      }
+      if (shortId !== '' && name.includes(shortId) && mtimeMs > this.recScanBestTs) {
+        this.recScanBestTs = mtimeMs;
+        this.recScanBest = full;
+      }
     }
   }
 
@@ -1926,6 +2076,8 @@ struct Index {
         tab.status = '已连接';
         this.showConnecting = false;
         this.showConnectFail = false;
+        // 设置中开启「连接后自动录制」时，连接成功立即开录
+        this.maybeAutoStartRecording(tab);
         // 连接后自动采集一次详细系统信息：填充运行状态栏的硬件架构/操作系统
         setTimeout((): void => {
           if (tab.connected && tab.sessionId !== '') {
@@ -3622,6 +3774,8 @@ struct Index {
       tab.monitoring = false;
       this.showConnecting = false;
       this.showConnectFail = false;
+      // 设置中开启「连接后自动录制」时，连接成功立即开录
+      this.maybeAutoStartRecording(tab);
       // 连接后自动采集一次详细系统信息：填充运行状态栏的硬件架构/操作系统
       setTimeout((): void => {
         if (tab.connected && tab.sessionId !== '') {
@@ -4845,6 +4999,28 @@ struct Index {
   // 用户主动点"停止录制"时记录会话 id：停止回调到达后自动弹出系统保存选择器
   private pendingRecExportSid: string = '';
   @State termRecording: boolean = false;
+  // 录制配置（设置面板「录制」分类，键名与持久化字段一致）
+  @State recAutoStart: boolean = false;      // 会话连接成功后自动开始录制
+  @State recRawMode: boolean = false;        // 原始字节流（保留转义序列）；false = 文本 transcript
+  @State recTimestamps: boolean = true;      // 文本模式：每行带时间戳
+  @State recIoLabels: boolean = true;        // 文本模式：标注输入/输出方向
+  @State recSessionMeta: boolean = false;    // 文件头写入会话元信息（主机/协议/用户）
+  @State recRotation: string = 'session';    // 轮转策略：session | daily | size
+  @State recRotationMb: number = 8;          // 按大小轮转时的单文件上限（MB）
+  @State recPathTemplate: string = '';       // 路径模板，留空则用内核内置模板
+  // 录制文件管理面板
+  @State showRecManager: boolean = false;
+  // 录制集合（recordingSids）变化的刷新信号：Set 内容变更不会自动触发 Re-render
+  @State recVersion: number = 0;
+  // 录制计时：顶部录制条显示已录时长（每秒刷新）
+  @State recElapsed: string = '00:00:00';
+  private recStartedAt: Map<string, number> = new Map();
+  private recTickTimer: number = -1;
+  // 录制目录递归扫描的中间结果（用实例字段承载，避免 ArkTS 对自引用闭包的限制）
+  private recScanBest: string = '';
+  private recScanBestTs: number = -1;
+  private recScanFallback: string = '';
+  private recScanFallbackTs: number = -1;
 
   // ── 传输管理弹窗（下载/上传时自动弹出：当前任务进度 + 网速 + 记录）──────
   @State showTransferManager: boolean = false;
@@ -7966,6 +8142,55 @@ struct Index {
     .height('100%')
   }
 
+  // ── UI Builders：录制状态条 ─────────────────────────────────────────────
+  // 有会话在录制时常驻于标签栏下方：当前会话显示已录时长与停止按钮，
+  // 后台会话录制时也给出计数提示（否则切走标签后录制状态不可见）。
+  @Builder
+  recBar() {
+    Row() {
+      Circle({ width: 8, height: 8 })
+        .fill(T_DANGER)
+        .margin({ right: 6 })
+      Text(this.termRecording
+        ? ('录制中 ' + this.recElapsed)
+        : ('后台录制中 · ' + this.recordingTabIds().length + ' 个会话'))
+        .fontSize(FS_SM)
+        .fontColor(T_TEXT_PRIMARY)
+        .layoutWeight(1)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      if (this.termRecording) {
+        Text('停止')
+          .fontSize(FS_SM)
+          .fontColor(T_DANGER)
+          .padding({ left: 10, right: 10, top: 2, bottom: 2 })
+          .borderRadius(RADIUS_SM)
+          .border({ width: 1, color: T_DANGER })
+          .onClick((): void => {
+            // 走既有流程：停止后自动弹出系统保存选择器
+            this.toggleRecording();
+          })
+      }
+      Text('录制文件')
+        .fontSize(FS_SM)
+        .fontColor(T_TEXT_SECONDARY)
+        .padding({ left: 10, right: 10, top: 2, bottom: 2 })
+        .margin({ left: 8 })
+        .borderRadius(RADIUS_SM)
+        .border({ width: 1, color: T_BORDER_SUBTLE })
+        .onClick((): void => {
+          this.showRecManager = true;
+        })
+    }
+    .width('100%')
+    .height(26)
+    .padding({ left: 10, right: 6 })
+    .backgroundColor(T_BG_ELEVATED)
+    .borderRadius(RADIUS_SM)
+    .margin({ bottom: 2 })
+    .alignItems(VerticalAlign.Center)
+  }
+
   // ── UI Builders：终端工作区（终端 + SFTP 双栏）──────────────────────────
   @Builder
   terminalPanel() {
@@ -10030,6 +10255,7 @@ struct Index {
           TabBarView({
             tabs: $tabs,
             activeId: $activeTabId,
+            recordingIds: this.recordingTabIds(),
             onSelect: (id: string): void => {
               this.switchTab(id);
             },
@@ -10072,6 +10298,10 @@ struct Index {
               this.showBatchExec = true;
             },
           })
+          // 录制状态条：任一会话在录制时常驻显示（当前会话给出时长与停止入口）
+          if (this.recordingTabIds().length > 0) {
+            this.recBar()
+          }
           if (this.isTerminalActive()) {
             this.mainArea()
           } else {
@@ -10188,6 +10418,9 @@ struct Index {
           onExportRecord: (): void => {
             this.exportRecording();
           },
+          onOpenRecManager: (): void => {
+            this.showRecManager = true;
+          },
           onExportLog: (): void => {
             this.exportTerminalLog();
           },
@@ -10242,6 +10475,15 @@ struct Index {
           },
         })
       }
+      if (this.showRecManager) {
+        RecordingDialog({
+          recDir: this.recordingDir(),
+          panelBg: this.panelBlur(COL_PANEL),
+          onClose: (): void => {
+            this.showRecManager = false;
+          },
+        })
+      }
       if (this.showUIPrefs) {
         UIPrefsDialog({
           termFontPx: $termFontPx,
@@ -10267,6 +10509,19 @@ struct Index {
           hlColor: $hlColor,
           hlIgnoreCase: $hlIgnoreCase,
           hlEditId: $hlEditId,
+          recAutoStart: $recAutoStart,
+          recRawMode: $recRawMode,
+          recTimestamps: $recTimestamps,
+          recIoLabels: $recIoLabels,
+          recSessionMeta: $recSessionMeta,
+          recRotation: $recRotation,
+          recRotationMb: $recRotationMb,
+          recPathTemplate: $recPathTemplate,
+          onOpenRecManager: (): void => {
+            // 先收起设置面板，避免两个弹窗叠在一起
+            this.showUIPrefs = false;
+            this.showRecManager = true;
+          },
           onClose: (): void => {
             this.showUIPrefs = false;
           },
