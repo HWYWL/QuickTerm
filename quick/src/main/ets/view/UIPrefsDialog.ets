@@ -8,6 +8,9 @@ import { T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED, T_BORDER_SUBTLE,
 import { HighlightRule, TERM_THEMES, TermTheme, ShortcutGroup, ShortcutRowData, UIPrefItem,
   setTermThemeByKey } from '../model/Types';
 import { AboutContent } from './AboutDialog';
+import { CloudSyncPanel } from './CloudSyncPanel';
+import { Session } from '../model/Session';
+import { SyncPayload } from '../model/cloud/CloudSyncEngine';
 
 const COL_BG: string = T_TERM_BG;
 const COL_SIDEBAR: string = T_BG_PANEL_ALT;
@@ -54,6 +57,13 @@ export struct UIPrefsDialog {
   onSaveHlRules: () => void = (): void => {};
   onSyncWallpaperTint: () => void = (): void => {};
   onWallpaperGradient: (wp: string) => Array<[ResourceColor, number]> = (): Array<[ResourceColor, number]> => [];
+  // ── 会话同步（设置 → 会话同步分类，由父组件提供数据与回写）────────────
+  provideSyncPayload: () => SyncPayload = (): SyncPayload => {
+    return { sessions: [], extraGroups: [], collapsedGroups: [] };
+  };
+  onApplySyncedSessions: (sessions: Session[], extraGroups: string[], collapsed: string[]) => void =
+    (): void => {};
+  onSyncUnlocked: () => void = (): void => {};
   // 复用父组件的 builder（传输历史 / 高亮规则卡片）
   @BuilderParam transferBody: () => void;
   @BuilderParam hlRuleCardBuilder: (r: HighlightRule) => void;
@@ -1319,6 +1329,13 @@ export struct UIPrefsDialog {
                 }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
+            } else if (this.uiPrefSel === 7) {
+              // 会话同步：主密码 / 远端通道 / 上传拉取 / 冲突 / 历史
+              CloudSyncPanel({
+                providePayload: this.provideSyncPayload,
+                onApplySessions: this.onApplySyncedSessions,
+                onUnlocked: this.onSyncUnlocked,
+              })
             } else if (this.uiPrefSel === 8) {
               // 下载分类：内容与文件模块传输记录一致
               Column() {

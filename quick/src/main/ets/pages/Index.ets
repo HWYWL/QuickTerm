@@ -17,6 +17,9 @@ import { RdpDiagnosticsHud, RdpRenderStats, EMPTY_RDP_RENDER_STATS } from '../vi
 
 import { Session } from '../model/Session';
 import { SessionStore } from '../model/SessionStore';
+import { CloudSyncStore } from '../model/cloud/CloudSyncStore';
+import { CloudSyncEngine, SyncPayload } from '../model/cloud/CloudSyncEngine';
+import { CloudCrypto } from '../model/cloud/CloudCrypto';
 import { TermTab, RdpState, SysCpuUsage, SysMemRow, SysSwapRow, SysNetRow, SysFsRow, ProcRow, TunnelInfo } from '../model/TermTab';
 import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCounter, idxToColor,
   setTermThemeByKey, termFgColor, TERM_THEMES, TermTheme, HighlightRule, HlSpan,
@@ -391,6 +394,10 @@ struct Index {
   // 两个树节点时第二个请求被吞，表现为"再深一层点了没反应"）
   private pendingListPath: string = '';
   private pendingForCd: boolean = false;   // 排队请求是否为 cd 补全列目录
+  // 列目录看门狗：内核首帧可能因 SFTP 后端冷启动（SFTP 不可用时回退 SCP 探测链、
+  // 通道打开重试）长时间不返回，事件迟迟不来。若不兜底复位，sftpLoading 会永久为
+  // true，文件面板与目录树整体卡死（表现为「连上后树是空的，点一下才出来」）。
+  private sftpListTimer: number = -1;
   private firstScreenLogged: Set<number> = new Set(); // 首屏日志（每会话一次）
   @State sftpTextContent: string = '';
   // 高亮行结果存为 @State：@Builder 内若通过方法读 @State（sftpHlLines()），
@@ -407,6 +414,11 @@ struct Index {
   @State sftpTextReadonly: boolean = false;
   private sftpTextBaseContent: string = '';
   private sftpSaveReqId: number = -1;
+  // 首次保存前自动在远端生成 `<文件名>.bak`（同一编辑会话只备份一次，见 sftpSaveText）
+  @State sftpBackupDone: boolean = false;
+  private sftpBackupReqId: number = -1;
+  // 双击入口标记：远端判定该文件非文本/超出编辑器上限时，自动回退为下载
+  private editorAutoFallback: boolean = false;
   private highlighter: SyntaxHighlighter = new SyntaxHighlighter();
   private sftpHlScroll: Scroller = new Scroller();
   private sftpEditorCtrl: TextAreaController = new TextAreaController();
@@ -821,6 +833,8 @@ struct Index {
       this.loadTransfers();
       this.loadSnippets();
       this.loadFavorites();
+      // 会话同步：启动时静默检查云端（开启「记住主密码」时自动解锁）
+      this.startupCloudCheck();
     }
     // 长命令完成通知：应用后台期间终端输出停止 ≥2.5s → 判定执行完成，发系统通知
     setInterval((): void => {
@@ -2856,10 +2870,16 @@ struct Index {
       const sid = p['session_id'] as string;
       const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === sid);
       if (!tab) {
+        // 标签已关闭也必须复位，否则 sftpLoading 永久为 true，整个文件面板卡死
+        this.resumeSftpQueue();
         return;
       }
-      this.resumeSftpQueue();
+      // 必须先快照本次响应对应的请求路径，再补发排队请求：resumeSftpQueue 会经
+      // sftpListPath 同步改写 tab.sftpPath，顺序颠倒会把本次数据挂到下一个目录的
+      // 键上——连接后 '/' 的数据被挂到 cwd 目录，目录树里 '/' 便永远没有子节点
+      // （表现为根目录不展开，手动点一下 '/' 才出来）
       const dirPath = this.cdReqPath !== '' ? this.cdReqPath : tab.sftpPath;
+      this.resumeSftpQueue();
       if (p['ok'] !== true) {
         hilog.info(DOMAIN, 'quickcore', 'sftp list err: %{public}s', String(p['error'] ?? ''));
         tab.sftpEntries = [];
@@ -2901,6 +2921,8 @@ struct Index {
       }
       tab.treeDirs.set(dirPath, dirsOnly);
       tab.sftpEntries = list;
+      hilog.info(DOMAIN, 'quickcore', 'sftp list ok dir=%{public}s n=%{public}d active=%{public}s',
+        dirPath, list.length, String(tab.id === this.activeTabId));
       if (this.cdPopupOpen && dirPath === this.cdBaseDir) {
         this.cdAllDirs = dirsOnly;
         this.cdEntries = dirsOnly.filter((e: SftpEntry): boolean => e.name.startsWith(this.cdPrefix));
@@ -2928,11 +2950,23 @@ struct Index {
       const p = JSON.parse(payload) as Record<string, Object>;
       const sid = p['session_id'] as string;
       const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === sid);
+      // loading 是全局状态：无论响应所属标签是否活动都必须复位并补发排队请求，
+      // 否则非活动标签的文本响应会漏掉复位，导致列目录守卫永久卡死
+      this.resumeSftpQueue();
       if (!tab || tab.id !== this.activeTabId) {
         return;
       }
-      this.sftpLoading = false;
       if (p['ok'] !== true) {
+        // 双击入口：远端拒绝（二进制 / 超大 / 无权限）→ 回退为下载，保持双击的直觉
+        if (this.editorAutoFallback) {
+          this.editorAutoFallback = false;
+          const fallback = this.sftpEntries.find((it: SftpEntry): boolean => it.name === this.editorTargetName);
+          if (fallback !== undefined && !fallback.isDir) {
+            this.getUIContext().getPromptAction().showToast({ message: '该文件不支持内置编辑，已转为下载' });
+            this.downloadEntry(fallback);
+            return;
+          }
+        }
         this.getUIContext().getPromptAction().showToast({ message: '读取失败: ' + String(p['error'] ?? '') });
         return;
       }
@@ -2945,6 +2979,10 @@ struct Index {
       this.sftpTextMtime = (file['mtime'] as number) ?? 0;
       this.sftpTextDirty = false;
       this.sftpTextSaved = false;
+      // 新的一次编辑会话：重置自动备份状态，下次保存重新生成 .bak
+      this.sftpBackupDone = false;
+      this.sftpBackupReqId = -1;
+      this.editorAutoFallback = false;
       this.sftpEditorTitle = this.sftpTextPath;
       this.showSftpTextEditor = true;
     } catch (e) {
@@ -2962,6 +3000,19 @@ struct Index {
       }
       const ok = p['ok'] === true;
       const reqId = p['requestId'] as number;
+      // 保存前的自动备份完成 → 接着发起正式写入。
+      // 备份与正文必须串行：同一 SFTP 会话并发写请求会互相干扰。
+      if (this.sftpBackupReqId >= 0 && reqId === this.sftpBackupReqId) {
+        this.sftpBackupReqId = -1;
+        if (ok) {
+          this.sftpBackupDone = true;
+        } else {
+          // 备份失败不阻断保存（例如目标目录只读），仅提示
+          this.getUIContext().getPromptAction().showToast({ message: '备份失败，继续保存' });
+        }
+        this.sftpSaveReqId = testNapi.quickSftpWriteText(sid, this.sftpTextPath, this.sftpTextContent);
+        return;
+      }
       // 下载完成事件（按 requestId 精确匹配，避免与普通 SFTP 操作串扰）
       if (this.downloading && reqId === this.downloadReqId) {
         if (this.downloadCanceled) {
@@ -3653,11 +3704,139 @@ struct Index {
 
   // ── 会话 CRUD（欢迎页回调）─────────────────────────────────────────────
   saveAll(): void {
+    this.saveAllSilent();
+    this.scheduleAutoSync();
+  }
+
+  // 仅落盘，不触发云同步（避免拉取后回写引起自动上传循环）
+  saveAllSilent(): void {
     const ctx = this.getUIContext().getHostContext();
     if (ctx) {
       SessionStore.save(ctx, this.sessions, this.extraGroups, this.collapsedGroups);
     }
   }
+
+  // ── 会话同步（设置 → 会话同步）─────────────────────────────────────────
+  private syncTimer: number = -1;
+
+  // 提供给同步面板的当前会话数据快照
+  provideSyncPayload = (): SyncPayload => {
+    return {
+      sessions: this.sessions,
+      extraGroups: this.extraGroups,
+      collapsedGroups: this.collapsedGroups,
+    };
+  };
+
+  // 应用云端会话：覆盖列表并落盘，随后刷新在线探测
+  applySyncedSessions = (sessions: Session[], extraGroups: string[], collapsed: string[]): void => {
+    this.sessions = sessions;
+    this.extraGroups = extraGroups;
+    this.collapsedGroups = collapsed;
+    this.saveAllSilent();
+    if (this.sessions.length > 0) {
+      const list = this.sessions.map((s: Session): string => s.host + ':' + s.port).join(',');
+      testNapi.probeHosts(list);
+    }
+  };
+
+  // 会话变更后延时自动上传（防抖 5s）
+  scheduleAutoSync(): void {
+    const ctx = this.getUIContext().getHostContext();
+    if (!ctx) {
+      return;
+    }
+    const settings = CloudSyncStore.loadSettings(ctx);
+    if (!settings.enabled || !settings.autoPushOnChange || !CloudCrypto.hasMasterPassword()) {
+      return;
+    }
+    if (this.syncTimer >= 0) {
+      clearTimeout(this.syncTimer);
+    }
+    this.syncTimer = setTimeout((): void => {
+      this.syncTimer = -1;
+      this.runCloudPush('自动上传');
+    }, 5000);
+  }
+
+  private async runCloudPush(trigger: string): Promise<void> {
+    const ctx = this.getUIContext().getHostContext();
+    if (!ctx) {
+      return;
+    }
+    const settings = CloudSyncStore.loadSettings(ctx);
+    if (!settings.enabled || !CloudCrypto.hasMasterPassword()) {
+      return;
+    }
+    const state = CloudSyncStore.loadState(ctx);
+    try {
+      await CloudSyncEngine.push(ctx, settings, state, this.provideSyncPayload(), trigger);
+    } catch (e) {
+      hilog.info(DOMAIN, 'quickcore', 'cloud auto push failed');
+    }
+  }
+
+  // 解锁后 / 启动时检查云端更新（仅在本机无改动时静默拉取）
+  async checkCloudRemote(): Promise<void> {
+    const ctx = this.getUIContext().getHostContext();
+    if (!ctx) {
+      return;
+    }
+    const settings = CloudSyncStore.loadSettings(ctx);
+    if (!settings.enabled || !settings.autoCheckOnStartup || !CloudCrypto.hasMasterPassword()) {
+      return;
+    }
+    const state = CloudSyncStore.loadState(ctx);
+    try {
+      const pointer = await CloudSyncEngine.fetchPointer(settings);
+      if (!CloudSyncEngine.remoteChanged(state, pointer)) {
+        return;
+      }
+      if (CloudSyncEngine.localChanged(state, this.provideSyncPayload())) {
+        return;   // 冲突：交由用户在设置面板中处理
+      }
+      const outcome = await CloudSyncEngine.pull(ctx, settings, state, '自动检查');
+      if (outcome.ok && outcome.payload !== null) {
+        this.applySyncedSessions(outcome.payload.sessions, outcome.payload.extraGroups,
+          outcome.payload.collapsedGroups);
+        this.getUIContext().getPromptAction().showToast({ message: '已从云端同步会话' });
+      }
+    } catch (e) {
+      hilog.info(DOMAIN, 'quickcore', 'cloud remote check failed');
+    }
+  }
+
+  // 启动时：若开启本机记住主密码则自动解锁，随后检查云端更新
+  async startupCloudCheck(): Promise<void> {
+    const ctx = this.getUIContext().getHostContext();
+    if (!ctx) {
+      return;
+    }
+    const settings = CloudSyncStore.loadSettings(ctx);
+    if (!settings.enabled || !settings.autoCheckOnStartup) {
+      return;
+    }
+    if (!CloudCrypto.hasMasterPassword() && settings.rememberPassword
+      && settings.masterPasswordToken.length > 0) {
+      const saved = CloudSyncStore.loadRememberedPassword(ctx);
+      if (saved.length === 0) {
+        return;
+      }
+      try {
+        const good = await CloudCrypto.verifyPassword(saved, settings.masterPasswordToken);
+        if (!good) {
+          CloudSyncStore.clearRememberedPassword(ctx);
+          return;
+        }
+        CloudCrypto.setMasterPassword(saved);
+      } catch (e) {
+        CloudSyncStore.clearRememberedPassword(ctx);
+        return;
+      }
+    }
+    await this.checkCloudRemote();
+  }
+
 
   dialogGroups(): string[] {
     const names: string[] = [];
@@ -4099,7 +4278,9 @@ struct Index {
       }
     };
     if (!t.treeDirs.has('/')) {
-      nodes.push(new SftpTreeNode('/', '/', 0, false, true));
+      // 数据未到时也要尊重 treeExpanded：连接成功即把 '/' 标记为展开，
+      // 这里硬编码折叠会让根节点在首个响应到达前显示成「未展开」的空壳
+      nodes.push(new SftpTreeNode('/', '/', 0, t.treeExpanded.has('/'), true));
     } else {
       walk('/', 0);
     }
@@ -4151,11 +4332,44 @@ struct Index {
       t.sftpPath = path;
     }
     this.sftpLoading = true;
-    testNapi.quickSftpList(t.sessionId, path);
+    const req = testNapi.quickSftpList(t.sessionId, path);
+    // rc<=0 表示内核未受理（会话刚建立时 SFTP 后端仍在探测，或会话正在销毁）。
+    // 这种情况不会有任何事件回来，必须立刻自行复位，否则 sftpLoading 永久为 true，
+    // 之后所有列目录（cwd 跟随、树节点点击、cd 补全）都只会排队且无人补发。
+    if (req <= 0) {
+      hilog.warn(DOMAIN, 'quickcore', 'sftpList rejected: %{public}s rc=%{public}d', path, req);
+      this.sftpLoading = false;
+      return;
+    }
+    this.armSftpListWatchdog();
+  }
+
+  // 列目录看门狗：兜底复位 loading 并补发排队请求，保证一次异常请求不会永久卡死面板
+  private armSftpListWatchdog(): void {
+    if (this.sftpListTimer !== -1) {
+      clearTimeout(this.sftpListTimer);
+    }
+    this.sftpListTimer = setTimeout((): void => {
+      this.sftpListTimer = -1;
+      if (!this.sftpLoading) {
+        return;
+      }
+      hilog.warn(DOMAIN, 'quickcore', 'sftpList watchdog fired: force resume queue');
+      // 复位 loading 并补发排队请求；若队列为空，说明在途请求的响应已彻底丢失，
+      // 没有任何事件会再复位 loading，这里必须主动重拉一次当前目录（重拉会重新挂看门狗）
+      this.resumeSftpQueue();
+      if (this.pendingListPath.length === 0 && !this.sftpLoading) {
+        this.sftpListPath(this.sftpPath);
+      }
+    }, 10000);
   }
 
   // SFTP 操作完成后复位 loading 并补发排队请求
   resumeSftpQueue(): void {
+    if (this.sftpListTimer !== -1) {
+      clearTimeout(this.sftpListTimer);
+      this.sftpListTimer = -1;
+    }
     this.sftpLoading = false;
     if (this.pendingListPath.length > 0) {
       const next = this.pendingListPath;
@@ -4180,13 +4394,14 @@ struct Index {
     this.sftpList();
   }
 
+  // 双击进入：目录直接进入；文件用内置编辑器打开（编辑态）。
+  // 大小保护与非文本回退下载都在 sftpViewEntry 内统一处理。
   sftpOpenEntry(e: SftpEntry): void {
     if (e.isDir) {
       this.sftpEnterDir(e.name);
-    } else {
-      // 双击文件 = 下载
-      this.downloadEntry(e);
+      return;
     }
+    this.sftpViewEntry(e, false, true);
   }
 
   // 手动双击检测：onClick 与 TapGesture(count:2) 同绑会互斥（多击手势永不
@@ -4878,10 +5093,47 @@ struct Index {
     this.resetTransferSpeed();
   }
 
-  // 查看/编辑：文本方式打开（readonly=true 只读高亮预览）
-  sftpViewEntry(e: SftpEntry, readonly: boolean): void {
+  // 查看/编辑：文本方式打开（readonly=true 只读高亮预览）。
+  // 大文件保护（双击与右键菜单共用）：
+  //   >10MB 超出编辑器上限（后端 read_remote_file_text 同样拒绝），不再尝试打开；
+  //   >1MB  先弹窗确认，大文件拉取 + 高亮渲染会明显卡顿甚至卡死。
+  // autoFallback=true（双击入口）：不能编辑时自动转为下载。
+  sftpViewEntry(e: SftpEntry, readonly: boolean, autoFallback: boolean = false): void {
+    const editLimit = 10 * 1024 * 1024;
+    const warnLimit = 1024 * 1024;
+    if (e.size > editLimit) {
+      if (autoFallback) {
+        this.getUIContext().getPromptAction().showToast({ message: e.name + ' 超过 10 MB，已转为下载' });
+        this.downloadEntry(e);
+      } else {
+        this.getUIContext().getPromptAction().showToast({ message: '文件超过 10 MB，无法用内置编辑器打开' });
+      }
+      return;
+    }
+    if (e.size > warnLimit) {
+      this.getUIContext().getPromptAction().showDialog({
+        title: '文件较大',
+        message: e.name + '\n大小 ' + this.sftpFmtSize(e.size)
+          + '，用内置编辑器打开可能卡顿甚至卡死。\n是否仍然打开？',
+        buttons: [
+          { text: '取消', color: COL_FG_DIM },
+          { text: '仍然打开', color: COL_ACCENT },
+        ],
+      }).then((res: promptAction.ShowDialogSuccessResponse): void => {
+        if (res.index === 1) {
+          this.doOpenTextEntry(e, readonly, autoFallback);
+        }
+      }).catch((_e: BusinessError): void => {});
+      return;
+    }
+    this.doOpenTextEntry(e, readonly, autoFallback);
+  }
+
+  // 实际发起远端读取并进入编辑器（前置的大小确认已在 sftpViewEntry 完成）
+  private doOpenTextEntry(e: SftpEntry, readonly: boolean, autoFallback: boolean): void {
     this.editorTargetName = e.name;
     this.sftpTextReadonly = readonly;
+    this.editorAutoFallback = autoFallback;
     this.sftpLoading = true;
     testNapi.quickSftpReadText(this.activeTab.sessionId, this.joinPath(this.sftpPath, e.name));
   }
@@ -5109,6 +5361,14 @@ struct Index {
       return;
     }
     this.sftpTextSaving = true;
+    // 首次保存前，先把「本次编辑开始时的内容」备份到远端 <文件名>.bak；
+    // 备份完成后再由 onQuickSftpDone 发起正文写（串行，避免并发写同一 SFTP 会话）。
+    // 同一编辑会话只备份一次，保证 .bak 始终是这次编辑之前的原文件。
+    if (!this.sftpBackupDone && this.sftpTextPath.length > 0) {
+      this.sftpBackupReqId = testNapi.quickSftpWriteText(this.activeTab.sessionId,
+        this.sftpTextPath + '.bak', this.sftpTextBaseContent);
+      return;
+    }
     this.sftpSaveReqId = testNapi.quickSftpWriteText(this.activeTab.sessionId,
       this.sftpTextPath, this.sftpTextContent);
   }
@@ -8853,6 +9113,11 @@ struct Index {
               .fontSize(11)
               .fontColor(COL_FG_DIM)
           }
+          if (this.sftpBackupDone) {
+            Text('.bak 已备份')
+              .fontSize(11)
+              .fontColor(COL_ACCENT)
+          }
           // 刷新
           Row() {
             SymbolGlyph($r('sys.symbol.arrow_clockwise'))
@@ -9427,6 +9692,11 @@ struct Index {
           },
           onSyncWallpaperTint: (): void => {
             this.syncWallpaperTint();
+          },
+          provideSyncPayload: this.provideSyncPayload,
+          onApplySyncedSessions: this.applySyncedSessions,
+          onSyncUnlocked: (): void => {
+            this.checkCloudRemote();
           },
           onWallpaperGradient: (wp: string): Array<[ResourceColor, number]> => this.wallpaperGradient(wp),
           transferBody: (): void => {
