@@ -20,7 +20,7 @@ export struct AboutContent {
             .fontSize(22)
             .fontWeight(FontWeight.Bold)
             .fontColor(T_TEXT_PRIMARY)
-          Text('v1.0.0')
+          Text('v2.1.0')
             .fontSize(FS_SM)
             .fontColor(T_TEXT_MUTED)
             .margin({ left: 8 })

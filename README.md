@@ -7,7 +7,7 @@
 
 - **应用名**：QuickTerm
 - **Bundle Name**：`com.yi.term`
-- **版本**：2.0.0（versionCode 2）
+- **版本**：2.1.0（versionCode 3）
 - **支持设备**：`tablet`、`2in1`
 - **运行平台**：HarmonyOS，`targetSdkVersion 6.1.1(24)` / `compatibleSdkVersion 6.1.0(23)`
 
@@ -223,6 +223,41 @@ rustup target add aarch64-unknown-linux-ohos
 - 链接期已启用 `--gc-sections` / `--exclude-libs=ALL` / `--icf=all` 做体积裁剪；
   Rust 侧 `[profile.release]` 使用 `codegen-units = 1` 但**不开启 LTO**（两个 `staticlib`
   各自静态链接 Rust 标准库，开启 LTO 会产生重复符号）。
+
+---
+
+## 更新日志
+
+> **发版清单**：改 `AppScope/app.json5` 的 `versionName` 与 `versionCode`（`versionCode` 必须递增，
+> 否则应用市场无法判定为新版本），同步 `AboutDialog.ets` 与 `MonitorPanel.ets` 里显示的版本号，
+> 再在下方**顶部**追加一节。
+>
+> 每节正文可直接复用作应用市场的「更新说明」，建议按 `新增` / `优化` / `修复` 归类，
+> 避免出现无法核实的话术。
+
+### 2.1.0（versionCode 3）
+
+**新增 4 种连接方式**
+
+- 🖥 **RDP 远程桌面**：原生 GL 渲染 + 硬件解码，画面流畅，软件解码为后备路径
+- 🖥 **VNC 远程桌面**：RFB 引擎，支持 ZRLE 等编码
+- 🔌 **串口调试**：波特率 / 数据位 / 停止位 / 校验 / 流控可配，自动枚举本机串口设备
+- 📞 **Telnet**：支持自动登录配置与启动命令
+
+**连接体验**
+
+- ⚡️ IPv4 / IPv6 并发竞速（Happy Eyeballs）+ 网络世代栅栏，消除连接卡顿
+
+**其他**
+
+- 📦 包体积优化
+- 🔐 补齐开源许可信息（[`LICENSE`](LICENSE) / [`NOTICE`](NOTICE) / [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)）
+
+### 2.0.0（versionCode 2）
+
+- 首个发布版本：SSH 终端、SFTP 文件传输、端口转发 / 隧道
+- 多标签终端、会话管理与凭据加密（AES-256-GCM）
+- 服务器大盘、批量执行、实时监控面板
 
 ---
 
