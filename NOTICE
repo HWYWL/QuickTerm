@@ -1,0 +1,26 @@
+QuickTerm
+Copyright 2026 QuickTerm contributors
+
+This product is licensed under the Apache License, Version 2.0.
+The full license text is in the LICENSE file.
+
+This product bundles or links the following third-party components, each
+governed by its own license. Detailed attributions are recorded in
+THIRD_PARTY_NOTICES.md, and the corresponding license texts are kept in
+the LICENSES/ directory.
+
+    FreeRDP / WinPR     Apache-2.0          quick/libs/freerdp-ohos
+    OpenSSL             Apache-2.0          quick/libs/openssl
+    FFmpeg              LGPL-2.1-or-later   quick/libs/ffmpeg-ohos
+    NyaTerm             MIT                 quick/src/main/cpp/rust/quickterm
+    vendored Rust crates per-crate licenses quick/src/main/cpp/rust/*/vendor
+
+Portions of the HarmonyOS Rust backend are derived from NyaTerm
+(https://github.com/nyakang/nyaterm), Copyright (c) 2026 Kang, and are
+distributed under the MIT license, whose notice is preserved both in
+LICENSES/MIT.txt and in quick/src/main/cpp/rust/quickterm/THIRD_PARTY_NOTICES.md.
+
+This distribution does not include any code from the AGPL-3.0-or-later
+project RemoteDeskHarmonyOS. Only its FreeRDP/WinPR component, which that
+project itself declares to be Apache-2.0, is used here, as prebuilt static
+libraries.
