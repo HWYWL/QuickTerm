@@ -4,7 +4,6 @@
 // 状态观察：@ObjectLink 直读 TermTab；StatRow/NetGraph 子组件内直读属性，
 // 避免父 @Builder 传值参数导致的刷新失效
 import { pasteboard } from '@kit.BasicServicesKit';
-import { promptAction } from '@kit.ArkUI';
 import { DiskInfo } from '../model/Types';
 import { TermTab, ProcRow } from '../model/TermTab';
 import { T_BG_ROOT, T_BG_PANEL, T_BORDER_SUBTLE,
@@ -220,9 +219,9 @@ export struct MonitorPanel {
           .layoutWeight(1)
           .onClick((): void => {
             if (this.tab.session) {
-              const data = pasteboard.createPlainTextData(this.tab.session.host);
+              const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.tab.session.host);
               pasteboard.getSystemPasteboard().setData(data);
-              promptAction.showToast({ message: '已复制' });
+              this.getUIContext().getPromptAction().showToast({ message: '已复制' });
             }
           })
         if (this.sysKvOf('ARCH') !== '') {

@@ -9,7 +9,6 @@ import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import dataPreferences from '@ohos.data.preferences';
 import notificationManager from '@ohos.notificationManager';
-import notification from '@ohos.notification';
 import pointer from '@ohos.multimodalInput.pointer';
 import statistics from '@ohos.net.statistics';
 import testNapi from 'libquick.so';
@@ -841,7 +840,7 @@ struct Index {
         notificationManager.publish({
           id: 9001,
           content: {
-            contentType: notification.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+            notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
             normal: { title: title, text: text, additionalText: 'QuickTerm' }
             }
         }).catch((e: BusinessError): void => {
@@ -850,7 +849,8 @@ struct Index {
       }
     }, 1000);
     // 首次启动请求通知授权（拒绝则静默，不影响功能）
-    notificationManager.requestEnableNotification().catch((): void => {
+    notificationManager.requestEnableNotification(
+      this.getUIContext().getHostContext() as common.UIAbilityContext).catch((): void => {
     });
     setInterval((): void => {
       this.cursorVisible = !this.cursorVisible;
@@ -947,7 +947,7 @@ struct Index {
   // RDP 全屏期间隐藏系统栏（状态栏+导航栏），退出恢复
   private applyRdpSystemBars(): void {
     try {
-      window.getLastWindow(getContext(this)).then((win: window.Window): void => {
+      window.getLastWindow(this.getUIContext().getHostContext() as common.UIAbilityContext).then((win: window.Window): void => {
         if (this.rdpPopup) {
           win.setWindowSystemBarEnable([]);
         } else {
@@ -1065,7 +1065,7 @@ struct Index {
   // 后续新建的一个一个往后排
   connectSession(s: Session, pendingCmd?: string): TermTab {
     if (s.auth === 'key' && s.keyPath.trim() === '') {
-      promptAction.showToast({ message: '请先在会话设置中填写私钥路径' });
+      this.getUIContext().getPromptAction().showToast({ message: '请先在会话设置中填写私钥路径' });
       const dummy = new TermTab(util.generateRandomUUID(true), 'none', s.displayName());
       return dummy;
     }
@@ -1114,7 +1114,7 @@ struct Index {
     if (proto === 'ssh') {
       const cfg = this.buildSshConfig(s, tab.id);
       if (cfg === null) {
-        promptAction.showToast({ message: '私钥读取失败，请检查私钥路径' });
+        this.getUIContext().getPromptAction().showToast({ message: '私钥读取失败，请检查私钥路径' });
         tab.status = '连接失败';
         if (tab.id === this.activeTabId) {
           this.status = tab.status;
@@ -1133,7 +1133,7 @@ struct Index {
           this.status = tab.status;
         }
         this.tabs = this.tabs.slice();
-        promptAction.showToast({ message: '连接失败: ' + JSON.stringify(e).substring(0, 100) });
+        this.getUIContext().getPromptAction().showToast({ message: '连接失败: ' + JSON.stringify(e).substring(0, 100) });
         return;
       }
     } else if (proto === 'telnet') {
@@ -1150,7 +1150,7 @@ struct Index {
           this.status = tab.status;
         }
         this.tabs = this.tabs.slice();
-        promptAction.showToast({ message: '连接失败: ' + JSON.stringify(e).substring(0, 100) });
+        this.getUIContext().getPromptAction().showToast({ message: '连接失败: ' + JSON.stringify(e).substring(0, 100) });
         return;
       }
     } else {
@@ -1167,7 +1167,7 @@ struct Index {
           this.status = tab.status;
         }
         this.tabs = this.tabs.slice();
-        promptAction.showToast({ message: '连接失败: ' + JSON.stringify(e).substring(0, 100) });
+        this.getUIContext().getPromptAction().showToast({ message: '连接失败: ' + JSON.stringify(e).substring(0, 100) });
         return;
       }
     }
@@ -1810,7 +1810,7 @@ struct Index {
         return;
       }
       if (event === 'tunnel-error') {
-        promptAction.showToast({ message: '隧道错误: ' + payload.substring(0, 80) });
+        this.getUIContext().getPromptAction().showToast({ message: '隧道错误: ' + payload.substring(0, 80) });
         return;
       }
       // 9. 系统监控 / 系统信息 / 进程采样结果（payload 含 session_id + ok + data）
@@ -2247,7 +2247,7 @@ struct Index {
           'rdp paste: local clipboard unreadable (READ_PASTEBOARD?)');
         if (!this.rdpClipReadWarned) {
           this.rdpClipReadWarned = true;
-          promptAction.showToast({ message: '本地剪贴板读取受限，请在设置中开启「剪切板」权限' });
+          this.getUIContext().getPromptAction().showToast({ message: '本地剪贴板读取受限，请在设置中开启「剪切板」权限' });
         }
       }
     }).catch((e: BusinessError): void => {
@@ -2259,7 +2259,7 @@ struct Index {
   // 授权后本地复制的内容由 1s 轮询自动推送到远端剪贴板，远端按 Ctrl+V 即可粘贴。
   private requestPasteboardPermission(): void {
     try {
-      const ctx = getContext(this) as common.UIAbilityContext;
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       abilityAccessCtrl.createAtManager()
         .requestPermissionsFromUser(ctx, ['ohos.permission.READ_PASTEBOARD'])
         .then((res: PermissionRequestResult): void => {
@@ -2269,7 +2269,7 @@ struct Index {
           if (ok) {
             this.rdpClipReadWarned = false; // 放行剪贴板读取告警，本轮同步立即生效
           } else {
-            promptAction.showToast({ message: '未授权剪贴板读取，本地复制不会同步到远端' });
+            this.getUIContext().getPromptAction().showToast({ message: '未授权剪贴板读取，本地复制不会同步到远端' });
           }
         })
         .catch((e: BusinessError): void => {
@@ -2331,7 +2331,7 @@ struct Index {
     this.lastCopied = remote;
     this.rdpRemoteClipGuard = Date.now() + 1500;
     pasteboard.getSystemPasteboard()
-      .setData(pasteboard.createPlainTextData(remote)).catch((): void => {
+      .setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, remote)).catch((): void => {
       });
   }
 
@@ -2811,7 +2811,7 @@ struct Index {
       }
       this.sftpLoading = false;
       if (p['ok'] !== true) {
-        promptAction.showToast({ message: '读取失败: ' + String(p['error'] ?? '') });
+        this.getUIContext().getPromptAction().showToast({ message: '读取失败: ' + String(p['error'] ?? '') });
         return;
       }
       const file = p['data'] as Record<string, Object>;
@@ -2848,7 +2848,7 @@ struct Index {
           this.finishDownload();
         } else {
           this.failDownload();
-          promptAction.showToast({ message: '下载失败: ' + String(p['error'] ?? '') });
+          this.getUIContext().getPromptAction().showToast({ message: '下载失败: ' + String(p['error'] ?? '') });
         }
         return;
       }
@@ -2857,10 +2857,10 @@ struct Index {
         this.cleanupUploadTmp();
         if (ok) {
           this.addTransfer(this.uploadName, this.uploadTotal, '已完成', '上传');
-          promptAction.showToast({ message: '上传完成: ' + this.uploadName });
+          this.getUIContext().getPromptAction().showToast({ message: '上传完成: ' + this.uploadName });
         } else {
           this.addTransfer(this.uploadName, this.uploadAcc, '失败', '上传');
-          promptAction.showToast({ message: '上传失败: ' + String(p['error'] ?? '') });
+          this.getUIContext().getPromptAction().showToast({ message: '上传失败: ' + String(p['error'] ?? '') });
         }
         this.uploadReqId = -1;
         // 继续队列中下一个文件；队列耗尽时内部复位 uploading
@@ -2878,7 +2878,7 @@ struct Index {
           const d = p['data'] as Record<string, Object> | undefined;
           const status = d ? (d['status'] as string) : 'saved';
           if (status === 'conflict') {
-            promptAction.showToast({ message: '保存冲突：文件已被远程修改' });
+            this.getUIContext().getPromptAction().showToast({ message: '保存冲突：文件已被远程修改' });
           } else {
             this.sftpTextBaseContent = this.sftpTextContent;
             this.sftpTextDirty = false;
@@ -2887,10 +2887,10 @@ struct Index {
             const mt = d ? (d['mtime'] as number) : 0;
             this.sftpTextSize = sz > 0 ? sz : this.sftpTextContent.length;
             this.sftpTextMtime = mt > 0 ? mt : this.sftpTextMtime;
-            promptAction.showToast({ message: '已保存' });
+            this.getUIContext().getPromptAction().showToast({ message: '已保存' });
           }
         } else {
-          promptAction.showToast({ message: '保存失败: ' + String(p['error'] ?? '') });
+          this.getUIContext().getPromptAction().showToast({ message: '保存失败: ' + String(p['error'] ?? '') });
         }
         // 保存后远端目录发生变化，刷新文件列表（大小/时间）
         if (tab.id === this.activeTabId) {
@@ -2906,7 +2906,7 @@ struct Index {
         this.sftpList();
       }
       if (!ok) {
-        promptAction.showToast({ message: '操作失败: ' + String(p['error'] ?? '') });
+        this.getUIContext().getPromptAction().showToast({ message: '操作失败: ' + String(p['error'] ?? '') });
       }
     } catch (e) {
       hilog.info(DOMAIN, 'quickcore', 'onQuickSftpDone err: %{public}s', JSON.stringify(e));
@@ -3050,7 +3050,7 @@ struct Index {
       if (sid === 0 && type === EVT_ERROR) {
         const pmsg = this.decoder.decodeToString(data);
         hilog.error(DOMAIN, 'quickcore', 'rust panic: %{public}s', pmsg);
-        promptAction.showToast({ message: 'PANIC: ' + pmsg.substring(0, 120), duration: 8000 });
+        this.getUIContext().getPromptAction().showToast({ message: 'PANIC: ' + pmsg.substring(0, 120), duration: 8000 });
       }
       return;
     }
@@ -3190,7 +3190,7 @@ struct Index {
         this.updateBatchResult(tab.id, tab.sessionId, 'fail');
       }
       if (isActive && !this.batchRunning) {
-        promptAction.showToast({ message: '连接错误: ' + msg.substring(0, 80) });
+        this.getUIContext().getPromptAction().showToast({ message: '连接错误: ' + msg.substring(0, 80) });
       }
     } else if (type === EVT_DISCONNECTED) {
       hilog.info(DOMAIN, 'quickcore', 'disconnected sid=%{public}d', sid);
@@ -3357,12 +3357,12 @@ struct Index {
   submitTunnel(): void {
     const t = this.activeTab;
     if (t.kind !== 'terminal' || !t.connected) {
-      promptAction.showToast({ message: '请先连接会话' });
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
       return;
     }
     const s = t.session;
     if (!s) {
-      promptAction.showToast({ message: '请先连接会话' });
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
       return;
     }
     const listen = this.parseHostPort(this.tunnelListen);
@@ -3370,12 +3370,12 @@ struct Index {
       ? { host: '0.0.0.0', port: 0 }
       : this.parseHostPort(this.tunnelTarget);
     if (!listen || !target) {
-      promptAction.showToast({ message: '请输入有效的监听地址与目标地址（host:port）' });
+      this.getUIContext().getPromptAction().showToast({ message: '请输入有效的监听地址与目标地址（host:port）' });
       return;
     }
     const cfg = this.buildSshConfig(s, t.id);
     if (cfg === null) {
-      promptAction.showToast({ message: '私钥读取失败，请检查私钥路径' });
+      this.getUIContext().getPromptAction().showToast({ message: '私钥读取失败，请检查私钥路径' });
       return;
     }
     const tunnelId = util.generateRandomUUID(true);
@@ -3410,7 +3410,7 @@ struct Index {
       testNapi.quickTunnelStart(JSON.stringify({ ssh: cfg, tunnel: tunnelCfg }));
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'quickTunnelStart threw: %{public}s', JSON.stringify(e));
-      promptAction.showToast({ message: '隧道启动失败' });
+      this.getUIContext().getPromptAction().showToast({ message: '隧道启动失败' });
     }
     this.showTunnelDialog = false;
   }
@@ -4214,11 +4214,11 @@ struct Index {
   async downloadEntry(e: SftpEntry): Promise<void> {
     const t = this.activeTab;
     if (t.kind !== 'terminal' || !t.connected) {
-      promptAction.showToast({ message: '请先连接会话' });
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
       return;
     }
     if (this.downloading) {
-      promptAction.showToast({ message: '已有下载进行中' });
+      this.getUIContext().getPromptAction().showToast({ message: '已有下载进行中' });
       return;
     }
     this.loadTransfers();
@@ -4235,7 +4235,7 @@ struct Index {
       }
       uri = uris[0];
     } catch (err) {
-      promptAction.showToast({ message: '保存位置选择不可用' });
+      this.getUIContext().getPromptAction().showToast({ message: '保存位置选择不可用' });
       return;
     }
     // quickterm 整文件下载：后端直写缓存临时文件，完成后复制到用户所选 uri
@@ -4260,7 +4260,7 @@ struct Index {
       this.downloadTmpPath = '';
       this.downloadSaveUri = '';
       this.downloadReqId = -1;
-      promptAction.showToast({ message: '下载启动失败(' + rc + ')' });
+      this.getUIContext().getPromptAction().showToast({ message: '下载启动失败(' + rc + ')' });
     } else {
       this.downloadReqId = rc;
     }
@@ -4298,7 +4298,7 @@ struct Index {
     this.resetTransferSpeed();
     if (saved) {
       this.addTransfer(this.downloadName, this.downloadAcc, '已完成');
-      promptAction.showToast({ message: '下载完成: ' + this.downloadName });
+      this.getUIContext().getPromptAction().showToast({ message: '下载完成: ' + this.downloadName });
     } else {
       // 写入用户所选位置失败：清理可能残留的半成品
       if (this.downloadSaveUri.length > 0) {
@@ -4308,7 +4308,7 @@ struct Index {
         }
       }
       this.addTransfer(this.downloadName, this.downloadAcc, '失败');
-      promptAction.showToast({ message: '下载保存失败: ' + this.downloadName });
+      this.getUIContext().getPromptAction().showToast({ message: '下载保存失败: ' + this.downloadName });
     }
     this.downloadSaveUri = '';
     this.downloadReqId = -1;
@@ -4428,7 +4428,7 @@ struct Index {
   addSnippet(): void {
     const cmd = this.snippetCmd.trim();
     if (cmd.length === 0) {
-      promptAction.showToast({ message: '请输入命令内容' });
+      this.getUIContext().getPromptAction().showToast({ message: '请输入命令内容' });
       return;
     }
     const name = this.snippetName.trim().length > 0
@@ -4450,11 +4450,11 @@ struct Index {
   execBatch(): void {
     const cmd = this.batchCmd.trim();
     if (cmd.length === 0) {
-      promptAction.showToast({ message: '请输入要执行的命令' });
+      this.getUIContext().getPromptAction().showToast({ message: '请输入要执行的命令' });
       return;
     }
     if (this.batchSelected.length === 0) {
-      promptAction.showToast({ message: '请至少选择一台服务器' });
+      this.getUIContext().getPromptAction().showToast({ message: '请至少选择一台服务器' });
       return;
     }
     this.batchRunning = true;
@@ -4516,7 +4516,7 @@ struct Index {
     }
     const cmd = this.snippetCmd.trim();
     if (cmd.length === 0) {
-      promptAction.showToast({ message: '请输入命令内容' });
+      this.getUIContext().getPromptAction().showToast({ message: '请输入命令内容' });
       return;
     }
     const name = this.snippetName.trim().length > 0
@@ -4548,7 +4548,7 @@ struct Index {
   // 导出片段到 JSON 文件（系统保存选择器）
   exportSnippets(): void {
     if (this.snippets.length === 0) {
-      promptAction.showToast({ message: '暂无片段可导出' });
+      this.getUIContext().getPromptAction().showToast({ message: '暂无片段可导出' });
       return;
     }
     try {
@@ -4563,11 +4563,11 @@ struct Index {
         const file = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
         fs.writeSync(file.fd, JSON.stringify(this.snippets));
         fs.closeSync(file.fd);
-        promptAction.showToast({ message: '片段已导出' });
+        this.getUIContext().getPromptAction().showToast({ message: '片段已导出' });
       }).catch((_e: BusinessError): void => {
       });
     } catch (e) {
-      promptAction.showToast({ message: '导出失败' });
+      this.getUIContext().getPromptAction().showToast({ message: '导出失败' });
     }
   }
 
@@ -4589,7 +4589,7 @@ struct Index {
         fs.closeSync(file.fd);
         const arr = JSON.parse(this.decoder.decodeToString(new Uint8Array(buf))) as Snippet[];
         if (!Array.isArray(arr)) {
-          promptAction.showToast({ message: '文件格式不正确' });
+          this.getUIContext().getPromptAction().showToast({ message: '文件格式不正确' });
           return;
           }
         const ids = new Set(this.snippets.map((s: Snippet): string => s.id));
@@ -4604,18 +4604,18 @@ struct Index {
         });
         this.snippets = merged.slice(0, 100);
         this.saveSnippets();
-        promptAction.showToast({ message: '已导入片段' });
+        this.getUIContext().getPromptAction().showToast({ message: '已导入片段' });
       }).catch((_e: BusinessError): void => {
       });
     } catch (e) {
-      promptAction.showToast({ message: '导入失败' });
+      this.getUIContext().getPromptAction().showToast({ message: '导入失败' });
     }
   }
 
   // 发送片段到当前终端并执行（追加回车）
   sendSnippet(command: string): void {
     if (!this.isTerminalActive() || !this.activeTab.connected) {
-      promptAction.showToast({ message: '请先连接会话' });
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
       return;
     }
     this.showSnippets = false;
@@ -4653,11 +4653,11 @@ struct Index {
   uploadAction(): void {
     const t = this.activeTab;
     if (t.kind !== 'terminal' || !t.connected) {
-      promptAction.showToast({ message: '请先连接会话' });
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
       return;
     }
     if (this.uploading) {
-      promptAction.showToast({ message: '已有上传进行中' });
+      this.getUIContext().getPromptAction().showToast({ message: '已有上传进行中' });
       return;
     }
     try {
@@ -4676,7 +4676,7 @@ struct Index {
         hilog.info(DOMAIN, 'quickcore', 'picker select err %{public}d', e.code);
       });
     } catch (e) {
-      promptAction.showToast({ message: '文件选择器不可用' });
+      this.getUIContext().getPromptAction().showToast({ message: '文件选择器不可用' });
     }
   }
 
@@ -4859,29 +4859,29 @@ struct Index {
   }
 
   sftpCopyPath(e: SftpEntry): void {
-    const data = pasteboard.createPlainTextData(this.joinPath(this.sftpPath, e.name));
+    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.joinPath(this.sftpPath, e.name));
     pasteboard.getSystemPasteboard().setData(data);
-    promptAction.showToast({ message: '路径已复制' });
+    this.getUIContext().getPromptAction().showToast({ message: '路径已复制' });
   }
 
   // 复制名称（不含路径）
   sftpCopyName(e: SftpEntry): void {
-    const data = pasteboard.createPlainTextData(e.name);
+    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, e.name);
     pasteboard.getSystemPasteboard().setData(data);
-    promptAction.showToast({ message: '名称已复制' });
+    this.getUIContext().getPromptAction().showToast({ message: '名称已复制' });
   }
 
   // 复制当前目录路径
   sftpCopyDirPath(): void {
-    const data = pasteboard.createPlainTextData(this.sftpPath);
+    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.sftpPath);
     pasteboard.getSystemPasteboard().setData(data);
-    promptAction.showToast({ message: '目录路径已复制' });
+    this.getUIContext().getPromptAction().showToast({ message: '目录路径已复制' });
   }
 
   // 将文本（路径/名称/目录路径）发送到终端输入行（不追加回车，由用户决定执行）
   sftpSendText(text: string): void {
     if (!this.isTerminalActive() || !this.activeTab.connected) {
-      promptAction.showToast({ message: '请先连接会话' });
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
       return;
     }
     this.sendTermBytes(this.strBytes(text));
@@ -4891,12 +4891,12 @@ struct Index {
   sftpAddFavorite(e: SftpEntry): void {
     const p = this.joinPath(this.sftpPath, e.name);
     if (this.favorites.indexOf(p) >= 0) {
-      promptAction.showToast({ message: '已在收藏夹' });
+      this.getUIContext().getPromptAction().showToast({ message: '已在收藏夹' });
       return;
     }
     this.favorites = [p, ...this.favorites];
     this.saveFavorites();
-    promptAction.showToast({ message: '已添加到收藏夹' });
+    this.getUIContext().getPromptAction().showToast({ message: '已添加到收藏夹' });
   }
 
   // 移除收藏
@@ -4916,7 +4916,7 @@ struct Index {
   sftpMoveEntry(e: SftpEntry, targetDir: string): void {
     const dest = this.normalizeRemote(targetDir);
     if (dest === this.sftpPath) {
-      promptAction.showToast({ message: '目标目录与当前相同' });
+      this.getUIContext().getPromptAction().showToast({ message: '目标目录与当前相同' });
       return;
     }
     testNapi.quickSftpRename(this.activeTab.sessionId,
@@ -5003,7 +5003,7 @@ struct Index {
   // 关闭编辑器：有未保存修改时二次确认
   sftpCloseEditor(): void {
     if (this.sftpTextDirty) {
-      promptAction.showDialog({
+      this.getUIContext().getPromptAction().showDialog({
         title: '未保存的修改',
         message: '当前文件有未保存的修改，确定放弃并关闭吗？',
         buttons: [
@@ -5111,13 +5111,13 @@ struct Index {
       ? this.selectedNames.map((n: string): string => this.joinPath(this.sftpPath, n))
       : [this.sftpPath];
     try {
-      const data = pasteboard.createPlainTextData(paths.join('\n'));
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, paths.join('\n'));
       pasteboard.getSystemPasteboard().setData(data).then((): void => {
-        promptAction.showToast({ message: '已复制 ' + paths.length + ' 个路径' });
+        this.getUIContext().getPromptAction().showToast({ message: '已复制 ' + paths.length + ' 个路径' });
       }).catch((): void => {
       });
     } catch (e) {
-      promptAction.showToast({ message: '复制失败' });
+      this.getUIContext().getPromptAction().showToast({ message: '复制失败' });
     }
   }
 
@@ -5125,7 +5125,7 @@ struct Index {
     try {
       pasteboard.getSystemPasteboard().getData().then((data: pasteboard.PasteData): void => {
         const text = data.getPrimaryText();
-        promptAction.showToast({
+        this.getUIContext().getPromptAction().showToast({
           message: text && text.length > 0 ? '剪贴板: ' + text.substring(0, 30) : '剪贴板为空'
         });
       }).catch((): void => {
@@ -5544,14 +5544,14 @@ struct Index {
     if (text.length === 0) {
       return;
     }
-    const data = pasteboard.createPlainTextData(text);
+    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
     this.lastCopied = text;
     pasteboard.getSystemPasteboard().setData(data).then((): void => {
       hilog.info(DOMAIN, 'quickcore', 'copy ok len=%{public}d', text.length);
-      promptAction.showToast({ message: '已复制到剪贴板' });
+      this.getUIContext().getPromptAction().showToast({ message: '已复制到剪贴板' });
     }).catch((e: BusinessError): void => {
       hilog.error(DOMAIN, 'quickcore', 'copy err %{public}d %{public}s', e.code, e.message);
-      promptAction.showToast({ message: '复制失败' });
+      this.getUIContext().getPromptAction().showToast({ message: '复制失败' });
     });
   }
 
@@ -5589,13 +5589,13 @@ struct Index {
   // ── 终端粘贴（paste-from-clipboard）──────────────────────
   pasteToTerminal(): void {
     if (!this.isTerminalActive() || !this.activeTab.connected) {
-      promptAction.showToast({ message: '未连接，无法粘贴' });
+      this.getUIContext().getPromptAction().showToast({ message: '未连接，无法粘贴' });
       return;
     }
     pasteboard.getSystemPasteboard().getData((err: BusinessError, data: pasteboard.PasteData) => {
       if (err) {
         hilog.error(DOMAIN, 'quickcore', 'paste getData err %{public}d %{public}s', err.code, err.message);
-        promptAction.showToast({ message: '读取剪贴板失败' });
+        this.getUIContext().getPromptAction().showToast({ message: '读取剪贴板失败' });
         return;
       }
       const text = data?.getPrimaryText() ?? '';
@@ -5605,7 +5605,7 @@ struct Index {
         return;
       }
       if (text.length === 0) {
-        promptAction.showToast({ message: '剪贴板为空' });
+        this.getUIContext().getPromptAction().showToast({ message: '剪贴板为空' });
         return;
       }
       this.writePaste(text);
@@ -5621,14 +5621,14 @@ struct Index {
       return;
     }
     this.sendTermBytes(this.strBytes(payload));
-    promptAction.showToast({ message: '已粘贴' });
+    this.getUIContext().getPromptAction().showToast({ message: '已粘贴' });
   }
 
   confirmPaste(): void {
     const payload = this.pasteConfirmText;
     this.pasteConfirmText = '';
     this.sendTermBytes(this.strBytes(payload));
-    promptAction.showToast({ message: '已粘贴' });
+    this.getUIContext().getPromptAction().showToast({ message: '已粘贴' });
   }
 
   // 统一的终端发送入口：cd 补全弹窗打开时拦截导航键操作弹窗，其余跟踪缓冲后写入 PTY
@@ -5807,7 +5807,7 @@ struct Index {
       this.loadWallpaperPixelMap();
       this.draw();
     }).catch((_e: BusinessError): void => {
-      promptAction.showToast({ message: '壁纸导入失败' });
+      this.getUIContext().getPromptAction().showToast({ message: '壁纸导入失败' });
     });
   }
 
@@ -5991,7 +5991,7 @@ struct Index {
       return;
     }
     this.sendTermBytes(Uint8Array.of(0x0c));
-    promptAction.showToast({ message: '已清屏' });
+    this.getUIContext().getPromptAction().showToast({ message: '已清屏' });
   }
 
   // 全部清除：本地清空屏幕 + 回看历史（scrollback），不通知远端 shell
@@ -6013,7 +6013,7 @@ struct Index {
         this.draw();
       }
     }
-    promptAction.showToast({ message: '已全部清除' });
+    this.getUIContext().getPromptAction().showToast({ message: '已全部清除' });
   }
 
   // 终端搜索状态（命中行号由 Rust 在同一锁定内扫描并定位，坐标自洽）
@@ -6527,11 +6527,19 @@ struct Index {
           .fontColor([T_TEXT_SECONDARY])
       }
       .width(18)
+      // 固定 112：面板由内容撑高（远超 112），所以展开后把手上下会各空出
+      // 一块 18 宽的区域，与面板拼成「凹」字形轮廓。这两块空窗由外层 Row
+      // 的展开态底色补齐，见 rdpSideBar 末尾。
       .height(112)
       .justifyContent(FlexAlign.Center)
-      .backgroundColor('#CC1C1E24')
+      // 展开时把手并入面板：底色对齐面板、描边转透明，与面板拼成一块完整表面。
+      .backgroundColor(this.rdpSideOpen ? '#F01C1E24' : '#CC1C1E24')
       .borderRadius({ topLeft: RADIUS_SM, bottomLeft: RADIUS_SM })
-      .border({ width: 1, color: T_BORDER_STRONG })
+      .border({ width: 1, color: this.rdpSideOpen ? Color.Transparent : T_BORDER_STRONG })
+      // 阴影挂在把手自身而不是外层 Row：展开时工具条贴屏幕右缘，不需要浮起感；
+      // 收起时只有把手露在屏幕边，轻阴影刚好勾出它的轮廓。
+      .shadow(this.rdpSideOpen ? { radius: 0, color: '#00000000' }
+        : { radius: 12, color: '#40000000' })
       .onClick((): void => {
         this.rdpSideOpen = !this.rdpSideOpen;
         if (this.rdpSideOpen) {
@@ -6803,13 +6811,22 @@ struct Index {
       .padding(8)
       .justifyContent(FlexAlign.Center)
       .backgroundColor('#F01C1E24')
-      .borderRadius({ topLeft: RADIUS_SM, bottomLeft: RADIUS_SM })
-      .border({ width: 1, color: T_BORDER_STRONG })
+      // 展开时与把手合并为同一表面：左侧圆角归零、描边整体转透明。
+      // 留着左侧描边会在接缝处出现一条与面板等高的竖线；
+      // 留着左侧圆角会在接缝处留下两个缺口；外侧描边就是那圈「淡淡黑边」。
+      .borderRadius({ topLeft: this.rdpSideOpen ? 0 : RADIUS_SM,
+        bottomLeft: this.rdpSideOpen ? 0 : RADIUS_SM })
+      .border({ width: 1, color: this.rdpSideOpen ? Color.Transparent : T_BORDER_STRONG })
     }
     .translate({ x: this.rdpSideDragging ? this.rdpSideDragDx
       : (this.rdpSideOpen ? 0 : RDP_SIDE_W) })
     .animation(this.rdpSideDragging ? { duration: 0 } : { duration: 240, curve: Curve.EaseOut })
-    .shadow({ radius: 24, color: '#66000000' })
+    // 展开时由 Row 自己补底色，把把手上下那两块 18 宽的空窗填成面板色，
+    // 工具条才是一整块；收起时置空，只留把手那 18×112 露在屏幕边缘。
+    .backgroundColor(this.rdpSideOpen ? '#F01C1E24' : '#00000000')
+    .borderRadius({ topLeft: RADIUS_SM, bottomLeft: RADIUS_SM })
+    // 注意：阴影不要再挂回 Row。Row 的高度由面板决定（远高于把手），
+    // 阴影会沿整个 Row 轮廓铺设，在把手上下方的空窗位置画出暗色带。
   }
 
   // ── UI Builders：RDP 远程桌面画布（XComponent + GL 原生渲染 + 透明输入层）──
@@ -7935,7 +7952,7 @@ struct Index {
   // ── 导出/导入连接（JSON 文件，随会话持久化字段全量携带）────────────────
   exportSessions(): void {
     if (this.sessions.length === 0) {
-      promptAction.showToast({ message: '没有可导出的会话' });
+      this.getUIContext().getPromptAction().showToast({ message: '没有可导出的会话' });
       return;
     }
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -7955,9 +7972,9 @@ struct Index {
       const file = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
       fs.writeSync(file.fd, payload);
       fs.closeSync(file.fd);
-      promptAction.showToast({ message: '已导出 ' + this.sessions.length + ' 个会话' });
+      this.getUIContext().getPromptAction().showToast({ message: '已导出 ' + this.sessions.length + ' 个会话' });
     }).catch((_e: BusinessError): void => {
-      promptAction.showToast({ message: '导出失败' });
+      this.getUIContext().getPromptAction().showToast({ message: '导出失败' });
     });
   }
 
@@ -7980,7 +7997,7 @@ struct Index {
       try {
         parsed = JSON.parse(text) as Record<string, Object>;
       } catch (e) {
-        promptAction.showToast({ message: '文件不是有效的 JSON' });
+        this.getUIContext().getPromptAction().showToast({ message: '文件不是有效的 JSON' });
         return;
       }
       // 兼容两种格式：{sessions:[...]} 或纯数组
@@ -7988,7 +8005,7 @@ struct Index {
         ? parsed as object[]
         : parsed['sessions'] as object[];
       if (!Array.isArray(rawList)) {
-        promptAction.showToast({ message: '文件中没有会话数据' });
+        this.getUIContext().getPromptAction().showToast({ message: '文件中没有会话数据' });
         return;
       }
       const incoming: Session[] = [];
@@ -7996,7 +8013,7 @@ struct Index {
         incoming.push(Session.fromObject(item as Record<string, Object>));
       }
       if (incoming.length === 0) {
-        promptAction.showToast({ message: '文件中没有会话数据' });
+        this.getUIContext().getPromptAction().showToast({ message: '文件中没有会话数据' });
         return;
       }
       // 合并：同 id 覆盖、新 id 追加；空分组（extraGroups）一并合并
@@ -8019,9 +8036,9 @@ struct Index {
       }
       this.sessions = merged;
       this.saveAll();
-      promptAction.showToast({ message: '导入完成：新增 ' + added + '，更新 ' + updated });
+      this.getUIContext().getPromptAction().showToast({ message: '导入完成：新增 ' + added + '，更新 ' + updated });
     }).catch((_e: BusinessError): void => {
-      promptAction.showToast({ message: '导入失败' });
+      this.getUIContext().getPromptAction().showToast({ message: '导入失败' });
     });
   }
 
@@ -8176,14 +8193,14 @@ struct Index {
   // 确定保存高亮规则（新增或更新）
   saveHlDialog(): void {
     if (this.hlPattern.trim().length === 0) {
-      promptAction.showToast({ message: '请输入正则表达式' });
+      this.getUIContext().getPromptAction().showToast({ message: '请输入正则表达式' });
       return;
     }
     try {
       // 校验正则合法性
       new RegExp(this.hlPattern, this.hlIgnoreCase ? 'i' : '');
     } catch (e) {
-      promptAction.showToast({ message: '正则表达式无效' });
+      this.getUIContext().getPromptAction().showToast({ message: '正则表达式无效' });
       return;
     }
     const name = this.hlName.trim().length > 0 ? this.hlName.trim() : this.hlPattern;
@@ -8726,7 +8743,7 @@ struct Index {
           .borderRadius(6)
           .onClick((): void => {
             if (this.sftpTextDirty) {
-              promptAction.showDialog({
+              this.getUIContext().getPromptAction().showDialog({
                 title: '放弃未保存修改',
                 message: '重新读取会丢弃当前的修改，确定继续吗？',
                 buttons: [
