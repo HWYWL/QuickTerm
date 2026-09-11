@@ -21,7 +21,7 @@
           "certpath": "F:/OpenHarmony/Key/QuickTerm/QuickTerm.cer",
           "keyAlias": "quickshell",
           "keyPassword": "0000002250C7571231CFEF7EDAE30D13A0ADEA12188F460B5EAEEC594A45FF81DA2E97CC75E984406DDA4E28AC955E885BF3",
-          "profile": "F:/OpenHarmony/Key/QuickTerm/QuickTerm.p7b",
+          "profile": "F:/OpenHarmony/Key/QuickTerm/QuickTermRelease.p7b",
           "signAlg": "SHA256withECDSA",
           "storeFile": "F:/OpenHarmony/Key/QuickTerm/QuickTerm.p12",
           "storePassword": "0000002211F6B4575006D6345C574276DDF7E97249514717A1B9C3B5A04B784F5FFCA4D743F978D39DADF39207FC4EA6ED43"

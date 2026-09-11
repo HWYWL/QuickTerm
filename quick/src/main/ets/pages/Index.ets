@@ -380,6 +380,13 @@ struct Index {
   @State sftpTreeNodes: SftpTreeNode[] = [];
   @State selectedNames: string[] = [];
   private sftpLoading: boolean = false;
+  // 非活动标签在后台收到的 cwd（终端 cd 跟随）：文件面板是全局单例，此刻不能切它，
+  // 只能记下 tab.sftpPath；切回该标签时补一次列目录，否则会出现「路径已变、
+  // 列表还是旧目录」的错位。
+  private cwdStaleTabs: Set<string> = new Set();
+  // 连接后正在等「远端家目录」回传的标签（初始目录）。连接瞬间直接列 '/' 会先显示
+  // 根目录，而 shell 集成上报真实 cwd（OSC 7）要等 1.4~3.4s，观感就是「默认停在 /」。
+  private sftpHomePending: Set<string> = new Set();
   // loading 期间被守卫挡掉的列目录请求：响应回来后补发（否则快速连点
   // 两个树节点时第二个请求被吞，表现为"再深一层点了没反应"）
   private pendingListPath: string = '';
@@ -1017,6 +1024,13 @@ struct Index {
     this.frame = t.frame;
     this.sftpLoading = false;
     this.rebuildTree();
+    // 后台收到过 cd 跟随的标签：面板路径已随 tab.sftpPath 恢复，但 sftpEntries
+    // 还是它离开时的旧目录，补一次列目录让两者一致（此处 sftpLoading 已复位，
+    // 请求会真正发出；loading 被占则自动入队补发）。
+    if (this.cwdStaleTabs.has(t.id)) {
+      this.cwdStaleTabs.delete(t.id);
+      this.sftpTreeGoto(t.sftpPath);
+    }
     setTimeout((): void => {
       this.draw();
       if (t.connected) {
@@ -1635,6 +1649,9 @@ struct Index {
         tab.treeExpanded.add('/');
         tab.selectedNames = [];
         this.tabs = this.tabs.slice();
+        // 初始目录以远端登录目录为准：连接时并发请求家目录，回传后切过去，
+        // 不再依赖 shell 集成上报（那要等提示符出现，慢 1~3 秒）。
+        this.requestInitialSftpDir(tab);
         if (tab.id === this.activeTabId) {
           this.status = tab.status;
           this.sftpPath = '/';
@@ -1736,6 +1753,44 @@ struct Index {
         }
         return;
       }
+      // 3.5 终端 cwd 跟随（shell 集成 OSC 7）：远端 shell 在每个提示符前上报 PWD，
+      //     后端按 operational 路径去重后经 cwd-changed-<sid> 推来「JSON 字符串路径」
+      //     （空串表示 shell 集成失效、cwd 已失效）。文件面板跟随该目录，
+      //     即「终端里 cd 到哪，右侧文件列表就跟到哪」。
+      if (event.startsWith('cwd-changed-')) {
+        const sid = event.substring('cwd-changed-'.length);
+        const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === sid);
+        if (!tab) {
+          return;
+        }
+        let cwd = '';
+        try {
+          cwd = JSON.parse(payload) as string;
+        } catch (e) {
+          cwd = '';
+        }
+        hilog.info(DOMAIN, 'quickcore', 'cwd-changed sid=%{public}s cwd=%{public}s panel=%{public}s active=%{public}s',
+          sid, cwd, tab.sftpPath, String(tab.id === this.activeTabId));
+        // 首个 cwd 就是真实登录目录，比家目录查询更权威：取消初始目录等待，
+        // 避免家目录回传再把面板拨回去。
+        this.sftpHomePending.delete(tab.id);
+        // 空串 = 清除通知；非绝对路径（相对路径 / Windows 盘符）无法映射到 SFTP，
+        // 一律忽略。tab.sftpPath 相同说明面板已在该目录（后端已去重，此处兜底）。
+        if (cwd.length === 0 || !cwd.startsWith('/') || cwd === tab.sftpPath) {
+          return;
+        }
+        if (tab.id === this.activeTabId) {
+          // 走 sftpTreeGoto 而非直接赋值：内部是带串行守卫的 sftpListPath，
+          // 会同步 tab.sftpPath 并触发一次列目录（loading 中则入队补发）。
+          this.selectedNames = [];
+          this.sftpTreeGoto(cwd);
+        } else {
+          // 非活动标签：面板此刻属于别的标签，只能记路径 + 标记待刷新
+          tab.sftpPath = cwd;
+          this.cwdStaleTabs.add(tab.id);
+        }
+        return;
+      }
       // 4. 会话关闭
       if (event.startsWith('session-closed-')) {
         const sid = event.substring('session-closed-'.length);
@@ -1747,6 +1802,8 @@ struct Index {
         tab.status = '已断开';
         tab.vt = null;
         tab.tunnels = [];
+        this.sftpHomePending.delete(tab.id);
+        this.cwdStaleTabs.delete(tab.id);
         if (this.showConnecting) {
           this.showConnecting = false;
           this.connectFailMsg = '连接被远端关闭';
@@ -1796,7 +1853,8 @@ struct Index {
         return;
       }
       if (event === 'quick-sftp-home') {
-        // home 目录回传：当前列表从根开始，无需切换，忽略
+        // home 目录回传：作为刚连接会话的初始目录
+        this.onQuickSftpHome(payload);
         return;
       }
       // 7. 文件传输进度
@@ -2725,6 +2783,70 @@ struct Index {
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'quick proc parse err');
     }
+  }
+
+  // ── 连接后的初始目录 ──────────────────────────────────────────────────────
+
+  // 向内核请求远端家目录（SFTP canonicalize "."，单次往返、毫秒级）。
+  // 回传后由 onQuickSftpHome 把它设为文件面板的初始目录。
+  private requestInitialSftpDir(tab: TermTab): void {
+    if (tab.sessionId === '') {
+      return;
+    }
+    this.sftpHomePending.add(tab.id);
+    const req = testNapi.quickSftpHome(tab.sessionId);
+    hilog.info(DOMAIN, 'quickcore', 'sftp home req sid=%{public}s req=%{public}d', tab.sessionId, req);
+    // 兜底：家目录迟迟不回（服务端未开 SFTP 子系统等）时放弃等待，
+    // 沿用连接时已发出的 '/' 列目录，保持旧行为不倒退。
+    setTimeout((): void => {
+      if (this.sftpHomePending.has(tab.id)) {
+        this.sftpHomePending.delete(tab.id);
+        hilog.info(DOMAIN, 'quickcore', 'sftp home timeout sid=%{public}s', tab.sessionId);
+      }
+    }, 1500);
+  }
+
+  private onQuickSftpHome(payload: string): void {
+    let sid = '';
+    let ok = false;
+    let home = '';
+    try {
+      const p = JSON.parse(payload) as Record<string, Object>;
+      sid = p['session_id'] as string;
+      ok = p['ok'] === true;
+      home = ok ? (p['data'] as string) : '';
+    } catch (e) {
+      return;
+    }
+    const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === sid);
+    // 只认仍在等初始目录的标签：若首个 cwd 已抢先确定目录，家目录回传应被忽略
+    if (!tab || !this.sftpHomePending.has(tab.id)) {
+      return;
+    }
+    this.sftpHomePending.delete(tab.id);
+    const dir = (home.length > 0 && home.startsWith('/')) ? home : '/';
+    hilog.info(DOMAIN, 'quickcore', 'sftp home sid=%{public}s ok=%{public}s dir=%{public}s',
+      sid, String(ok), dir);
+    // 家目录就是根（或查询失败）：连接时已列过 '/'，不必重复请求
+    if (dir === tab.sftpPath) {
+      return;
+    }
+    this.applyInitialSftpDir(tab, dir);
+  }
+
+  // 把初始目录落到面板：活动标签直接切过去；非活动标签只记路径 + 标记待刷新，
+  // 切回该标签时由 loadActive 补列目录（面板是全局单例，不能替别的标签切）。
+  private applyInitialSftpDir(tab: TermTab, dir: string): void {
+    tab.sftpPath = dir;
+    if (tab.id !== this.activeTabId) {
+      this.cwdStaleTabs.add(tab.id);
+      return;
+    }
+    this.sftpPath = dir;
+    this.selectedNames = [];
+    tab.selectedNames = [];
+    this.rebuildTree();
+    this.sftpTreeGoto(dir);
   }
 
   // ── quickterm SFTP 事件处理 ────────────────────────────────────────────────
