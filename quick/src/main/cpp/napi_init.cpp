@@ -1,4 +1,8 @@
 #include "napi/native_api.h"
+#include "extensions/rdp_napi.h"
+#include "vnc/vnc_adapter.h"
+#include "render/gl_renderer.h"
+#include "render/hw_decoder.h"
 #include <algorithm>
 #include <cstring>
 #include <string>
@@ -22,7 +26,10 @@ extern "C" {
 
     int32_t meat_ssh_connect(uint64_t session_id, const char* host, uint16_t port,
                              const char* user, const char* password,
-                             const char* key_path, const char* key_passphrase);
+                             const char* key_path, const char* key_passphrase,
+                             const char* key_data, const char* auth_method);
+    int32_t meat_ssh_mfa_response(uint64_t session_id, const char* response);
+    int32_t meat_ssh_mfa_cancel(uint64_t session_id);
     int32_t meat_ssh_write(uint64_t session_id, const uint8_t* data, size_t len);
     int32_t meat_ssh_resize(uint64_t session_id, uint32_t cols, uint32_t rows);
     int32_t meat_ssh_view(uint64_t session_id, uint32_t offset);
@@ -54,8 +61,53 @@ extern "C" {
     int32_t meat_ssh_tunnel_start(uint64_t session_id, const char* rules);
     int32_t meat_ssh_tunnel_stop(uint64_t session_id);
 
+    // 凭据加密存储（AES-256-GCM）
+    int32_t credential_init(const char* key_dir);
+    char* credential_encrypt(const char* plaintext);
+    char* credential_decrypt(const char* ciphertext);
+    void credential_free(char* s);
+
     void meat_set_event_callback(MeatEventCallback cb, void* user_data);
     void meat_free_event(MeatEventData* ev);
+
+    // nyaterm (Rust) C ABI —— NyaTerm 后端移植层
+    int32_t nya_init(const char* config_dir, const char* log_dir);
+    void nya_set_event_callback(void (*cb)(const uint8_t* event, int32_t event_len,
+                                           const uint8_t* payload, int32_t payload_len));
+    int32_t nya_create_session(const char* config_json);
+    int32_t nya_create_telnet_session(const char* config_json);
+    int32_t nya_create_serial_session(const char* config_json);
+    char* nya_list_serial_ports();
+    void nya_free_string(char* s);
+    int32_t nya_write(const char* session_id, const uint8_t* data, int32_t len);
+    int32_t nya_resize(const char* session_id, int32_t cols, int32_t rows);
+    int32_t nya_ack_output(const char* session_id, int32_t bytes);
+    int32_t nya_disconnect(const char* session_id);
+
+    // 认证交互应答
+    int32_t nya_respond_host_key(const char* request_id, int32_t accepted);
+    int32_t nya_respond_ssh_auth(const char* request_id, const char* response_json);
+    int32_t nya_respond_otp(const char* request_id, const char* responses_json);
+
+    // SFTP（结果通过 nya-sftp-* 事件返回）
+    int32_t nya_sftp_home(const char* session_id);
+    int32_t nya_sftp_list(const char* session_id, const char* path);
+    int32_t nya_sftp_read_text(const char* session_id, const char* path);
+    int32_t nya_sftp_write_text(const char* session_id, const char* path, const char* content);
+    int32_t nya_sftp_mkdir(const char* session_id, const char* path);
+    int32_t nya_sftp_rm(const char* session_id, const char* path);
+    int32_t nya_sftp_rename(const char* session_id, const char* from, const char* to);
+    int32_t nya_sftp_download(const char* session_id, const char* remote_path, const char* local_path);
+    int32_t nya_sftp_upload(const char* session_id, const char* local_path, const char* remote_path);
+
+    // 隧道（端口转发）
+    int32_t nya_tunnel_start(const char* tunnel_json);
+    int32_t nya_tunnel_stop(const char* tunnel_id);
+
+    // 系统监控 / 系统信息 / 进程采样（结果经 nya-monitor / nya-sysinfo / nya-proc 事件返回）
+    int32_t nya_monitor_query(const char* session_id);
+    int32_t nya_sysinfo_query(const char* session_id);
+    int32_t nya_proc_query(const char* session_id);
 }
 
 // ── 事件上行：TSFN ─────────────────────────────────────────────────────────
@@ -123,13 +175,425 @@ static napi_value SetEventCallback(napi_env env, napi_callback_info info) {
     return nullptr;
 }
 
+// ── nyaterm 事件上行：TSFN（(event, payload) 字符串对）──────────────────────
+typedef struct NyaEventData {
+    char* event;
+    size_t event_len;
+    char* payload;
+    size_t payload_len;
+} NyaEventData;
+
+static napi_threadsafe_function g_nya_tsfn = nullptr;
+
+static void OnNyaEvent(const uint8_t* event, int32_t event_len,
+                       const uint8_t* payload, int32_t payload_len) {
+    if (!g_nya_tsfn) {
+        return;
+    }
+    auto* data = new NyaEventData;
+    data->event = new char[event_len + 1];
+    std::memcpy(data->event, event, event_len);
+    data->event[event_len] = '\0';
+    data->event_len = static_cast<size_t>(event_len);
+    data->payload = new char[payload_len + 1];
+    std::memcpy(data->payload, payload, payload_len);
+    data->payload[payload_len] = '\0';
+    data->payload_len = static_cast<size_t>(payload_len);
+    napi_call_threadsafe_function(g_nya_tsfn, data, napi_tsfn_blocking);
+}
+
+static void CallNyaJs(napi_env env, napi_value js_cb, void* /*context*/, void* data) {
+    auto* ev = static_cast<NyaEventData*>(data);
+    if (!ev) {
+        return;
+    }
+    napi_value js_event;
+    napi_create_string_utf8(env, ev->event, ev->event_len, &js_event);
+    napi_value js_payload;
+    napi_create_string_utf8(env, ev->payload, ev->payload_len, &js_payload);
+    napi_value args[2] = {js_event, js_payload};
+    napi_value undefined;
+    napi_get_undefined(env, &undefined);
+    napi_call_function(env, undefined, js_cb, 2, args, nullptr);
+    delete[] ev->event;
+    delete[] ev->payload;
+    delete ev;
+}
+
+// ArkTS: nyaSetEventCallback(cb: (event: string, payload: string) => void)
+static napi_value NyaSetEventCallback(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc < 1) {
+        napi_throw_type_error(env, nullptr, "nyaSetEventCallback requires a callback");
+        return nullptr;
+    }
+    napi_value resource_name;
+    napi_create_string_utf8(env, "nyaterm-events", NAPI_AUTO_LENGTH, &resource_name);
+    napi_status status = napi_create_threadsafe_function(
+        env, args[0], nullptr, resource_name, 0, 1, nullptr, nullptr, nullptr,
+        CallNyaJs, &g_nya_tsfn);
+    if (status != napi_ok) {
+        napi_throw_error(env, nullptr, "napi_create_threadsafe_function failed");
+        return nullptr;
+    }
+    nya_set_event_callback(OnNyaEvent);
+    return nullptr;
+}
+
+// ArkTS: nyaInit(configDir, logDir): number
+static napi_value NyaInit(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    size_t len1 = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &len1);
+    std::string config_dir(len1, '\0');
+    napi_get_value_string_utf8(env, args[0], &config_dir[0], len1 + 1, &len1);
+    size_t len2 = 0;
+    napi_get_value_string_utf8(env, args[1], nullptr, 0, &len2);
+    std::string log_dir(len2, '\0');
+    napi_get_value_string_utf8(env, args[1], &log_dir[0], len2 + 1, &len2);
+    int32_t rc = nya_init(config_dir.c_str(), log_dir.c_str());
+    napi_value result;
+    napi_create_int32(env, rc, &result);
+    return result;
+}
+
+// ArkTS: nyaCreateSession(configJson): number
+static napi_value NyaCreateSession(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    size_t len = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &len);
+    std::string json(len, '\0');
+    napi_get_value_string_utf8(env, args[0], &json[0], len + 1, &len);
+    int32_t rc = nya_create_session(json.c_str());
+    napi_value result;
+    napi_create_int32(env, rc, &result);
+    return result;
+}
+
+// ArkTS: nyaCreateTelnetSession(configJson): number
+static napi_value NyaCreateTelnetSession(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    size_t len = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &len);
+    std::string json(len, '\0');
+    napi_get_value_string_utf8(env, args[0], &json[0], len + 1, &len);
+    int32_t rc = nya_create_telnet_session(json.c_str());
+    napi_value result;
+    napi_create_int32(env, rc, &result);
+    return result;
+}
+
+// ArkTS: nyaCreateSerialSession(configJson): number
+static napi_value NyaCreateSerialSession(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    size_t len = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &len);
+    std::string json(len, '\0');
+    napi_get_value_string_utf8(env, args[0], &json[0], len + 1, &len);
+    int32_t rc = nya_create_serial_session(json.c_str());
+    napi_value result;
+    napi_create_int32(env, rc, &result);
+    return result;
+}
+
+// ArkTS: nyaListSerialPorts(): string — 返回 JSON 数组字符串（如 ["/dev/ttyS0","/dev/ttyUSB0"]）
+static napi_value NyaListSerialPorts(napi_env env, napi_callback_info info) {
+    char* out = nya_list_serial_ports();
+    if (!out) {
+        napi_value nullv;
+        napi_get_null(env, &nullv);
+        return nullv;
+    }
+    napi_value result;
+    napi_create_string_utf8(env, out, NAPI_AUTO_LENGTH, &result);
+    nya_free_string(out);
+    return result;
+}
+
+// ArkTS: nyaWrite(sessionId, data: Uint8Array): number
+static napi_value NyaWrite(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    size_t slen = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &slen);
+    std::string sid(slen, '\0');
+    napi_get_value_string_utf8(env, args[0], &sid[0], slen + 1, &slen);
+    bool is_typed = false;
+    napi_is_typedarray(env, args[1], &is_typed);
+    if (!is_typed) {
+        napi_value result;
+        napi_create_int32(env, -3, &result);
+        return result;
+    }
+    napi_typedarray_type ttype;
+    size_t len = 0;
+    void* data = nullptr;
+    napi_value ab;
+    napi_get_typedarray_info(env, args[1], &ttype, &len, &data, &ab, nullptr);
+    int32_t rc = nya_write(sid.c_str(), static_cast<const uint8_t*>(data), static_cast<int32_t>(len));
+    napi_value result;
+    napi_create_int32(env, rc, &result);
+    return result;
+}
+
+// ArkTS: nyaResize(sessionId, cols, rows): number
+static napi_value NyaResize(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    size_t slen = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &slen);
+    std::string sid(slen, '\0');
+    napi_get_value_string_utf8(env, args[0], &sid[0], slen + 1, &slen);
+    int32_t cols = 80;
+    napi_get_value_int32(env, args[1], &cols);
+    int32_t rows = 24;
+    napi_get_value_int32(env, args[2], &rows);
+    int32_t rc = nya_resize(sid.c_str(), cols, rows);
+    napi_value result;
+    napi_create_int32(env, rc, &result);
+    return result;
+}
+
+// ArkTS: nyaAckOutput(sessionId, bytes): number
+static napi_value NyaAckOutput(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    size_t slen = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &slen);
+    std::string sid(slen, '\0');
+    napi_get_value_string_utf8(env, args[0], &sid[0], slen + 1, &slen);
+    int32_t bytes = 0;
+    napi_get_value_int32(env, args[1], &bytes);
+    int32_t rc = nya_ack_output(sid.c_str(), bytes);
+    napi_value result;
+    napi_create_int32(env, rc, &result);
+    return result;
+}
+
+// ArkTS: nyaDisconnect(sessionId): number
+static napi_value NyaDisconnect(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    size_t slen = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &slen);
+    std::string sid(slen, '\0');
+    napi_get_value_string_utf8(env, args[0], &sid[0], slen + 1, &slen);
+    int32_t rc = nya_disconnect(sid.c_str());
+    napi_value result;
+    napi_create_int32(env, rc, &result);
+    return result;
+}
+
+// ── nyaterm 认证应答 / SFTP ────────────────────────────────────────────────
+
+static std::string NyaGetStr(napi_env env, napi_value v) {
+    size_t len = 0;
+    napi_get_value_string_utf8(env, v, nullptr, 0, &len);
+    std::string s(len, '\0');
+    napi_get_value_string_utf8(env, v, &s[0], len + 1, &len);
+    return s;
+}
+
+static napi_value NyaMakeInt(napi_env env, int32_t rc) {
+    napi_value result;
+    napi_create_int32(env, rc, &result);
+    return result;
+}
+
+// ArkTS: nyaRespondHostKey(requestId, accepted): number
+static napi_value NyaRespondHostKey(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string id = NyaGetStr(env, args[0]);
+    int32_t accepted = 0;
+    napi_get_value_int32(env, args[1], &accepted);
+    return NyaMakeInt(env, nya_respond_host_key(id.c_str(), accepted));
+}
+
+// ArkTS: nyaRespondSshAuth(requestId, responseJson): number
+static napi_value NyaRespondSshAuth(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string id = NyaGetStr(env, args[0]);
+    std::string resp = NyaGetStr(env, args[1]);
+    return NyaMakeInt(env, nya_respond_ssh_auth(id.c_str(), resp.c_str()));
+}
+
+// ArkTS: nyaRespondOtp(requestId, responsesJson): number
+static napi_value NyaRespondOtp(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string id = NyaGetStr(env, args[0]);
+    std::string resp = NyaGetStr(env, args[1]);
+    return NyaMakeInt(env, nya_respond_otp(id.c_str(), resp.c_str()));
+}
+
+// ArkTS: nyaSftpHome(sessionId): number
+static napi_value NyaSftpHome(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = NyaGetStr(env, args[0]);
+    return NyaMakeInt(env, nya_sftp_home(sid.c_str()));
+}
+
+// ArkTS: nyaSftpList(sessionId, path): number
+static napi_value NyaSftpList(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = NyaGetStr(env, args[0]);
+    std::string path = NyaGetStr(env, args[1]);
+    return NyaMakeInt(env, nya_sftp_list(sid.c_str(), path.c_str()));
+}
+
+// ArkTS: nyaSftpReadText(sessionId, path): number
+static napi_value NyaSftpReadText(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = NyaGetStr(env, args[0]);
+    std::string path = NyaGetStr(env, args[1]);
+    return NyaMakeInt(env, nya_sftp_read_text(sid.c_str(), path.c_str()));
+}
+
+// ArkTS: nyaSftpWriteText(sessionId, path, content): number
+static napi_value NyaSftpWriteText(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = NyaGetStr(env, args[0]);
+    std::string path = NyaGetStr(env, args[1]);
+    std::string content = NyaGetStr(env, args[2]);
+    return NyaMakeInt(env, nya_sftp_write_text(sid.c_str(), path.c_str(), content.c_str()));
+}
+
+// ArkTS: nyaSftpMkdir(sessionId, path): number
+static napi_value NyaSftpMkdir(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = NyaGetStr(env, args[0]);
+    std::string path = NyaGetStr(env, args[1]);
+    return NyaMakeInt(env, nya_sftp_mkdir(sid.c_str(), path.c_str()));
+}
+
+// ArkTS: nyaSftpRm(sessionId, path): number
+static napi_value NyaSftpRm(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = NyaGetStr(env, args[0]);
+    std::string path = NyaGetStr(env, args[1]);
+    return NyaMakeInt(env, nya_sftp_rm(sid.c_str(), path.c_str()));
+}
+
+// ArkTS: nyaSftpRename(sessionId, from, to): number
+static napi_value NyaSftpRename(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = NyaGetStr(env, args[0]);
+    std::string from = NyaGetStr(env, args[1]);
+    std::string to = NyaGetStr(env, args[2]);
+    return NyaMakeInt(env, nya_sftp_rename(sid.c_str(), from.c_str(), to.c_str()));
+}
+
+// ArkTS: nyaSftpDownload(sessionId, remotePath, localPath): number
+// 整文件下载到本地沙箱路径，进度经 transfer-event，结果经 nya-sftp-done。
+static napi_value NyaSftpDownload(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = NyaGetStr(env, args[0]);
+    std::string remote = NyaGetStr(env, args[1]);
+    std::string local = NyaGetStr(env, args[2]);
+    return NyaMakeInt(env, nya_sftp_download(sid.c_str(), remote.c_str(), local.c_str()));
+}
+
+// ArkTS: nyaSftpUpload(sessionId, localPath, remotePath): number
+// 从本地沙箱路径读文件整文件上传，进度经 transfer-event，结果经 nya-sftp-done。
+static napi_value NyaSftpUpload(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = NyaGetStr(env, args[0]);
+    std::string local = NyaGetStr(env, args[1]);
+    std::string remote = NyaGetStr(env, args[2]);
+    return NyaMakeInt(env, nya_sftp_upload(sid.c_str(), local.c_str(), remote.c_str()));
+}
+
+// ArkTS: nyaTunnelStart(tunnelJson): number
+// tunnelJson 为 TunnelConfig 的 JSON 序列化（camelCase）。
+static napi_value NyaTunnelStart(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string json = NyaGetStr(env, args[0]);
+    return NyaMakeInt(env, nya_tunnel_start(json.c_str()));
+}
+
+// ArkTS: nyaTunnelStop(tunnelId): number
+static napi_value NyaTunnelStop(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string id = NyaGetStr(env, args[0]);
+    return NyaMakeInt(env, nya_tunnel_stop(id.c_str()));
+}
+
+// ArkTS: nyaMonitorQuery(sessionId): number —— 触发一轮远端监控采集
+static napi_value NyaMonitorQuery(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = NyaGetStr(env, args[0]);
+    return NyaMakeInt(env, nya_monitor_query(sid.c_str()));
+}
+
+// ArkTS: nyaSysinfoQuery(sessionId): number —— 触发一次性系统信息采集
+static napi_value NyaSysinfoQuery(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = NyaGetStr(env, args[0]);
+    return NyaMakeInt(env, nya_sysinfo_query(sid.c_str()));
+}
+
+// ArkTS: nyaProcQuery(sessionId): number —— 触发一轮进程列表采集
+static napi_value NyaProcQuery(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = NyaGetStr(env, args[0]);
+    return NyaMakeInt(env, nya_proc_query(sid.c_str()));
+}
+
 // ── SSH 会话接口 ───────────────────────────────────────────────────────────
 
-// ArkTS: createSession(sessionId, host, port, user, password, keyPath, keyPassphrase): number
-// keyPath 非空走私钥认证（口令可空），否则密码认证
+// ArkTS: createSession(sessionId, host, port, user, password, keyPath, keyPassphrase, keyData, authMethod): number
+// keyData 为内存私钥内容（优先），否则 keyPath 非空走私钥文件认证（口令可空），否则密码认证
+// authMethod 显式认证方式（"password"|"key"|"keyboard-interactive"），空则回退旧规则
 static napi_value CreateSession(napi_env env, napi_callback_info info) {
-    size_t argc = 7;
-    napi_value args[7] = {nullptr};
+    size_t argc = 9;
+    napi_value args[9] = {nullptr};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
 
     int64_t sid = 0;
@@ -158,9 +622,59 @@ static napi_value CreateSession(napi_env env, napi_callback_info info) {
     size_t key_pass_len = 0;
     napi_get_value_string_utf8(env, args[6], key_pass, sizeof(key_pass), &key_pass_len);
 
-    int32_t rc = meat_ssh_connect((uint64_t)sid, host, (uint16_t)port, user, password,
-                                  key_path, key_pass);
+    // 内存私钥内容（前端解密后的明文），RSA 8192 PEM 约 6KB，16KB 缓冲足够
+    char key_data[16384] = {0};
+    size_t key_data_len = 0;
+    if (argc > 7 && args[7] != nullptr) {
+        napi_get_value_string_utf8(env, args[7], key_data, sizeof(key_data), &key_data_len);
+    }
 
+    // 认证方式（可选，空字符串 = 自动）
+    char auth_method[64] = {0};
+    size_t auth_method_len = 0;
+    if (argc > 8 && args[8] != nullptr) {
+        napi_get_value_string_utf8(env, args[8], auth_method, sizeof(auth_method), &auth_method_len);
+    }
+
+    int32_t rc = meat_ssh_connect((uint64_t)sid, host, (uint16_t)port, user, password,
+                                  key_path, key_pass, key_data, auth_method);
+
+    napi_value result;
+    napi_create_int32(env, rc, &result);
+    return result;
+}
+
+// ArkTS: mfaResponse(sessionId, response): number —— 应答 keyboard-interactive 的 MFA 提示
+static napi_value MfaResponse(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+    int64_t sid = 0;
+    napi_get_value_int64(env, args[0], &sid);
+
+    char response[1024] = {0};
+    size_t response_len = 0;
+    if (argc > 1 && args[1] != nullptr) {
+        napi_get_value_string_utf8(env, args[1], response, sizeof(response), &response_len);
+    }
+
+    int32_t rc = meat_ssh_mfa_response((uint64_t)sid, response);
+    napi_value result;
+    napi_create_int32(env, rc, &result);
+    return result;
+}
+
+// ArkTS: mfaCancel(sessionId): number —— 取消 keyboard-interactive 的 MFA 提示
+static napi_value MfaCancel(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+    int64_t sid = 0;
+    napi_get_value_int64(env, args[0], &sid);
+
+    int32_t rc = meat_ssh_mfa_cancel((uint64_t)sid);
     napi_value result;
     napi_create_int32(env, rc, &result);
     return result;
@@ -590,6 +1104,65 @@ static napi_value TunnelStop(napi_env env, napi_callback_info info) {
     return result;
 }
 
+// ── 凭据加密存储（AES-256-GCM）────────────────────────────────────────────
+
+// ArkTS: credentialInit(keyDir): number — 初始化主密钥（传应用 filesDir）
+static napi_value CredentialInit(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    size_t len = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &len);
+    std::string dir(len, '\0');
+    napi_get_value_string_utf8(env, args[0], &dir[0], len + 1, &len);
+    int32_t rc = credential_init(dir.c_str());
+    napi_value result;
+    napi_create_int32(env, rc, &result);
+    return result;
+}
+
+// ArkTS: credentialEncrypt(plaintext): string|null — 加密（返回 hex 密文）
+static napi_value CredentialEncrypt(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    size_t len = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &len);
+    std::string pt(len, '\0');
+    napi_get_value_string_utf8(env, args[0], &pt[0], len + 1, &len);
+    char* out = credential_encrypt(pt.c_str());
+    if (!out) {
+        napi_value nullv;
+        napi_get_null(env, &nullv);
+        return nullv;
+    }
+    napi_value result;
+    napi_create_string_utf8(env, out, NAPI_AUTO_LENGTH, &result);
+    credential_free(out);
+    return result;
+}
+
+// ArkTS: credentialDecrypt(ciphertext): string|null — 解密
+static napi_value CredentialDecrypt(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    size_t len = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &len);
+    std::string ct(len, '\0');
+    napi_get_value_string_utf8(env, args[0], &ct[0], len + 1, &len);
+    char* out = credential_decrypt(ct.c_str());
+    if (!out) {
+        napi_value nullv;
+        napi_get_null(env, &nullv);
+        return nullv;
+    }
+    napi_value result;
+    napi_create_string_utf8(env, out, NAPI_AUTO_LENGTH, &result);
+    credential_free(out);
+    return result;
+}
+
 // ── 原有探测函数 ───────────────────────────────────────────────────────────
 
 static napi_value Version(napi_env env, napi_callback_info info)
@@ -665,9 +1238,57 @@ static napi_value Init(napi_env env, napi_value exports)
         { "sftpUploadCancel", nullptr, SftpUploadCancel, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpClose", nullptr, SftpClose, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "tunnelStart", nullptr, TunnelStart, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "tunnelStop", nullptr, TunnelStop, nullptr, nullptr, nullptr, napi_default, nullptr }
+        { "tunnelStop", nullptr, TunnelStop, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "credentialInit", nullptr, CredentialInit, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "credentialEncrypt", nullptr, CredentialEncrypt, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "credentialDecrypt", nullptr, CredentialDecrypt, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "mfaResponse", nullptr, MfaResponse, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "mfaCancel", nullptr, MfaCancel, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaInit", nullptr, NyaInit, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaSetEventCallback", nullptr, NyaSetEventCallback, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaCreateSession", nullptr, NyaCreateSession, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaCreateTelnetSession", nullptr, NyaCreateTelnetSession, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaCreateSerialSession", nullptr, NyaCreateSerialSession, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaListSerialPorts", nullptr, NyaListSerialPorts, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaWrite", nullptr, NyaWrite, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaResize", nullptr, NyaResize, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaAckOutput", nullptr, NyaAckOutput, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaDisconnect", nullptr, NyaDisconnect, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaRespondHostKey", nullptr, NyaRespondHostKey, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaRespondSshAuth", nullptr, NyaRespondSshAuth, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaRespondOtp", nullptr, NyaRespondOtp, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaSftpHome", nullptr, NyaSftpHome, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaSftpList", nullptr, NyaSftpList, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaSftpReadText", nullptr, NyaSftpReadText, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaSftpWriteText", nullptr, NyaSftpWriteText, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaSftpMkdir", nullptr, NyaSftpMkdir, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaSftpRm", nullptr, NyaSftpRm, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaSftpRename", nullptr, NyaSftpRename, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaSftpDownload", nullptr, NyaSftpDownload, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaSftpUpload", nullptr, NyaSftpUpload, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaTunnelStart", nullptr, NyaTunnelStart, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaTunnelStop", nullptr, NyaTunnelStop, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaMonitorQuery", nullptr, NyaMonitorQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaSysinfoQuery", nullptr, NyaSysinfoQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "nyaProcQuery", nullptr, NyaProcQuery, nullptr, nullptr, nullptr, napi_default, nullptr }
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
+
+    // RDP（FreeRDP 3.x）会话接口：rdpConnect / rdpDisconnect / rdpSendKey / ...
+    // 与 Rust 侧 SSH/SFTP 接口共用同一个 exports 对象。
+    RdpNapi::Init(env, exports);
+
+    // VNC（原生 RFB 引擎）会话接口：vncConnect / vncProbeCertificate。
+    // 注册到扩展系统后，后续通用 NAPI（渲染绑定 / 输入 / 剪贴板 / 光标）按 sessionId
+    // 走 ProtocolAdapter 虚接口，无需为 VNC 单独开一套入口。
+    registerVncAdapter();
+
+    // XComponent + EGL/GLES 渲染器：registerNativeXComponent / setXComponentSurfaceId /
+    // initRenderer / resizeRenderer / destroyRenderer / setRendererCanvasTransform 等。
+    RendererNapi::Init(env, exports);
+
+    // H.264/H.265 硬解：initDecoder / destroyDecoder / decodeActiveNative 等。
+    DecoderNapi::Init(env, exports);
     return exports;
 }
 EXTERN_C_END

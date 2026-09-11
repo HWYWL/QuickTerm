@@ -1,0 +1,1443 @@
+// 界面设置弹窗（从 Index.ets 抽出）
+// 弹窗私有状态（分类选中、拖拽偏移、颜色面板）留在组件内；
+// 与终端/壁纸/全局外观共享的设置项由父组件以 @Link 传入，动作走回调。
+import { T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED, T_BORDER_SUBTLE,
+  T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD, RADIUS_LG,
+  T_TERM_BG } from '../model/Theme';
+import { HighlightRule, TERM_THEMES, TermTheme, ShortcutGroup, ShortcutRowData, UIPrefItem,
+  setTermThemeByKey } from '../model/Types';
+import { AboutContent } from './AboutDialog';
+
+const COL_BG: string = T_TERM_BG;
+const COL_SIDEBAR: string = T_BG_PANEL_ALT;
+const COL_PANEL: string = T_BG_ELEVATED;
+const COL_BORDER: string = T_BORDER_SUBTLE;
+const COL_FG: string = T_TEXT_PRIMARY;
+const COL_FG_DIM: string = T_TEXT_MUTED;
+const COL_ACCENT: string = T_ACCENT;
+const COL_GREEN: string = T_SUCCESS;
+const COL_RED: string = T_DANGER;
+
+@Component
+export struct UIPrefsDialog {
+  // ── 与全局共享的设置项（父组件 @Link 传入）──────────────────────────
+  @Link termFontPx: number;
+  @Link termLineSpacing: number;
+  @Link termBoldNormal: boolean;
+  @Link cursorStyle: string;
+  @Link cursorColorHex: string;
+  @Link rendererFps: number;
+  @Link pasteConfirmMulti: boolean;
+  @Link pasteExtraShortcuts: boolean;
+  @Link notifyOnDone: boolean;
+  @Link dialogOpacity: number;
+  @Link wallpaper: string;
+  @Link wallpaperOpacity: number;
+  @Link termThemeKey: string;
+  @Link monitorCollapsed: boolean;
+  @Link sftpCollapsed: boolean;
+  @Link sidebarCollapsed: boolean;
+  @Link highlightRules: HighlightRule[];
+  @Link showHlDialog: boolean;
+  @Link hlName: string;
+  @Link hlPattern: string;
+  @Link hlColor: string;
+  @Link hlIgnoreCase: boolean;
+  @Link hlEditId: string;
+  // ── 动作回调（实现留在父组件，涉及持久化与终端重绘）────────────────
+  onClose: () => void = (): void => {};
+  onSaveTermPrefs: () => void = (): void => {};
+  onApplyTermPrefs: () => void = (): void => {};
+  onDraw: () => void = (): void => {};
+  onPickWallpaper: () => void = (): void => {};
+  onSaveHlRules: () => void = (): void => {};
+  onSyncWallpaperTint: () => void = (): void => {};
+  onWallpaperGradient: (wp: string) => Array<[ResourceColor, number]> = (): Array<[ResourceColor, number]> => [];
+  // 复用父组件的 builder（传输历史 / 高亮规则卡片）
+  @BuilderParam transferBody: () => void;
+  @BuilderParam hlRuleCardBuilder: (r: HighlightRule) => void;
+  // ── 弹窗私有状态 ───────────────────────────────────────────────────
+  @State uiPrefSel: number = 0;
+  @State prefsOffX: number = 0;
+  @State prefsOffY: number = 0;
+  @State cursorPickerOpen: boolean = false;
+  @StorageProp('dialogPanel') dialogPanel: string = COL_PANEL;
+
+  private prefsDragStart: number[] = [0, 0];
+
+  private presetColors: string[] = [
+    '#9E9E9E', '#FFFFFF', '#F44336', '#FF9800', '#FFEB3B', '#4CAF50',
+    '#00BCD4', '#2196F3', '#3F51B5', '#9C27B0', '#E91E63', '#FF5722',
+    '#F48FB1', '#FF8A65', '#FFF176', '#A5D6A7', '#81D4FA', '#B39DDB',
+    '#BDBDBD', '#E0E0E0', '#CDDC39', '#AED581', '#80DEEA', '#B0BEC5',
+    '#795548', '#9FA8DA', '#CE93D8', '#A1887F', '#78909C', '#37474F',
+  ];
+
+  private uiPrefItems: UIPrefItem[] = [
+    { icon: $r('sys.symbol.textformat'), label: '字体' },
+    { icon: $r('sys.symbol.keyboard'), label: '输入' },
+    { icon: $r('sys.symbol.eye'), label: '渲染' },
+    { icon: $r('sys.symbol.paintbrush'), label: '壁纸' },
+    { icon: $r('sys.symbol.paintbrush'), label: '文本高亮' },
+    { icon: $r('sys.symbol.keyboard'), label: '快捷键' },
+    { icon: $r('sys.symbol.square_grid_2x2'), label: '侧栏' },
+    { icon: $r('sys.symbol.icloud'), label: '会话同步' },
+    { icon: $r('sys.symbol.arrow_down'), label: '下载' },
+    { icon: $r('sys.symbol.info_circle'), label: '关于' },
+  ];
+
+  // 面板底色：按全局弹窗透明度合成 alpha（原 Index.panelBlur）
+  private panelBlur(hex: string): string {
+    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
+      .toString(16).padStart(2, '0');
+    return '#' + a + hex.substring(1);
+  }
+
+  // ── 设置-字体分类的内容表单（对齐原版：大小/行距/加粗/光标类型/颜色/预览）──
+  @Builder
+  prefRow(label: string, desc: string) {
+    Column() {
+      Text(label)
+        .fontSize(FS_MD)
+        .fontColor(COL_FG)
+      Text(desc)
+        .fontSize(FS_XS)
+        .fontColor(COL_FG_DIM)
+        .margin({ top: 3 })
+    }
+    .alignItems(HorizontalAlign.Start)
+    .layoutWeight(1)
+  }
+
+  @Builder
+  stepBox(value: string, onDec: () => void, onInc: () => void) {
+    Row({ space: 8 }) {
+      Text('−')
+        .fontSize(16)
+        .fontColor(COL_FG)
+        .width(26)
+        .height(26)
+        .textAlign(TextAlign.Center)
+        .borderRadius(4)
+        .backgroundColor('#30333c')
+        .onClick(onDec)
+      Text(value)
+        .fontSize(FS_SM)
+        .fontColor(COL_FG)
+        .constraintSize({ minWidth: 52 })
+        .textAlign(TextAlign.Center)
+      Text('+')
+        .fontSize(16)
+        .fontColor(COL_FG)
+        .width(26)
+        .height(26)
+        .textAlign(TextAlign.Center)
+        .borderRadius(4)
+        .backgroundColor('#30333c')
+        .onClick(onInc)
+    }
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  segChip(label: string, active: boolean, onClick: () => void) {
+    Text(label)
+      .fontSize(FS_SM)
+      .fontColor(active ? COL_FG : T_TEXT_SECONDARY)
+      .height(28)
+      .padding({ left: 12, right: 12 })
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: active ? COL_ACCENT : T_BORDER_STRONG })
+      .backgroundColor(active ? '#4a90e233' : Color.Transparent)
+      .onClick(onClick)
+  }
+
+  // 光标颜色选择面板（对齐原版：当前色预览 + hex + 色块网格）
+  @Builder
+  cursorColorPopup() {
+    Column({ space: 10 }) {
+      Row({ space: 8 }) {
+        Row()
+          .width(20)
+          .height(20)
+          .borderRadius(4)
+          .border({ width: 1, color: T_BORDER_STRONG })
+          .backgroundColor(/^#[0-9a-fA-F]{6}$/.test(this.cursorColorHex) ? this.cursorColorHex : Color.Transparent)
+        Text(this.cursorColorHex)
+          .fontSize(FS_SM)
+          .fontColor(COL_FG)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+        ForEach(this.presetColors, (c: string) => {
+          Row()
+            .width(26)
+            .height(26)
+            .borderRadius(6)
+            .margin(4)
+            .backgroundColor(c)
+            .border({ width: 2, color: this.cursorColorHex.toUpperCase() === c.toUpperCase() ? COL_FG : Color.Transparent })
+            .onClick((): void => {
+              this.cursorColorHex = c;
+              this.onSaveTermPrefs();
+              this.onDraw();
+              this.cursorPickerOpen = false;
+            })
+        }, (c: string): string => c)
+      }
+      .width(212)
+    }
+    .padding(12)
+    .width(230)
+    .borderRadius(RADIUS_MD)
+    .backgroundColor(COL_PANEL)
+    .border({ width: 1, color: T_BORDER_STRONG })
+  }
+
+  @Builder
+  fontPrefsContent() {
+    Scroll() {
+      Column({ space: 16 }) {
+        // 终端字体大小（内联：@Builder 传值非响应式，直接绑定才能实时刷新）
+        Row() {
+          Column() {
+            Text('终端字体大小')
+              .fontSize(FS_MD)
+              .fontColor(COL_FG)
+            Text('终端文字的像素大小。')
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .margin({ top: 3 })
+            }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          Row({ space: 8 }) {
+            Text('−')
+              .fontSize(16)
+              .fontColor(COL_FG)
+              .width(26)
+              .height(26)
+              .textAlign(TextAlign.Center)
+              .borderRadius(4)
+              .backgroundColor('#30333c')
+              .onClick((): void => {
+                this.termFontPx = Math.max(10, this.termFontPx - 1);
+                this.onApplyTermPrefs();
+              })
+            Text(this.termFontPx + 'px')
+              .fontSize(FS_SM)
+              .fontColor(COL_FG)
+              .constraintSize({ minWidth: 52 })
+              .textAlign(TextAlign.Center)
+            Text('+')
+              .fontSize(16)
+              .fontColor(COL_FG)
+              .width(26)
+              .height(26)
+              .textAlign(TextAlign.Center)
+              .borderRadius(4)
+              .backgroundColor('#30333c')
+              .onClick((): void => {
+                this.termFontPx = Math.min(32, this.termFontPx + 1);
+                this.onApplyTermPrefs();
+              })
+            }
+          .alignItems(VerticalAlign.Center)
+          }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        // 终端行距
+        Row() {
+          Column() {
+            Text('终端行距')
+              .fontSize(FS_MD)
+              .fontColor(COL_FG)
+            Text('调整终端行距，可设置得更紧凑或更宽松。')
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .margin({ top: 3 })
+            }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          Row({ space: 8 }) {
+            Text('−')
+              .fontSize(16)
+              .fontColor(COL_FG)
+              .width(26)
+              .height(26)
+              .textAlign(TextAlign.Center)
+              .borderRadius(4)
+              .backgroundColor('#30333c')
+              .onClick((): void => {
+                this.termLineSpacing = Math.max(50, this.termLineSpacing - 10);
+                this.onApplyTermPrefs();
+              })
+            Text(this.termLineSpacing + '%')
+              .fontSize(FS_SM)
+              .fontColor(COL_FG)
+              .constraintSize({ minWidth: 52 })
+              .textAlign(TextAlign.Center)
+            Text('+')
+              .fontSize(16)
+              .fontColor(COL_FG)
+              .width(26)
+              .height(26)
+              .textAlign(TextAlign.Center)
+              .borderRadius(4)
+              .backgroundColor('#30333c')
+              .onClick((): void => {
+                this.termLineSpacing = Math.min(200, this.termLineSpacing + 10);
+                this.onApplyTermPrefs();
+              })
+            }
+          .alignItems(VerticalAlign.Center)
+          }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        // 终端字体加粗
+        Row() {
+          Column() {
+            Text('终端字体加粗')
+              .fontSize(FS_MD)
+              .fontColor(COL_FG)
+            Text('让普通终端输出使用加粗字重。')
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .margin({ top: 3 })
+            }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.termBoldNormal })
+            .selectedColor(COL_ACCENT)
+            .onChange((on: boolean): void => {
+              this.termBoldNormal = on;
+              this.onApplyTermPrefs();
+            })
+          }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        // 光标类型（内联）
+        Column() {
+          Column() {
+            Text('光标类型')
+              .fontSize(FS_MD)
+              .fontColor(COL_FG)
+            Text('选择终端输入光标的形状。')
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .margin({ top: 3 })
+            }
+          .alignItems(HorizontalAlign.Start)
+          Row({ space: 6 }) {
+            Text('块状')
+              .fontSize(FS_SM)
+              .fontColor(this.cursorStyle === 'block' ? COL_FG : T_TEXT_SECONDARY)
+              .height(28)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(RADIUS_SM)
+              .border({ width: 1, color: this.cursorStyle === 'block' ? COL_ACCENT : T_BORDER_STRONG })
+              .backgroundColor(this.cursorStyle === 'block' ? '#4a90e233' : Color.Transparent)
+              .onClick((): void => {
+                this.cursorStyle = 'block';
+                this.onSaveTermPrefs();
+                this.onDraw();
+              })
+            Text('竖线')
+              .fontSize(FS_SM)
+              .fontColor(this.cursorStyle === 'bar' ? COL_FG : T_TEXT_SECONDARY)
+              .height(28)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(RADIUS_SM)
+              .border({ width: 1, color: this.cursorStyle === 'bar' ? COL_ACCENT : T_BORDER_STRONG })
+              .backgroundColor(this.cursorStyle === 'bar' ? '#4a90e233' : Color.Transparent)
+              .onClick((): void => {
+                this.cursorStyle = 'bar';
+                this.onSaveTermPrefs();
+                this.onDraw();
+              })
+            Text('下划线')
+              .fontSize(FS_SM)
+              .fontColor(this.cursorStyle === 'underline' ? COL_FG : T_TEXT_SECONDARY)
+              .height(28)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(RADIUS_SM)
+              .border({ width: 1, color: this.cursorStyle === 'underline' ? COL_ACCENT : T_BORDER_STRONG })
+              .backgroundColor(this.cursorStyle === 'underline' ? '#4a90e233' : Color.Transparent)
+              .onClick((): void => {
+                this.cursorStyle = 'underline';
+                this.onSaveTermPrefs();
+                this.onDraw();
+              })
+            }
+          .margin({ top: 6 })
+          }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
+        // 光标颜色（内联）
+        Column() {
+          Column() {
+            Text('光标颜色')
+              .fontSize(FS_MD)
+              .fontColor(COL_FG)
+            Text('输入十六进制 RGB 颜色。')
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .margin({ top: 3 })
+            }
+          .alignItems(HorizontalAlign.Start)
+          Row({ space: 8 }) {
+            Row()
+              .width(22)
+              .height(22)
+              .borderRadius(4)
+              .border({ width: 1, color: T_BORDER_STRONG })
+              .backgroundColor(/^#[0-9a-fA-F]{6}$/.test(this.cursorColorHex) ? this.cursorColorHex : Color.Transparent)
+              .onClick((): void => {
+                this.cursorPickerOpen = !this.cursorPickerOpen;
+              })
+              .bindPopup(this.cursorPickerOpen, {
+                builder: this.cursorColorPopup(),
+                placement: Placement.Bottom,
+                popupColor: Color.Transparent,
+                enableArrow: false,
+                mask: { color: Color.Transparent },
+                onStateChange: (e: PopupStateChangeParam): void => {
+                  if (!e.isVisible) {
+                    this.cursorPickerOpen = false;
+                    }
+                  }
+              })
+            TextInput({ text: this.cursorColorHex, placeholder: '#D4D4D4' })
+              .width(140)
+              .height(30)
+              .fontSize(FS_SM)
+              .borderRadius(RADIUS_SM)
+              .backgroundColor(T_BG_ELEVATED)
+              .fontColor(COL_FG)
+              .placeholderColor(COL_FG_DIM)
+              .onChange((v: string): void => {
+                this.cursorColorHex = v;
+                if (/^#[0-9a-fA-F]{6}$/.test(v)) {
+                  this.onSaveTermPrefs();
+                  this.onDraw();
+                  }
+              })
+            }
+          .margin({ top: 6 })
+          .alignItems(VerticalAlign.Center)
+          }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+    }
+    .align(Alignment.Top)
+    .layoutWeight(1)
+    .width('100%')
+    .scrollBar(BarState.Auto)
+  }
+
+  // ── 界面设置弹窗（对齐原版设置：左侧分类列表 + 右侧内容区，内容开发中）────
+  @Builder
+  UIPrefItemRow(icon: Resource, label: string, index: number) {
+    Row() {
+      SymbolGlyph(icon)
+        .fontSize(15)
+        .fontColor([this.uiPrefSel === index ? COL_FG : T_TEXT_SECONDARY])
+        .width(24)
+      Text(label)
+        .fontSize(FS_MD)
+        .fontColor(this.uiPrefSel === index ? COL_FG : T_TEXT_SECONDARY)
+        .layoutWeight(1)
+        .margin({ left: 8 })
+    }
+    .width('100%')
+    .height(34)
+    .padding({ left: 10, right: 10 })
+    .borderRadius(RADIUS_SM)
+    .backgroundColor(this.uiPrefSel === index ? T_BG_ELEVATED : Color.Transparent)
+    .onClick((): void => {
+      this.uiPrefSel = index;
+    })
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#000000E6')
+        .onClick((): void => {
+          this.onClose();
+        })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
+      Column() {
+        // 标题栏（可拖动移动整个弹窗）
+        Row() {
+          Text('设置')
+            .fontSize(FS_MD + 2)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(COL_FG)
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(16)
+            .fontColor([COL_FG_DIM])
+            .onClick((): void => {
+              this.onClose();
+            })
+          }
+        .width('100%')
+        .height(44)
+        .padding({ left: 16, right: 12 })
+        .border({ width: { bottom: 1 }, color: COL_BORDER })
+        .alignItems(VerticalAlign.Center)
+        .hoverEffect(HoverEffect.None)
+        .gesture(PanGesture({ direction: PanDirection.All, distance: 3 })
+          .onActionStart((_e: GestureEvent): void => {
+            this.prefsDragStart = [this.prefsOffX, this.prefsOffY];
+          })
+          .onActionUpdate((e: GestureEvent): void => {
+            this.prefsOffX = this.prefsDragStart[0] + e.offsetX;
+            this.prefsOffY = this.prefsDragStart[1] + e.offsetY;
+          }))
+
+        Row() {
+          // 左侧分类列表
+          Column() {
+            ForEach(this.uiPrefItems, (item: UIPrefItem, i: number) => {
+              this.UIPrefItemRow(item.icon, item.label, i)
+            }, (item: UIPrefItem): string => item.label)
+            }
+          .width(150)
+          .height('100%')
+          .padding({ top: 8, left: 6, right: 6 })
+          // 不设背景：与右侧内容区同为面板毛玻璃底色，仅以竖线分隔
+          .border({ width: { right: 1 }, color: COL_BORDER })
+
+          // 右侧内容区
+          Column() {
+            if (this.uiPrefSel === 1) {
+              // 输入分类（全内联绑定）
+              Column({ space: 18 }) {
+                Row() {
+                  Column() {
+                    Text('确认多行粘贴')
+                      .fontSize(FS_MD)
+                      .fontColor(COL_FG)
+                    Text('发送多行内容前显示确认窗口。')
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                      .margin({ top: 3 })
+                    }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.pasteConfirmMulti })
+                    .selectedColor(COL_ACCENT)
+                    .onChange((on: boolean): void => {
+                      this.pasteConfirmMulti = on;
+                      this.onSaveTermPrefs();
+                    })
+                  }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+                Row() {
+                  Column() {
+                    Text('额外粘贴快捷键')
+                      .fontSize(FS_MD)
+                      .fontColor(COL_FG)
+                    Text('启用 Ctrl+Alt+V、Shift+Insert 和鼠标中键粘贴。')
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                      .margin({ top: 3 })
+                    }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.pasteExtraShortcuts })
+                    .selectedColor(COL_ACCENT)
+                    .onChange((on: boolean): void => {
+                      this.pasteExtraShortcuts = on;
+                      this.onSaveTermPrefs();
+                    })
+                  }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+                }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+            } else if (this.uiPrefSel === 0) {
+              // 字体分类
+              this.fontPrefsContent()
+            } else if (this.uiPrefSel === 3) {
+              // 壁纸分类：图片（内置 / 自定义）与纯色两类
+              Scroll() {
+                Column({ space: 16 }) {
+                Column() {
+                  Text('壁纸')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('选择一张壁纸，界面会沉浸式地适配它的颜色（强调色、面板、深浅）。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+
+                // ── 纯色壁纸 ──
+                Text('纯色壁纸')
+                  .fontSize(FS_MD)
+                  .fontColor(COL_FG)
+                Row({ space: 10 }) {
+                  ForEach(['none', 'light', 'dark', 'fantasy', 'ms'], (wp: string) => {
+                    Column({ space: 4 }) {
+                      Stack({ alignContent: Alignment.TopEnd }) {
+                        Row()
+                          .width(78)
+                          .height(48)
+                          .borderRadius(RADIUS_SM)
+                          .linearGradient({
+                            angle: 135,
+                            colors: this.onWallpaperGradient(wp),
+                          })
+                          .border({ width: 2, color: this.wallpaper === wp ? COL_ACCENT : T_BORDER_STRONG })
+                        if (wp === 'none') {
+                          Text('✕')
+                            .fontSize(14)
+                            .fontColor(T_TEXT_SECONDARY)
+                          }
+                        if (this.wallpaper === wp) {
+                          Text('✓')
+                            .fontSize(11)
+                            .fontColor(Color.White)
+                            .width(16)
+                            .height(16)
+                            .textAlign(TextAlign.Center)
+                            .borderRadius(8)
+                            .backgroundColor(COL_ACCENT)
+                            .margin({ top: 2, right: 2 })
+                          }
+                        }
+                      .onClick((): void => {
+                        this.wallpaper = wp;
+                        this.onSaveTermPrefs();
+                        this.onSyncWallpaperTint();
+                        this.onDraw();
+                      })
+                      Text(wp === 'none' ? '无' : wp === 'light' ? '简约·浅' : wp === 'dark' ? '简约·暗'
+                        : wp === 'fantasy' ? '幻想3048' : 'MS')
+                        .fontSize(FS_XS)
+                        .fontColor(COL_FG_DIM)
+                      }
+                    .alignItems(HorizontalAlign.Center)
+                  }, (wp: string): string => wp)
+                  }
+                .width('100%')
+                .alignItems(VerticalAlign.Top)
+
+                // ── 图片壁纸 ──
+                Text('图片壁纸')
+                  .fontSize(FS_MD)
+                  .fontColor(COL_FG)
+                Row({ space: 10 }) {
+                  // 内置 MS
+                  Column({ space: 4 }) {
+                    Stack({ alignContent: Alignment.TopEnd }) {
+                      Image($r('app.media.wallpaper_ms'))
+                        .width(78)
+                        .height(48)
+                        .borderRadius(RADIUS_SM)
+                        .objectFit(ImageFit.Cover)
+                        .border({ width: 2, color: this.wallpaper === 'img:ms' ? COL_ACCENT : T_BORDER_STRONG })
+                      if (this.wallpaper === 'img:ms') {
+                        Text('✓')
+                          .fontSize(11)
+                          .fontColor(Color.White)
+                          .width(16)
+                          .height(16)
+                          .textAlign(TextAlign.Center)
+                          .borderRadius(8)
+                          .backgroundColor(COL_ACCENT)
+                          .margin({ top: 2, right: 2 })
+                        }
+                      }
+                    Text('MS')
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                    }
+                  .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.wallpaper = 'img:ms';
+                    this.onSaveTermPrefs();
+                    this.onSyncWallpaperTint();
+                    this.onDraw();
+                  })
+                  // 内置 Miku
+                  Column({ space: 4 }) {
+                    Stack({ alignContent: Alignment.TopEnd }) {
+                      Image($r('app.media.wallpaper_miku'))
+                        .width(78)
+                        .height(48)
+                        .borderRadius(RADIUS_SM)
+                        .objectFit(ImageFit.Cover)
+                        .border({ width: 2, color: this.wallpaper === 'img:miku' ? COL_ACCENT : T_BORDER_STRONG })
+                      if (this.wallpaper === 'img:miku') {
+                        Text('✓')
+                          .fontSize(11)
+                          .fontColor(Color.White)
+                          .width(16)
+                          .height(16)
+                          .textAlign(TextAlign.Center)
+                          .borderRadius(8)
+                          .backgroundColor(COL_ACCENT)
+                          .margin({ top: 2, right: 2 })
+                        }
+                      }
+                    Text('Miku')
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                    }
+                  .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.wallpaper = 'img:miku';
+                    this.onSaveTermPrefs();
+                    this.onSyncWallpaperTint();
+                    this.onDraw();
+                  })
+                  // 内置 Miku 赛博朋克
+                  Column({ space: 4 }) {
+                    Stack({ alignContent: Alignment.TopEnd }) {
+                      Image($r('app.media.wallpaper_miku_cyberpunk'))
+                        .width(78)
+                        .height(48)
+                        .borderRadius(RADIUS_SM)
+                        .objectFit(ImageFit.Cover)
+                        .border({ width: 2, color: this.wallpaper === 'img:miku_cp' ? COL_ACCENT : T_BORDER_STRONG })
+                      if (this.wallpaper === 'img:miku_cp') {
+                        Text('✓')
+                          .fontSize(11)
+                          .fontColor(Color.White)
+                          .width(16)
+                          .height(16)
+                          .textAlign(TextAlign.Center)
+                          .borderRadius(8)
+                          .backgroundColor(COL_ACCENT)
+                          .margin({ top: 2, right: 2 })
+                        }
+                      }
+                    Text('初音·赛博')
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                    }
+                  .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.wallpaper = 'img:miku_cp';
+                    this.onSaveTermPrefs();
+                    this.onSyncWallpaperTint();
+                    this.onDraw();
+                  })
+                  // 内置 MS 青
+                  Column({ space: 4 }) {
+                    Stack({ alignContent: Alignment.TopEnd }) {
+                      Image($r('app.media.wallpaper_ms_cyan'))
+                        .width(78)
+                        .height(48)
+                        .borderRadius(RADIUS_SM)
+                        .objectFit(ImageFit.Cover)
+                        .border({ width: 2, color: this.wallpaper === 'img:ms_cyan' ? COL_ACCENT : T_BORDER_STRONG })
+                      if (this.wallpaper === 'img:ms_cyan') {
+                        Text('✓')
+                          .fontSize(11)
+                          .fontColor(Color.White)
+                          .width(16)
+                          .height(16)
+                          .textAlign(TextAlign.Center)
+                          .borderRadius(8)
+                          .backgroundColor(COL_ACCENT)
+                          .margin({ top: 2, right: 2 })
+                        }
+                      }
+                    Text('MS·青')
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                    }
+                  .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.wallpaper = 'img:ms_cyan';
+                    this.onSaveTermPrefs();
+                    this.onSyncWallpaperTint();
+                    this.onDraw();
+                  })
+                  // 内置 MS 紫
+                  Column({ space: 4 }) {
+                    Stack({ alignContent: Alignment.TopEnd }) {
+                      Image($r('app.media.wallpaper_ms_purple'))
+                        .width(78)
+                        .height(48)
+                        .borderRadius(RADIUS_SM)
+                        .objectFit(ImageFit.Cover)
+                        .border({ width: 2, color: this.wallpaper === 'img:ms_purple' ? COL_ACCENT : T_BORDER_STRONG })
+                      if (this.wallpaper === 'img:ms_purple') {
+                        Text('✓')
+                          .fontSize(11)
+                          .fontColor(Color.White)
+                          .width(16)
+                          .height(16)
+                          .textAlign(TextAlign.Center)
+                          .borderRadius(8)
+                          .backgroundColor(COL_ACCENT)
+                          .margin({ top: 2, right: 2 })
+                        }
+                      }
+                    Text('MS·紫')
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                    }
+                  .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.wallpaper = 'img:ms_purple';
+                    this.onSaveTermPrefs();
+                    this.onSyncWallpaperTint();
+                    this.onDraw();
+                  })
+                  // 内置 Windows
+                  Column({ space: 4 }) {
+                    Stack({ alignContent: Alignment.TopEnd }) {
+                      Image($r('app.media.wallpaper_windows'))
+                        .width(78)
+                        .height(48)
+                        .borderRadius(RADIUS_SM)
+                        .objectFit(ImageFit.Cover)
+                        .border({ width: 2, color: this.wallpaper === 'img:win' ? COL_ACCENT : T_BORDER_STRONG })
+                      if (this.wallpaper === 'img:win') {
+                        Text('✓')
+                          .fontSize(11)
+                          .fontColor(Color.White)
+                          .width(16)
+                          .height(16)
+                          .textAlign(TextAlign.Center)
+                          .borderRadius(8)
+                          .backgroundColor(COL_ACCENT)
+                          .margin({ top: 2, right: 2 })
+                        }
+                      }
+                    Text('Windows')
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                    }
+                  .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.wallpaper = 'img:win';
+                    this.onSaveTermPrefs();
+                    this.onSyncWallpaperTint();
+                    this.onDraw();
+                  })
+                  }
+                .width('100%')
+                .alignItems(VerticalAlign.Top)
+
+                // ── 图片壁纸：自定义 ──
+                Row({ space: 10 }) {
+                  // 自定义
+                  Column({ space: 4 }) {
+                    Row() {
+                      SymbolGlyph($r('sys.symbol.arrow_up'))
+                        .fontSize(16)
+                        .fontColor([T_TEXT_SECONDARY])
+                      }
+                    .width(78)
+                    .height(48)
+                    .borderRadius(RADIUS_SM)
+                    .backgroundColor(T_BG_ELEVATED)
+                    .border({ width: 2, color: this.wallpaper === 'custom' ? COL_ACCENT : T_BORDER_STRONG })
+                    .alignItems(VerticalAlign.Center)
+                    .justifyContent(FlexAlign.Center)
+                    Text('自定义')
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                    }
+                  .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.onPickWallpaper();
+                  })
+                  Button('选择文件...')
+                    .height(30)
+                    .fontSize(FS_SM)
+                    .backgroundColor(COL_ACCENT)
+                    .fontColor(Color.White)
+                    .onClick((): void => {
+                      this.onPickWallpaper();
+                    })
+                  }
+                .width('100%')
+                .alignItems(VerticalAlign.Top)
+
+                // 遮罩透明度（原版语义：越右壁纸越透出；纯色壁纸时无效果）
+                Column() {
+                  Text('遮罩')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('壁纸透过面板 / 终端背景的程度，越往右壁纸越透出。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  Row({ space: 10 }) {
+                    Slider({
+                      value: this.wallpaperOpacity,
+                      min: 0,
+                      max: 100,
+                      step: 1,
+                      style: SliderStyle.OutSet,
+                    })
+                      .selectedColor('#c76ae0')
+                      .trackColor('#30333c')
+                      .blockColor(Color.White)
+                      .showTips(true)
+                      .layoutWeight(1)
+                      .onChange((v: number): void => {
+                        this.wallpaperOpacity = Math.round(v);
+                        this.onSaveTermPrefs();
+                        this.onSyncWallpaperTint();
+                        this.onDraw();
+                      })
+                    Text(this.wallpaperOpacity + '%')
+                      .fontSize(FS_SM)
+                      .fontColor(COL_FG)
+                      .width(44)
+                      .textAlign(TextAlign.End)
+                    }
+                  .width('100%')
+                  .margin({ top: 10 })
+                  .alignItems(VerticalAlign.Center)
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+
+                // 弹窗透明度（设置/关于/系统信息/新建会话弹窗面板的底色 alpha）
+                Column() {
+                  Text('弹窗透明度')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('弹窗面板底色的不透明度，越往左弹窗越透、壁纸越明显。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  Row({ space: 10 }) {
+                    Slider({
+                      value: this.dialogOpacity,
+                      min: 0,
+                      max: 100,
+                      step: 1,
+                      style: SliderStyle.OutSet,
+                    })
+                      .selectedColor('#c76ae0')
+                      .trackColor('#30333c')
+                      .blockColor(Color.White)
+                      .showTips(true)
+                      .layoutWeight(1)
+                      .onChange((v: number): void => {
+                        this.dialogOpacity = Math.round(v);
+                        this.onSaveTermPrefs();
+                        this.onSyncWallpaperTint();
+                      })
+                    Text(this.dialogOpacity + '%')
+                      .fontSize(FS_SM)
+                      .fontColor(COL_FG)
+                      .width(44)
+                      .textAlign(TextAlign.End)
+                    }
+                  .width('100%')
+                  .margin({ top: 10 })
+                  .alignItems(VerticalAlign.Center)
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+              }
+            .align(Alignment.Top)
+            .layoutWeight(1)
+            .width('100%')
+            .scrollBar(BarState.Auto)
+            } else if (this.uiPrefSel === 2) {
+              // 渲染分类：鸿蒙无软件/GPU 渲染器切换（ArkUI 恒走 GPU 加速管线），
+              // 提供实际可用的重绘帧率限制
+              Scroll() {
+              Column({ space: 18 }) {
+                Column() {
+                  Text('渲染器')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('鸿蒙版始终使用系统 GPU 加速渲染（ArkUI RenderService），无需选择渲染后端。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+
+                Column() {
+                  Text('重绘帧率')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('限制终端重绘频率：高频日志输出时降低帧率可减少负载与耗电。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  Row({ space: 6 }) {
+                    Text('自动')
+                      .fontSize(FS_SM)
+                      .fontColor(this.rendererFps === 0 ? COL_FG : T_TEXT_SECONDARY)
+                      .height(28)
+                      .padding({ left: 12, right: 12 })
+                      .borderRadius(RADIUS_SM)
+                      .border({ width: 1, color: this.rendererFps === 0 ? COL_ACCENT : T_BORDER_STRONG })
+                      .backgroundColor(this.rendererFps === 0 ? '#4a90e233' : Color.Transparent)
+                      .onClick((): void => {
+                        this.rendererFps = 0;
+                        this.onSaveTermPrefs();
+                      })
+                    Text('30 FPS')
+                      .fontSize(FS_SM)
+                      .fontColor(this.rendererFps === 30 ? COL_FG : T_TEXT_SECONDARY)
+                      .height(28)
+                      .padding({ left: 12, right: 12 })
+                      .borderRadius(RADIUS_SM)
+                      .border({ width: 1, color: this.rendererFps === 30 ? COL_ACCENT : T_BORDER_STRONG })
+                      .backgroundColor(this.rendererFps === 30 ? '#4a90e233' : Color.Transparent)
+                      .onClick((): void => {
+                        this.rendererFps = 30;
+                        this.onSaveTermPrefs();
+                      })
+                    Text('60 FPS')
+                      .fontSize(FS_SM)
+                      .fontColor(this.rendererFps === 60 ? COL_FG : T_TEXT_SECONDARY)
+                      .height(28)
+                      .padding({ left: 12, right: 12 })
+                      .borderRadius(RADIUS_SM)
+                      .border({ width: 1, color: this.rendererFps === 60 ? COL_ACCENT : T_BORDER_STRONG })
+                      .backgroundColor(this.rendererFps === 60 ? '#4a90e233' : Color.Transparent)
+                      .onClick((): void => {
+                        this.rendererFps = 60;
+                        this.onSaveTermPrefs();
+                      })
+                    }
+                  .margin({ top: 6 })
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+
+                Column() {
+                  Text('配色方案')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('终端 ANSI 16 色与默认前景色；终端背景仍由壁纸/遮罩控制。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  Column({ space: 6 }) {
+                    ForEach(TERM_THEMES, (t: TermTheme): void => {
+                      Row({ space: 8 }) {
+                        // 色板预览：主题 16 色前 8 色
+                        Row({ space: 2 }) {
+                          ForEach(t.ansi16.slice(0, 8), (c: string): void => {
+                            Row().width(8).height(20).backgroundColor(c)
+                          }, (c: string): string => c)
+                          }
+                        .borderRadius(4)
+                        .clip(true)
+                        Text(t.name)
+                          .fontSize(FS_SM)
+                          .fontColor(this.termThemeKey === t.key ? COL_FG : T_TEXT_SECONDARY)
+                          .layoutWeight(1)
+                        if (this.termThemeKey === t.key) {
+                          Text('✓')
+                            .fontSize(FS_SM)
+                            .fontColor(COL_ACCENT)
+                          }
+                        }
+                      .width('100%')
+                      .height(34)
+                      .padding({ left: 10, right: 10 })
+                      .borderRadius(RADIUS_SM)
+                      .border({ width: 1, color: this.termThemeKey === t.key ? COL_ACCENT : T_BORDER_STRONG })
+                      .backgroundColor(this.termThemeKey === t.key ? '#4a90e233' : Color.Transparent)
+                      .alignItems(VerticalAlign.Center)
+                      .onClick((): void => {
+                        this.termThemeKey = t.key;
+                        setTermThemeByKey(t.key);
+                        this.onSaveTermPrefs();
+                        this.onDraw();
+                      })
+                    }, (t: TermTheme): string => t.key)
+                    }
+                  .width('100%')
+                  .margin({ top: 6 })
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+
+                Column() {
+                  Text('命令完成通知')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('应用切到后台后，命令输出停止时发送系统通知提醒你回来。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  Row() {
+                    Text('后台执行完成时通知我')
+                      .fontSize(FS_SM)
+                      .fontColor(T_TEXT_SECONDARY)
+                      .layoutWeight(1)
+                    Toggle({ type: ToggleType.Switch, isOn: this.notifyOnDone })
+                      .selectedColor(COL_ACCENT)
+                      .onChange((isOn: boolean): void => {
+                        this.notifyOnDone = isOn;
+                        this.onSaveTermPrefs();
+                      })
+                    }
+                  .width('100%')
+                  .margin({ top: 6 })
+                  .alignItems(VerticalAlign.Center)
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+              }
+              .align(Alignment.Top)
+              .layoutWeight(1)
+              .width('100%')
+              .scrollBar(BarState.Auto)
+            } else if (this.uiPrefSel === 4) {
+              // 文本高亮分类：预设规则 + 自定义规则
+              Column({ space: 18 }) {
+                Text('文本高亮')
+                  .fontSize(FS_MD)
+                  .fontColor(COL_FG)
+                Text('按规则自动为终端文本着色（IP、日志级别、时间戳等），规则随偏好保存。')
+                  .fontSize(FS_XS)
+                  .fontColor(COL_FG_DIM)
+                  .margin({ top: 3 })
+
+                Column() {
+                  Row() {
+                    Text('预设规则')
+                      .fontSize(FS_MD)
+                      .fontColor(COL_FG)
+                      .layoutWeight(1)
+                    Text('一键全关')
+                      .fontSize(FS_SM)
+                      .fontColor(COL_ACCENT)
+                      .onClick((): void => {
+                        this.highlightRules = this.highlightRules.map((r: HighlightRule): HighlightRule =>
+                          r.builtin ? { id: r.id, name: r.name, pattern: r.pattern, color: r.color,
+                            ignoreCase: r.ignoreCase, enabled: false, builtin: true } : r);
+                        this.onSaveHlRules();
+                      })
+                    }
+                  .width('100%')
+                  Text('覆盖 IP、URL、日志等级、时间和路径')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .width('100%')
+                    .margin({ top: 2 })
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+
+                Column({ space: 8 }) {
+                  ForEach(this.highlightRules.filter((r: HighlightRule): boolean => r.builtin),
+                    (r: HighlightRule): void => {
+                      this.hlRuleCardBuilder(r)
+                    }, (r: HighlightRule): string => r.id + r.enabled.toString())
+                  }
+                .width('100%')
+
+                Row() {
+                  Text('自定义规则')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                    .layoutWeight(1)
+                  Text('一键全开')
+                    .fontSize(FS_SM)
+                    .fontColor(COL_ACCENT)
+                    .onClick((): void => {
+                      this.highlightRules = this.highlightRules.map((r: HighlightRule): HighlightRule =>
+                        !r.builtin ? { id: r.id, name: r.name, pattern: r.pattern, color: r.color,
+                          ignoreCase: r.ignoreCase, enabled: true, builtin: false } : r);
+                      this.onSaveHlRules();
+                    })
+                  }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+
+                Column() {
+                  Row({ space: 6 }) {
+                    SymbolGlyph($r('sys.symbol.plus_circle'))
+                      .fontSize(18)
+                      .fontColor([T_TEXT_SECONDARY])
+                    Text('添加规则')
+                      .fontSize(FS_SM)
+                      .fontColor(T_TEXT_SECONDARY)
+                    }
+                  .width('100%')
+                  .height(44)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(RADIUS_SM)
+                  .border({ width: 1, color: T_BORDER_STRONG })
+                  .onClick((): void => {
+                    this.hlEditId = '';
+                    this.hlName = '';
+                    this.hlPattern = '';
+                    this.hlColor = '#FF5555';
+                    this.hlIgnoreCase = true;
+                    this.showHlDialog = true;
+                  })
+                  ForEach(this.highlightRules.filter((r: HighlightRule): boolean => !r.builtin),
+                    (r: HighlightRule): void => {
+                      this.hlRuleCardBuilder(r)
+                    }, (r: HighlightRule): string => r.id + r.enabled.toString())
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+            } else if (this.uiPrefSel === 5) {
+              // 快捷键分类（原独立弹窗内容并入设置页）
+              Scroll() {
+                Column() {
+                  ForEach(this.shortcutGroups, (g: ShortcutGroup) => {
+                    Text(g.title)
+                      .fontSize(FS_XS)
+                      .fontColor(COL_FG_DIM)
+                      .width('100%')
+                      .margin({ top: g.title === '终端' ? 0 : 12, bottom: 4 })
+                    ForEach(g.rows, (r: ShortcutRowData) => {
+                      this.ShortcutRowItem(r.keys, r.desc)
+                    }, (r: ShortcutRowData): string => g.title + '|' + r.keys)
+                  }, (g: ShortcutGroup): string => g.title)
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                }
+              .align(Alignment.Top)
+              .layoutWeight(1)
+              .width('100%')
+              .scrollBar(BarState.Auto)
+            } else if (this.uiPrefSel === 6) {
+              // 侧栏分类：快速连接 / 运行状态 / 文件系统的显示与隐藏
+              Column({ space: 18 }) {
+                Column() {
+                  Text('快速连接')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('隐藏后点击标签栏最前面的图标可重新打开。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                Row() {
+                  Text('显示快速连接')
+                    .fontSize(FS_SM)
+                    .fontColor(T_TEXT_SECONDARY)
+                    .layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: !this.sidebarCollapsed })
+                    .selectedColor(COL_ACCENT)
+                    .onChange((isOn: boolean): void => {
+                      this.sidebarCollapsed = !isOn;
+                      this.onSaveTermPrefs();
+                    })
+                  }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+
+                Column() {
+                  Text('运行状态')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('隐藏后点击设置齿轮右侧的图标可重新打开。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                Row() {
+                  Text('显示运行状态')
+                    .fontSize(FS_SM)
+                    .fontColor(T_TEXT_SECONDARY)
+                    .layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: !this.monitorCollapsed })
+                    .selectedColor(COL_ACCENT)
+                    .onChange((isOn: boolean): void => {
+                      this.monitorCollapsed = !isOn;
+                      this.onSaveTermPrefs();
+                    })
+                  }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+
+                Column() {
+                  Text('文件系统')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('隐藏后点击命令行右下角的图标可重新打开。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                Row() {
+                  Text('显示文件系统')
+                    .fontSize(FS_SM)
+                    .fontColor(T_TEXT_SECONDARY)
+                    .layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: !this.sftpCollapsed })
+                    .selectedColor(COL_ACCENT)
+                    .onChange((isOn: boolean): void => {
+                      this.sftpCollapsed = !isOn;
+                      this.onSaveTermPrefs();
+                    })
+                  }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+                }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+            } else if (this.uiPrefSel === 8) {
+              // 下载分类：内容与文件模块传输记录一致
+              Column() {
+                this.transferBody()
+                }
+              .layoutWeight(1)
+              .width('100%')
+            } else if (this.uiPrefSel === 9) {
+              // 关于分类：内容与关于弹窗一致
+              Scroll() {
+                Column() {
+                  AboutContent()
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                }
+              .align(Alignment.Top)
+              .layoutWeight(1)
+              .width('100%')
+              .scrollBar(BarState.Auto)
+            } else {
+              Text(this.uiPrefItems[this.uiPrefSel].label)
+                .fontSize(FS_MD + 2)
+                .fontColor(COL_FG)
+              Text('该分类的设置项开发中，敬请期待')
+                .fontSize(FS_SM)
+                .fontColor(COL_FG_DIM)
+                .margin({ top: 8 })
+              }
+            }
+          .layoutWeight(1)
+          .height('100%')
+          .padding(20)
+          .alignItems(HorizontalAlign.Start)
+          }
+        .layoutWeight(1)
+        .width('100%')
+      }
+      .width(730)
+      .height('86%')
+      .constraintSize({ maxWidth: '94%' })
+      .backgroundColor(this.panelBlur(this.dialogPanel))
+      .backdropBlur(24)
+      .borderRadius(RADIUS_LG)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .clip(true)
+      // 标题栏拖拽偏移（相对居中位置）
+      .translate({ x: this.prefsOffX, y: this.prefsOffY })
+      // 弹窗转场：缩放 + 淡入淡出
+      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 230, curve: Curve.Friction }))
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // ── 快捷键弹窗（对齐原版 keyboard-shortcuts dialog：键位 chip + 说明 + 分组）──
+  // 仅列出鸿蒙版实际实现的快捷键（Index.onKey / encodeKey）
+  private shortcutGroups: ShortcutGroup[] = [
+    {
+      title: '终端',
+      rows: [
+        { keys: 'Ctrl+F', desc: '查找终端内容' },
+        { keys: 'Ctrl+V / Shift+Insert', desc: '粘贴到终端' },
+        { keys: 'Ctrl+C', desc: '中断当前命令' },
+        { keys: 'Shift+PageUp / PageDown', desc: '上 / 下翻页回看' },
+        { keys: 'Shift+↑ / ↓', desc: '滚动回看' },
+        { keys: '拖动选择', desc: '选中后复制' },
+        { keys: '滚轮 / 拖动', desc: '滚动历史' },
+      ],
+    },
+    {
+      title: 'Shell 控制字符（Ctrl+字母直接发往远端）',
+      rows: [
+        { keys: 'Ctrl+A', desc: '移到行首' },
+        { keys: 'Ctrl+E', desc: '移到行尾' },
+        { keys: 'Ctrl+K', desc: '删除到行尾' },
+        { keys: 'Ctrl+U', desc: '删除到行首' },
+        { keys: 'Ctrl+W', desc: '删除前一个词' },
+        { keys: 'Ctrl+L', desc: '清屏' },
+        { keys: 'Ctrl+R', desc: '搜索历史命令' },
+      ],
+    },
+    {
+      title: '其他',
+      rows: [
+        { keys: 'Esc', desc: '关闭搜索栏' },
+      ],
+    },
+  ];
+
+  @Builder
+  ShortcutRowItem(keys: string, desc: string) {
+    Row() {
+      Row() {
+        Text(keys)
+          .fontSize(FS_XS)
+          .fontColor(COL_FG)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .constraintSize({ minWidth: 96, maxWidth: 190 })
+      .padding({ left: 8, right: 8 })
+      .height(22)
+      .borderRadius(RADIUS_SM)
+      .backgroundColor(T_BG_ROOT)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .alignItems(VerticalAlign.Center)
+      .justifyContent(FlexAlign.Center)
+      Text(desc)
+        .fontSize(FS_SM)
+        .fontColor(T_TEXT_SECONDARY)
+        .layoutWeight(1)
+        .margin({ left: 10 })
+        .maxLines(2)
+    }
+    .width('100%')
+    .height(30)
+    .alignItems(VerticalAlign.Center)
+  }
+}

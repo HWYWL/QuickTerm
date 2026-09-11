@@ -14,11 +14,12 @@ export interface TunnelRule {
 
 export class Session {
   id: string = '';
+  proto: string = 'ssh'; // 'ssh' | 'telnet' | 'serial' | 'rdp' | 'vnc'
   name: string = '';
   host: string = '';
   port: string = '22';
   user: string = 'root';
-  auth: string = 'password'; // 'password' | 'key'
+  auth: string = 'password'; // 'password' | 'key' | 'keyboard-interactive'
   password: string = '';
   keyPath: string = '';
   keyPassphrase: string = '';
@@ -38,6 +39,30 @@ export class Session {
   disableShellIntegration: boolean = false;
   tunnels: TunnelRule[] = [];
 
+  // ── 串口设置（proto === 'serial'）──────────────────────────────────
+  portPath: string = '';        // 设备节点，如 /dev/ttyS0、/dev/ttyUSB0
+  baudRate: number = 115200;    // 波特率
+  dataBits: number = 8;         // 数据位：5/6/7/8
+  stopBits: number = 1;         // 停止位：1/2
+  parity: string = 'none';      // 校验：none/odd/even/mark/space
+  flowControl: string = 'none'; // 流控：none/hardware/software
+
+  // ── RDP 设置（proto === 'rdp'）────────────────────────────────────
+  domain: string = '';          // Windows 域，'' = 本地账号
+  rdpWidth: number = 0;         // 桌面宽度；0 = 跟随屏幕自适应（满屏无黑边）
+  rdpHeight: number = 0;        // 桌面高度；0 = 跟随屏幕自适应
+  rdpColorDepth: number = 32;   // 颜色深度：16/24/32
+
+  // ── VNC 设置（proto === 'vnc'）────────────────────────────────────
+  vncTls: boolean = false;               // 启用 TLS 传输加密；自签名证书首次连接需确认
+  vncSecurityPolicy: string = 'trusted_network'; // 安全策略：secure_only（强制TLS）| trusted_network（可信网络）| allow_plaintext（允许明文）
+  vncViewOnly: boolean = false;          // 只读模式：本机键盘鼠标不下发
+  vncClipboardEnabled: boolean = true;   // 剪贴板双向同步
+  vncPreferredEncoding: string = 'auto'; // 首选编码：auto | zrle | hextile | raw | copyrect
+  vncColorDepth: string = 'auto';        // 色深偏好：auto | 24 | 16 | 8
+  vncFrameRateLimit: number = 30;        // 帧率上限；0 = 不限制
+  vncCertFingerprint: string = '';       // 已信任的服务器证书指纹（SHA-256），'' = 未固定
+
   static newId(): string {
     return util.generateRandomUUID(true);
   }
@@ -46,6 +71,7 @@ export class Session {
   copy(): Session {
     const s = new Session();
     s.id = Session.newId();
+    s.proto = this.proto;
     s.name = this.name;
     s.host = this.host;
     s.port = this.port;
@@ -66,6 +92,24 @@ export class Session {
       return { kind: t.kind, name: t.name, localHost: t.localHost,
         listenPort: t.listenPort, targetHost: t.targetHost, targetPort: t.targetPort };
     });
+    s.portPath = this.portPath;
+    s.baudRate = this.baudRate;
+    s.dataBits = this.dataBits;
+    s.stopBits = this.stopBits;
+    s.parity = this.parity;
+    s.flowControl = this.flowControl;
+    s.domain = this.domain;
+    s.rdpWidth = this.rdpWidth;
+    s.rdpHeight = this.rdpHeight;
+    s.rdpColorDepth = this.rdpColorDepth;
+    s.vncTls = this.vncTls;
+    s.vncSecurityPolicy = this.vncSecurityPolicy;
+    s.vncViewOnly = this.vncViewOnly;
+    s.vncClipboardEnabled = this.vncClipboardEnabled;
+    s.vncPreferredEncoding = this.vncPreferredEncoding;
+    s.vncColorDepth = this.vncColorDepth;
+    s.vncFrameRateLimit = this.vncFrameRateLimit;
+    s.vncCertFingerprint = this.vncCertFingerprint;
     return s;
   }
 
@@ -92,6 +136,7 @@ export class Session {
       s.id = Session.newId();
     }
     s.name = (o['name'] as string) ?? '';
+    s.proto = (o['proto'] as string) ?? 'ssh';
     s.host = (o['host'] as string) ?? '';
     s.port = ((o['port'] as string) ?? '') === '' ? '22' : (o['port'] as string);
     s.user = (o['user'] as string) ?? 'root';
@@ -109,6 +154,24 @@ export class Session {
     s.proxyAddr = (o['proxyAddr'] as string) ?? '';
     s.jumpSessionId = (o['jumpSessionId'] as string) ?? '';
     s.disableShellIntegration = (o['disableShellIntegration'] as boolean) ?? false;
+    s.portPath = (o['portPath'] as string) ?? '';
+    s.baudRate = (o['baudRate'] as number) ?? 115200;
+    s.dataBits = (o['dataBits'] as number) ?? 8;
+    s.stopBits = (o['stopBits'] as number) ?? 1;
+    s.parity = (o['parity'] as string) ?? 'none';
+    s.flowControl = (o['flowControl'] as string) ?? 'none';
+    s.domain = (o['domain'] as string) ?? '';
+    s.rdpWidth = (o['rdpWidth'] as number) ?? 0;   // 0 = 跟随屏幕自适应
+    s.rdpHeight = (o['rdpHeight'] as number) ?? 0;
+    s.rdpColorDepth = (o['rdpColorDepth'] as number) ?? 32;
+    s.vncTls = (o['vncTls'] as boolean) ?? false;
+    s.vncSecurityPolicy = (o['vncSecurityPolicy'] as string) ?? 'trusted_network';
+    s.vncViewOnly = (o['vncViewOnly'] as boolean) ?? false;
+    s.vncClipboardEnabled = (o['vncClipboardEnabled'] as boolean) ?? true;
+    s.vncPreferredEncoding = (o['vncPreferredEncoding'] as string) ?? 'auto';
+    s.vncColorDepth = (o['vncColorDepth'] as string) ?? 'auto';
+    s.vncFrameRateLimit = (o['vncFrameRateLimit'] as number) ?? 30;
+    s.vncCertFingerprint = (o['vncCertFingerprint'] as string) ?? '';
     const tunnels = o['tunnels'] as object[];
     if (Array.isArray(tunnels)) {
       for (const t of tunnels) {

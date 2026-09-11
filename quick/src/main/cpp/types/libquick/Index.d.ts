@@ -13,12 +13,15 @@ export const enum MeatEvent {
   SFTP_TEXT = 8,
   SFTP_DONE = 9,
   SFTP_FILE = 10,
+  MFA_PROMPT = 20,
 }
 
 export type MeatEventCallback = (sessionId: number, type: number, data: Uint8Array) => void;
 
 export const setEventCallback: (cb: MeatEventCallback) => void;
-export const createSession: (sessionId: number, host: string, port: number, user: string, password: string, keyPath: string, keyPassphrase: string) => number;
+export const createSession: (sessionId: number, host: string, port: number, user: string, password: string, keyPath: string, keyPassphrase: string, keyData?: string, authMethod?: string) => number;
+export const mfaResponse: (sessionId: number, response: string) => number;
+export const mfaCancel: (sessionId: number) => number;
 export const writeInput: (sessionId: number, data: Uint8Array) => number;
 export const resizeTerminal: (sessionId: number, cols: number, rows: number) => number;
 export const viewTerminal: (sessionId: number, offset: number) => number;
@@ -47,3 +50,475 @@ export const sftpClose: (sessionId: number) => number;
 // 隧道（端口转发）
 export const tunnelStart: (sessionId: number, rules: string) => number;
 export const tunnelStop: (sessionId: number) => number;
+
+// 凭据加密存储（AES-256-GCM）
+export const credentialInit: (keyDir: string) => number;
+export const credentialEncrypt: (plaintext: string) => string | null;
+export const credentialDecrypt: (ciphertext: string) => string | null;
+
+// ── nyaterm（NyaTerm 后端移植层）───────────────────────────────────────────
+// 事件回调签名：cb(event: string, payload: string)
+export const nyaInit: (configDir: string, logDir: string) => number;
+export const nyaSetEventCallback: (cb: (event: string, payload: string) => void) => void;
+export const nyaCreateSession: (configJson: string) => number;
+export const nyaCreateTelnetSession: (configJson: string) => number;
+export const nyaCreateSerialSession: (configJson: string) => number;
+export const nyaListSerialPorts: () => string;
+export const nyaWrite: (sessionId: string, data: Uint8Array) => number;
+export const nyaResize: (sessionId: string, cols: number, rows: number) => number;
+export const nyaAckOutput: (sessionId: string, bytes: number) => number;
+export const nyaDisconnect: (sessionId: string) => number;
+
+// 认证交互应答
+export const nyaRespondHostKey: (requestId: string, accepted: number) => number;
+export const nyaRespondSshAuth: (requestId: string, responseJson: string) => number;
+export const nyaRespondOtp: (requestId: string, responsesJson: string) => number;
+
+// SFTP（结果通过 nya-sftp-* 事件返回，payload 含 requestId 用于匹配）
+export const nyaSftpHome: (sessionId: string) => number;
+export const nyaSftpList: (sessionId: string, path: string) => number;
+export const nyaSftpReadText: (sessionId: string, path: string) => number;
+export const nyaSftpWriteText: (sessionId: string, path: string, content: string) => number;
+export const nyaSftpMkdir: (sessionId: string, path: string) => number;
+export const nyaSftpRm: (sessionId: string, path: string) => number;
+export const nyaSftpRename: (sessionId: string, from: string, to: string) => number;
+export const nyaSftpDownload: (sessionId: string, remotePath: string, localPath: string) => number;
+export const nyaSftpUpload: (sessionId: string, localPath: string, remotePath: string) => number;
+
+// 隧道（端口转发）—— tunnelJson 为 TunnelConfig JSON，结果经 tunnel-runtime 事件
+export const nyaTunnelStart: (tunnelJson: string) => number;
+export const nyaTunnelStop: (tunnelId: string) => number;
+
+// 系统监控 / 系统信息 / 进程采样（结果经 nya-monitor / nya-sysinfo / nya-proc 事件返回）
+export const nyaMonitorQuery: (sessionId: string) => number;
+export const nyaSysinfoQuery: (sessionId: string) => number;
+export const nyaProcQuery: (sessionId: string) => number;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RDP（FreeRDP 3.x 原生后端，实现见 extensions/rdp_napi.cpp）
+// 会话身份 = {sessionId, generation, ownerToken}；逐帧数据不经 ArkTS：
+// FreeRDP 回调 → 活动渲染器（XComponent Surface + EGL/GLES）。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 连接状态，与 C++ ConnectionState 枚举一一对应。 */
+export const enum RdpConnectionState {
+  DISCONNECTED = 0,
+  CONNECTING = 1,
+  CONNECTED = 2,
+  RECONNECTING = 3,
+  ERROR = 4,
+  AUTHENTICATING = 5,
+}
+
+/** 鼠标按键：0=左 1=中 2=右。 */
+export const enum RdpMouseButton {
+  LEFT = 0,
+  MIDDLE = 1,
+  RIGHT = 2,
+}
+
+/** RDP 连接参数；未提供的字段使用原生默认值。 */
+export interface RdpConnectConfig {
+  host: string;
+  port?: number;
+  username?: string;
+  password?: string;
+  domain?: string;
+  width?: number;
+  height?: number;
+  colorDepth?: number;
+  /** "h264" | "h265" | "auto"；默认 h264。 */
+  codec?: string;
+  targetServerName?: string;
+  clientHostname?: string;
+  multiMonitor?: boolean;
+  monitorCount?: number;
+  desktopScaleFactor?: number;
+  deviceScaleFactor?: number;
+  /** "password" | "blank_password" | "restricted_admin"。 */
+  rdpAuthMode?: string;
+  rdpRestrictedAdminHash?: string;
+  expectedRdpCertificateFingerprintSha256?: string;
+  rdpAllowUntrustedRoot?: boolean;
+  rdpAllowHostMismatch?: boolean;
+  rdpCertificateAllowUnpinnedOnce?: boolean;
+  rdAudioEnabled?: boolean;
+  rdClipboardEnabled?: boolean;
+  rdDriveName?: string;
+  rdDrivePath?: string;
+  gatewayHost?: string;
+  gatewayPort?: number;
+}
+
+/**
+ * VNC（RFB）连接参数。
+ *
+ * host / port / width / height / password 等通用字段与 RdpConnectConfig 完全一致，
+ * 其余为 VNC 专有项；未提供的字段使用原生默认值。
+ */
+export interface VncConnectConfig {
+  host: string;
+  /** 默认 5900。 */
+  port?: number;
+  password?: string;
+  username?: string;
+  width?: number;
+  height?: number;
+  /** "direct_tcp" | "websocket" | "repeater" | "gateway"；默认 direct_tcp。 */
+  vncTransport?: string;
+  vncGatewayHost?: string;
+  vncGatewayPort?: number;
+  vncGatewayPath?: string;
+  /** TLS SNI / 证书校验名，缺省时回退到 host。 */
+  vncServerName?: string;
+  /** Repeater 配对模式："listen" | "connect" 等，见引擎实现。 */
+  vncRepeaterMode?: string;
+  vncRepeaterTarget?: string;
+  /** 启用后先升级 TLS 再走 RFB（VeNCrypt / TLS 安全类型）。 */
+  vncTls?: boolean;
+  /** 只读模式：本机输入不下发。 */
+  vncViewOnly?: boolean;
+  /** 是否同步剪贴板。 */
+  vncClipboardEnabled?: boolean;
+  /**
+   * 安全策略：
+   * - "secure_only"：必须使用 TLS，明文一律拒绝（原生默认值）。
+   * - "trusted_network"：可信网络下允许明文，推荐。
+   * - "allow_plaintext"：显式允许明文。
+   */
+  vncSecurityPolicy?: string;
+  vncConnectTimeoutMs?: number;
+  vncAuthTimeoutMs?: number;
+  vncFirstFrameTimeoutMs?: number;
+  /** 画质档位："high" | "balanced" | "low" 等。 */
+  vncImageQualityPreset?: string;
+  /** 首选编码，例如 "zrle" | "hextile" | "raw" | "copyrect" | "auto"。 */
+  vncPreferredEncoding?: string;
+  /** 色深偏好，例如 "auto" | "24" | "16" | "8"。 */
+  vncColorDepth?: string;
+  /** 帧率上限；<=0 表示不限制。 */
+  vncFrameRateLimit?: number;
+  /** 已固定的服务器证书指纹（SHA-256 十六进制）。 */
+  vncExpectedCertificateFingerprintSha256?: string;
+}
+
+/** VNC TLS 证书探测结果（不建立会话）。 */
+export interface VncCertificateInfo {
+  ok: boolean;
+  host: string;
+  port: number;
+  serverName: string;
+  fingerprintSha256: string;
+  commonName: string;
+  subject: string;
+  issuer: string;
+  notBeforeMs: number;
+  notAfterMs: number;
+  rootTrusted: boolean;
+  hostMismatch: boolean;
+  tlsVersion: string;
+  cipherCategory: string;
+  errorCode: number;
+  errorCategory: string;
+  errorMessage: string;
+}
+
+/** 键事件（scancode 为 PS/2 扫描码）。 */
+export interface RdpKeyEvent {
+  keyCode: number;
+  pressed: boolean;
+}
+
+export interface RdpRenderStats {
+  paintCount: number;
+  renderedPaintCount: number;
+  firstPaintMs: number;
+  lastPaintMs: number;
+  // 负值表示该会话尚未产生对应事件
+  lastRemoteUpdateAgeMs: number;
+  eventLoopAgeMs: number;
+  eventLoopBlockMaxUs: number;
+  lastInputPostAgeMs: number;
+  eventLoopTicks: number;
+  networkCheckCount: number;
+  networkCheckFailures: number;
+  inputPostFailures: number;
+  lastRenderResult: number;
+  skippedPaintCount: number;
+  slowRenderCount: number;
+  lastRenderCostUs: number;
+  lastRenderBytes: number;
+  invalidEvents: number;
+  invalidPixels: number;
+  copiedBytes: number;
+  presentationRejected: number;
+  generationRejections: number;
+  callbackP95Us: number;
+  queueP95Us: number;
+  uploadP95Us: number;
+  drawP95Us: number;
+  swapP95Us: number;
+  pumpReplaced: number;
+  pumpRejected: number;
+  presentationWindowSamples: number;
+  desktopWidth: number;
+  desktopHeight: number;
+  graphicsEpoch: number;
+  desktopResizeCount: number;
+  desktopResizeInProgress: boolean;
+  gfxChannelConnected: boolean;
+  displayControlReady: boolean;
+  displayControlDisabled: boolean;
+  displayRequestedWidth: number;
+  displayRequestedHeight: number;
+  displayEffectiveWidth: number;
+  displayEffectiveHeight: number;
+  displayLayoutPending: boolean;
+  displayLayoutInFlight: boolean;
+  displayLastResult: string;
+  inputGeometryReady: boolean;
+  inputGeometryAcknowledgedEpoch: number;
+  inputQueueDepth: number;
+  inputTextUnits: number;
+  graphicsMode: string;
+  [key: string]: number | boolean | string;
+}
+
+export interface RdpDisplayLayoutResult {
+  accepted: boolean;
+  code: string;
+  message: string;
+}
+
+export interface RdpCertificateInfo {
+  ok: boolean;
+  host: string;
+  port: number;
+  serverName: string;
+  commonName: string;
+  subject: string;
+  issuer: string;
+  fingerprintSha256: string;
+  notBeforeMs: number;
+  notAfterMs: number;
+  flags: number;
+  rootTrusted: boolean;
+  hostMismatch: boolean;
+  errorCode: number;
+  errorMessage: string;
+  preflightStatus: string;
+  riskFlags: string[];
+}
+
+export interface RdpRemoteCursor {
+  sessionId: number;
+  generation: number;
+  protocol: string;
+  shapeId: number;
+  shapeSource: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hotX: number;
+  hotY: number;
+  fallbackShape: boolean;
+  protocolShapeAvailable: boolean;
+  visible: boolean;
+  positionAvailable: boolean;
+  shapeRevision: number;
+  positionRevision: number;
+  visibilityRevision: number;
+  rgba: Uint8Array;
+}
+
+export type RdpStateCallback = (sessionId: number, state: RdpConnectionState, message: string) => void;
+
+/**
+ * 建立 RDP 会话（异步）。host 为空或参数非法时返回负错误码。
+ * @returns sessionId（>0）
+ */
+export const rdpConnect: (config: RdpConnectConfig) => number;
+
+/** 关闭并销毁会话（幂等）。 */
+export const rdpDisconnect: (sessionId: number) => void;
+
+/** 查询会话当前连接状态。 */
+export const rdpGetState: (sessionId: number) => RdpConnectionState;
+
+/**
+ * 把 RendererNapi 创建的渲染器绑定为当前会话的活动渲染器。
+ * 必须在 rdpConnect 之后、期望上屏之前调用。
+ */
+export const rdpBindRenderer: (sessionId: number, rendererHandle: number) => boolean;
+
+export const rdpSendKey: (sessionId: number, scancode: number, pressed: boolean) => void;
+export const rdpSendKeyEvents: (sessionId: number, events: RdpKeyEvent[]) => number;
+/** button 为 RdpMouseButton；传 -1 表示仅移动指针（hover / 拖拽移动）。 */
+export const rdpSendMouse: (sessionId: number, x: number, y: number, button: number, pressed: boolean) => void;
+export const rdpSendMouseWheel: (sessionId: number, x: number, y: number, delta: number) => void;
+export const rdpSendText: (sessionId: number, text: string) => void;
+
+/** 前台恢复时请求一次关键帧刷新。 */
+export const rdpRequestFrameRefresh: (sessionId: number) => void;
+
+/** 向原生确认渲染几何已就绪。 */
+export const rdpAckInputGeometry: (sessionId: number, epoch: number, width: number, height: number) => boolean;
+
+export const rdpSetClipboardText: (sessionId: number, text: string) => number;
+export const rdpSetClipboardFiles: (sessionId: number, paths: string[]) => boolean;
+export const rdpGetClipboardText: (sessionId: number) => string;
+/**
+ * VNC 专用：以**原始字节**收发远端剪贴板。
+ * RFB CutText 的字符集由服务端决定（规范为 ISO-8859-1，中文服务端实际为 GB18030），
+ * 走字节通道交给 ArkTS 侧按正确编码转换，避免在 napi 边界被强制按 UTF-8 解析成乱码。
+ */
+export const rdpSetClipboardBytes: (sessionId: number, bytes: Uint8Array) => number;
+export const rdpGetClipboardBytes: (sessionId: number) => Uint8Array;
+export const rdpSetClipboardEnabled: (sessionId: number, enabled: boolean) => boolean;
+
+/** 静音/取消静音当前活动会话的远端音频。 */
+export const rdpSetAudioMuted: (muted: boolean) => boolean;
+export const rdpGetAudioMuted: () => boolean;
+
+/** 连接前证书预检（不建立完整会话）。 */
+export const rdpProbeCertificate: (host: string, port: number, serverName?: string) => RdpCertificateInfo;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VNC（原生 RFB 引擎）
+//
+// vncConnect 返回的 sessionId 与 rdpConnect 属于同一会话表，因此下面这些
+// 协议无关的入口对 VNC 会话同样有效：
+//   rdpBindRenderer / rdpSendKey / rdpSendMouse / rdpSendText / rdpSendMouseWheel
+//   rdpRequestFrameRefresh / rdpGetRemoteCursorSnapshot / rdpSetClipboardText
+//   rdpGetClipboardText / rdpGetRenderStats / rdpDisconnect / rdpGetState
+//   rdpSetEventCallback / rdpRequestKeyFrame
+// 仅 RDP 的显示控制（rdpRequestDisplayLayout）与音频静音在 VNC 会话上会返回
+// 不支持/默认值。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 建立 VNC 会话（同步阻塞直到握手完成或超时）。
+ * @returns sessionId（>0）；失败返回负错误码。
+ */
+export const vncConnect: (config: VncConnectConfig) => number;
+
+/** VNC TLS 证书预检（同步，不建立会话）。 */
+export const vncProbeCertificate: (
+  host: string,
+  port: number,
+  serverName?: string,
+  timeoutMs?: number
+) => VncCertificateInfo;
+
+/** 服务端上报的单台显示器矩形（桌面坐标系）。 */
+export interface VncDisplayScreen {
+  id: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** 是否参与当前桌面（ExtendedDesktopSize 的 active 标志）。 */
+  active: boolean;
+}
+
+/**
+ * VNC 多显示器布局与当前显示区域。
+ *
+ * VNC 服务端会把多块屏幕拼接成一块 framebuffer 推送，协议层没有「切换显示器」
+ * 的客户端指令，只能本地裁剪 + 只请求目标显示器的子矩形。
+ */
+export interface VncDisplayInfo {
+  /** 会话存在且为 VNC 会话。 */
+  ok: boolean;
+  connected: boolean;
+  /** 服务端是否上报过 ExtendedDesktopSize（false 时 screens 为空）。 */
+  layoutReported: boolean;
+  /** 服务端桌面整块尺寸（拼接后的 framebuffer）。 */
+  desktopWidth: number;
+  desktopHeight: number;
+  /** 当前显示区域（桌面坐标）。 */
+  viewX: number;
+  viewY: number;
+  viewWidth: number;
+  viewHeight: number;
+  screens: VncDisplayScreen[];
+}
+
+/** 读取 VNC 会话的显示器布局与当前显示区域。 */
+export const vncGetDisplayInfo: (sessionId: number) => VncDisplayInfo;
+
+/**
+ * 切换 VNC 显示区域（桌面坐标）；传整块桌面即「显示全部」。
+ * 引擎本地裁剪并只向服务端请求该子矩形，切换后传输像素量按区域比例下降。
+ */
+export const vncSelectDisplayRegion: (
+  sessionId: number,
+  x: number,
+  y: number,
+  width: number,
+  height: number
+) => boolean;
+
+export const rdpGetRenderStats: (sessionId: number) => RdpRenderStats;
+export const rdpRequestDisplayLayout: (sessionId: number, width: number, height: number) => RdpDisplayLayoutResult;
+export const rdpCancelDisplayLayout: (sessionId: number) => boolean;
+export const rdpGetRemoteCursor: (sessionId: number, includePixels: boolean) => RdpRemoteCursor;
+
+/** 注册连接状态事件回调（页面生命周期内只注册一次）。 */
+export const rdpSetEventCallback: (cb: RdpStateCallback) => boolean;
+export const rdpClearEventCallback: () => void;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// XComponent + EGL/GLES 渲染器（实现见 render/gl_renderer.cpp）
+// 典型调用顺序：
+//   XComponent(libraryname: 'quick') → onLoad: registerNativeXComponent()
+//   → onSurfaceCreated: setXComponentSurfaceId(surfaceId, w, h)
+//   → initRenderer('rdpSurface', w, h) → rdpBindRenderer(sessionId, handle)
+//   → onDestroy: markXComponentSurfaceDestroyed() → destroyRenderer(handle)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface RendererViewport {
+  sourceWidth: number;
+  sourceHeight: number;
+  surfaceWidth: number;
+  surfaceHeight: number;
+  viewportX: number;
+  viewportY: number;
+  viewportW: number;
+  viewportH: number;
+  transformVersion: number;
+}
+
+/**
+ * 注册框架注入的 XComponent（XComponent 的 libraryname 为 'quick' 时，
+ * 框架会把 OH_NATIVE_XCOMPONENT_OBJ 注入本模块 exports）。须在 XComponent onLoad 中调用。
+ */
+export const registerNativeXComponent: () => boolean;
+
+/**
+ * 由 ArkTS 上报 SurfaceId（XComponentController.getXComponentSurfaceId），
+ * 原生据此创建 NativeWindow。这是 Surface 生命周期的唯一可信来源。
+ */
+export const setXComponentSurfaceId: (surfaceId: string, width: number, height: number) => boolean;
+
+/** Surface 销毁通知，避免原生再释放已 detach 的 window。 */
+export const markXComponentSurfaceDestroyed: () => void;
+
+/**
+ * 创建 GL 渲染器。
+ * @returns rendererHandle（>0），失败返回负错误码
+ */
+export const initRenderer: (xcomponentId: string, width: number, height: number) => number;
+
+/** 更新渲染器视口尺寸（旋转 / 画中画 / 分屏时调用）。 */
+export const resizeRenderer: (handle: number, width: number, height: number) => number;
+
+/** 画布变换（缩放 / 平移，可选）。 */
+export const setRendererCanvasTransform: (handle: number, scale: number, offsetX: number, offsetY: number) => boolean;
+
+/** 销毁渲染器并解除 owner 绑定（幂等）。 */
+export const destroyRenderer: (handle: number) => void;
+
+/** 读取当前视口元数据，供 ArkTS 坐标映射；渲染器未就绪返回 null。 */
+export const getRendererViewport: (handle: number) => RendererViewport | null;

@@ -2,6 +2,7 @@
 // @Observed 供 @ObjectLink 组件（MonitorPanel）监听一级属性变化
 import { ScreenFrame, SftpEntry, DiskInfo, NetCounter, ScreenSegment } from './Types';
 import { Session } from './Session';
+import { VtTerminal } from './VtTerminal';
 
 // 详细系统信息各区块行模型（EVT_SYSINFO 解析结果，对齐 meatshell SystemDetails）
 export interface SysCpuUsage {
@@ -67,20 +68,36 @@ export interface TunnelInfo {
   msg: string;
 }
 
+// RDP 远程桌面运行时状态（独立弹窗，随会话存续；画面由原生 GL 渲染器直出，
+// ArkTS 侧不再持有帧数据）
+@Observed
+export class RdpState {
+  sessionId: number = 0;   // 原生会话 id（>0 有效）
+  // RdpConnectionState：0 断开 / 1 连接中 / 2 已连接 / 3 重连中 / 4 错误 / 5 认证中
+  state: number = 0;
+  message: string = '';
+}
+
 @Observed
 export class TermTab {
   id: string;
   kind: string; // 'welcome' | 'terminal' | 'none'
   title: string;
-  sessionId: number = 0;
+  sessionId: string = ''; // nyaterm 会话 id（UUID，session-created 事件回填）
   connected: boolean = false;
   status: string = '未连接';
   session: Session | null = null;
-  // 批量执行：连接成功后自动执行的命令（EVT_CONNECTED 时消费）
+  // 批量执行：连接成功后自动执行的命令（session-created 时消费）
   pendingCmd: string = '';
 
-  // 终端屏幕（切换标签时由 Canvas 重绘）
+  // 前端终端模拟器（nyaterm 流式渲染；替代后端 vt100 屏幕快照）
+  vt: VtTerminal | null = null;
+
+  // 终端屏幕（切换标签时由 Canvas 重绘；来自 vt.getFrame()）
   frame: ScreenFrame = new ScreenFrame();
+
+  // RDP 远程桌面运行时状态（proto === 'rdp' 时非空）
+  rdp: RdpState | null = null;
 
   // 监控轮询状态
   monitoring: boolean = false;

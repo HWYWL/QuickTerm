@@ -44,46 +44,23 @@ export interface TermTheme {
 }
 
 export const TERM_THEMES: TermTheme[] = [
-  {
-    key: 'quickshell', name: 'QuickShell 默认', fg: '#d4d4d4',
-    ansi16: ['#000000', '#CD3131', '#0DBC79', '#E5E510', '#2472C8', '#BC3FBC', '#11A8CD', '#E5E5E5',
-      '#666666', '#F14C4C', '#23D18B', '#F5F543', '#3B8EEA', '#D670D6', '#29B8DB', '#FFFFFF'],
-  },
-  {
-    key: 'dracula', name: 'Dracula', fg: '#F8F8F2',
-    ansi16: ['#21222C', '#FF5555', '#50FA7B', '#F1FA8C', '#BD93F9', '#FF79C6', '#8BE9FD', '#F8F8F2',
-      '#4D4D4D', '#FF6E6E', '#69FF94', '#FFFFA5', '#D6ACFF', '#FF92DF', '#A4FFFF', '#FFFFFF'],
-  },
-  {
-    key: 'nord', name: 'Nord', fg: '#D8DEE9',
-    ansi16: ['#3B4252', '#BF616A', '#A3BE8C', '#EBCB8B', '#81A1C1', '#B48EAD', '#88C0D0', '#ECEFF4',
-      '#4C566A', '#BF616A', '#A3BE8C', '#EBCB8B', '#81A1C1', '#B48EAD', '#8FBCBB', '#ECEFF4'],
-  },
-  {
-    key: 'one-dark', name: 'One Dark', fg: '#ABB2BF',
-    ansi16: ['#282C34', '#E06C75', '#98C379', '#E5C07B', '#61AFEF', '#C678DD', '#56B6C2', '#ABB2BF',
-      '#5C6370', '#E06C75', '#98C379', '#E5C07B', '#61AFEF', '#C678DD', '#56B6C2', '#FFFFFF'],
-  },
-  {
-    key: 'solarized-dark', name: 'Solarized Dark', fg: '#93A1A1',
-    ansi16: ['#002B36', '#DC322F', '#859900', '#B58900', '#268BD2', '#D33682', '#2AA198', '#EEE8D5',
-      '#073642', '#CB4B16', '#586E75', '#657B83', '#839496', '#6C71C4', '#93A1A1', '#FDF6E3'],
-  },
-  {
-    key: 'github-dark', name: 'GitHub Dark', fg: '#C9D1D9',
-    ansi16: ['#484F58', '#FF7B72', '#3FB950', '#D29922', '#58A6FF', '#BC8CFF', '#39C5CF', '#B1BAC4',
-      '#6E7681', '#FFA198', '#56D364', '#E3B341', '#79C0FF', '#D2A8FF', '#56D4DD', '#F0F6FC'],
-  },
-  {
-    key: 'atom', name: 'Atom', fg: '#DEDEDE',
-    ansi16: ['#000000', '#FD5FF1', '#87C38A', '#FFD7B1', '#85BEE7', '#C9A91D', '#87CEEB', '#E4E4E4',
-      '#6C6C6C', '#FF5189', '#B1EE87', '#FFD080', '#7DC1BF', '#CEACD8', '#84B9CB', '#E4E4E4'],
-  },
-  {
-    key: 'homebrew', name: 'Homebrew', fg: '#00FF00',
-    ansi16: ['#000000', '#990000', '#00A600', '#999900', '#0000B2', '#B200B2', '#00A6B2', '#BFBFBF',
-      '#666666', '#E50000', '#00D900', '#E5E500', '#0000B2', '#E500E5', '#00E5E5', '#E5E5E5'],
-  },
+  { key: 'github-dark', name: 'GitHub Dark', fg: '#c9d1d9', ansi16: ['#484f58', '#ff7b72', '#3fb950', '#d29922', '#58a6ff', '#bc8cff', '#39c5cf', '#b1bac4', '#8b949e', '#ffa198', '#3fb950', '#e3b341', '#79c0ff', '#d2a8ff', '#56d4dd', '#f0f6fc'] },
+  { key: 'nya-high-contrast', name: 'Nya High Contrast', fg: '#d7dee8', ansi16: ['#1b2430', '#ff6b6b', '#6ee7b7', '#facc15', '#60a5fa', '#c084fc', '#22d3ee', '#d7dee8', '#6f7d90', '#ff8a8a', '#8ff0cb', '#fde047', '#93c5fd', '#d8b4fe', '#67e8f9', '#ffffff'] },
+  { key: 'nya-high-contrast-white', name: 'Nya High Contrast White', fg: '#0b1220', ansi16: ['#111827', '#b91c1c', '#166534', '#854d0e', '#1d4ed8', '#7e22ce', '#0e7490', '#4b5563', '#374151', '#991b1b', '#14532d', '#713f12', '#1e40af', '#6b21a8', '#155e75', '#111827'] },
+  { key: 'dracula', name: 'Dracula', fg: '#f8f8f2', ansi16: ['#21222c', '#ff5555', '#50fa7b', '#f1fa8c', '#bd93f9', '#ff79c6', '#8be9fd', '#f8f8f2', '#7f8fbd', '#ff6e6e', '#69ff94', '#ffffa5', '#d6acff', '#ff92df', '#a4ffff', '#ffffff'] },
+  { key: 'nord', name: 'Nord', fg: '#d8dee9', ansi16: ['#3b4252', '#e78284', '#a3be8c', '#ebcb8b', '#81a1c1', '#b48ead', '#88c0d0', '#e5e9f0', '#8b94a8', '#f08a93', '#b1cc99', '#f1d59d', '#93b4d6', '#c59cbd', '#9bd3e4', '#eceff4'] },
+  { key: 'monokai-pro', name: 'Monokai Pro', fg: '#fcfcfa', ansi16: ['#403e41', '#ff6188', '#a9dc76', '#ffd866', '#66d9ef', '#ab9df2', '#78dce8', '#fcfcfa', '#727072', '#ff7b9a', '#bdef83', '#ffe385', '#7ee0f5', '#bfaef7', '#8ce7f2', '#ffffff'] },
+  { key: 'solarized-light', name: 'Solarized Light', fg: '#586e75', ansi16: ['#073642', '#c42b2b', '#667900', '#7a5f00', '#006fb3', '#b12a6d', '#007f79', '#657b83', '#002b36', '#a91f1f', '#556b00', '#665100', '#005f9e', '#962057', '#006b66', '#586e75'] },
+  { key: 'catppuccin-mocha', name: 'Catppuccin Mocha', fg: '#cdd6f4', ansi16: ['#45475a', '#f38ba8', '#a6e3a1', '#f9e2af', '#89b4fa', '#f5c2e7', '#94e2d5', '#bac2de', '#585b70', '#f5a0b7', '#b6f0b2', '#fbe8c0', '#9cc5ff', '#f7cfed', '#a6eee2', '#cdd6f4'] },
+  { key: 'tokyo-night', name: 'Tokyo Night', fg: '#a9b1d6', ansi16: ['#414868', '#f7768e', '#9ece6a', '#e0af68', '#7aa2f7', '#bb9af7', '#7dcfff', '#c0caf5', '#565f89', '#ff8ea3', '#b9f27c', '#f4c980', '#8db8ff', '#c7a9ff', '#9ae6ff', '#d5dcff'] },
+  { key: 'one-dark-pro', name: 'One Dark Pro', fg: '#abb2bf', ansi16: ['#3f4451', '#ef7d86', '#98c379', '#e5c07b', '#61afef', '#c678dd', '#56b6c2', '#9aa2ad', '#8b929e', '#ef7d86', '#98c379', '#d19a66', '#61afef', '#c678dd', '#56b6c2', '#e6e6e6'] },
+  { key: 'rose-pine', name: 'Rosé Pine', fg: '#e0def4', ansi16: ['#26233a', '#eb6f92', '#9ccfd8', '#f6c177', '#9ccfd8', '#c4a7e7', '#5db0c4', '#e0def4', '#6e6a86', '#ff86a4', '#b7e3ea', '#ffd18f', '#b7e3ea', '#d3b7f3', '#5db0c4', '#f2e9f6'] },
+  { key: 'gruvbox-dark', name: 'Gruvbox Dark', fg: '#ebdbb2', ansi16: ['#3c3836', '#ff6f61', '#b8bb26', '#fabd2f', '#83a598', '#d3869b', '#8ec07c', '#d5c4a1', '#928374', '#ff5f52', '#c7d94c', '#ffd75f', '#9bbdb0', '#e19ab0', '#a3d39c', '#fbf1c7'] },
+  { key: 'github-light', name: 'GitHub Light', fg: '#1f2328', ansi16: ['#1f2328', '#cf222e', '#116329', '#9a6700', '#0969da', '#8250df', '#1b7c83', '#6e7781', '#57606a', '#a40e26', '#1a7f37', '#7d4e00', '#218bff', '#a475f9', '#3192aa', '#8c959f'] },
+  { key: 'catppuccin-latte', name: 'Catppuccin Latte', fg: '#4c4f69', ansi16: ['#5c5f77', '#d20f39', '#2d7f1f', '#9a5d00', '#1558d6', '#b13c9a', '#0b747b', '#6c6f85', '#6c6f85', '#d20f39', '#2d7f1f', '#9a5d00', '#1558d6', '#b13c9a', '#0b747b', '#4c4f69'] },
+  { key: 'rose-pine-dawn', name: 'Rosé Pine Dawn', fg: '#575279', ansi16: ['#575279', '#9f4a61', '#35717a', '#9a6200', '#3d7699', '#7b6098', '#286983', '#797593', '#797593', '#8f3f56', '#35717a', '#805000', '#326985', '#6f548a', '#1f5e75', '#575279'] },
+  { key: 'nord-light', name: 'Nord Light', fg: '#2e3440', ansi16: ['#2e3440', '#9f4f59', '#3f7a38', '#8a5b00', '#4e6f96', '#76566f', '#3c6f7d', '#4c566a', '#4c566a', '#8d424b', '#346b2e', '#734b00', '#405f82', '#76566f', '#3c6f7d', '#2e3440'] },
+  { key: 'one-light', name: 'One Light', fg: '#383a42', ansi16: ['#383a42', '#b74137', '#367d35', '#8d5c00', '#2f65de', '#a626a4', '#0184bc', '#696c77', '#696c77', '#b74137', '#367d35', '#8d5c00', '#2f65de', '#8f1f8d', '#006f9e', '#383a42'] },
 ];
 
 let activeTheme: TermTheme = TERM_THEMES[0];
@@ -250,4 +227,77 @@ export class WelcomeRow {
   group: string = '';
   emptyFolder: boolean = false; // 仅存在于 extraGroups 的空文件夹
   session: Session | null = null;
+}
+
+// 快捷键弹窗的一行/一组（设置弹窗「快捷键」分类展示用）
+export interface ShortcutRowData {
+  keys: string;
+  desc: string;
+}
+
+export interface ShortcutGroup {
+  title: string;
+  rows: ShortcutRowData[];
+}
+
+// 界面设置弹窗左侧分类
+export interface UIPrefItem {
+  icon: Resource;
+  label: string;
+}
+
+// ── nyaterm 事件负载（从 Index.ets 抽出，供连接/认证弹窗组件共用）────────
+export interface NyaHostKeyInfo {
+  request_id: string;
+  host: string;
+  port: number;
+  key_type: string;
+  fingerprint: string;
+  is_key_changed: boolean;
+}
+
+// SSH 认证请求（ssh-auth-request，snake_case）
+export interface NyaSshAuthPrompt {
+  request_id: string;
+  connection_name: string;
+  host: string;
+  username: string;
+  reason: string;
+  prompt_kind: string; // password | passphrase | publickey | auth_method
+  available_methods: string[];
+  current_auth_mode: string;
+  attempt: number;
+  can_save: boolean;
+  password_id: string | null;
+}
+
+// keyboard-interactive 提示项（otp-request，camelCase）
+export interface NyaOtpItem {
+  prompt: string;
+  echo: boolean;
+}
+
+export interface NyaOtpPrompt {
+  requestId: string;
+  connectionName: string;
+  name: string | null;
+  instructions: string | null;
+  prompts: NyaOtpItem[];
+}
+
+// 传输记录条目（下载/上传历史，对齐 meatshell 传输记录面板）
+export interface TransferItem {
+  name: string;
+  size: number;
+  time: string;   // 完成时间 HH:mm
+  status: string; // 已完成 | 已取消 | 失败
+  path: string;   // 保存位置（下载=本地路径，上传=远程路径）
+  dir: string;    // 方向：下载 | 上传
+}
+
+// 命令片段（名称 + 命令内容，点击发送执行）
+export interface Snippet {
+  id: string;
+  name: string;
+  command: string;
 }

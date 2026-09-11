@@ -1,0 +1,253 @@
+// 右键菜单组件（从 Index.ets 抽出）
+// 菜单在打开瞬间位置/目标即已确定，故位置与面板底色由父组件计算后传入普通属性；
+// 所有动作走回调，实现留在父组件。
+import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_BORDER_STRONG, T_BORDER_SUBTLE, T_ACCENT,
+  T_DANGER, T_BG_PANEL, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD } from '../model/Theme';
+
+const COL_FG: string = T_TEXT_PRIMARY;
+const COL_FG_DIM: string = T_TEXT_SECONDARY;
+const COL_RED: string = T_DANGER;
+const COL_BORDER: string = T_BORDER_SUBTLE;
+const COL_PANEL: string = T_BG_PANEL;
+
+@Component
+export struct TermCtxMenu {
+  menuX: number = 0;
+  menuY: number = 0;
+  openedAt: number = 0;   // 打开时刻，用于 350ms 防误关
+  panelBg: string = '';
+  hasSelection: boolean = false; // 是否有划选（决定"复制选区"项）
+  onClose: () => void = (): void => {};
+  onPaste: () => void = (): void => {};
+  onCopy: () => void = (): void => {};
+  onSearch: () => void = (): void => {};
+  onClear: () => void = (): void => {};
+  onClearAll: () => void = (): void => {};
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      // 遮罩：点击关闭
+      Column()
+        .width('100%')
+        .height('100%')
+        .onClick((): void => {
+          // 防误关：右键/长按打开菜单后，同一次操作的合成事件 350ms 内忽略
+          if (Date.now() - this.openedAt < 350) {
+            return;
+            }
+          this.onClose();
+        })
+      Column() {
+        Row() {
+          SymbolGlyph($r('sys.symbol.text_clipboard'))
+            .fontSize(FS_SM)
+            .fontColor([T_TEXT_SECONDARY])
+            .width(24)
+          Text('粘贴')
+            .fontSize(FS_MD)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+          }
+        .width('100%')
+        .height(38)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(RADIUS_SM)
+        .onClick((): void => {
+          this.onClose();
+          this.onPaste();
+        })
+        if (this.hasSelection) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.plus_square_on_square'))
+              .fontSize(FS_SM)
+              .fontColor([T_TEXT_SECONDARY])
+              .width(24)
+            Text('复制选区')
+              .fontSize(FS_MD)
+              .fontColor(T_TEXT_PRIMARY)
+              .layoutWeight(1)
+            }
+          .width('100%')
+          .height(38)
+          .padding({ left: 10, right: 10 })
+          .borderRadius(RADIUS_SM)
+          .onClick((): void => {
+            this.onClose();
+            this.onCopy();
+          })
+          }
+        Row() {
+          SymbolGlyph($r('sys.symbol.magnifyingglass'))
+            .fontSize(FS_SM)
+            .fontColor([T_TEXT_SECONDARY])
+            .width(24)
+          Text('查找')
+            .fontSize(FS_MD)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+          }
+        .width('100%')
+        .height(38)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(RADIUS_SM)
+        .onClick((): void => {
+          this.onClose();
+          // 延迟打开：同一次点击的合成事件可能落在菜单遮罩上导致其立即关闭
+          setTimeout((): void => {
+            this.onSearch();
+          }, 150);
+        })
+        Divider().color(T_BORDER_SUBTLE).margin({ top: 3, bottom: 3 })
+        Row() {
+          SymbolGlyph($r('sys.symbol.eraser_line'))
+            .fontSize(FS_SM)
+            .fontColor([T_TEXT_SECONDARY])
+            .width(24)
+          Text('清屏')
+            .fontSize(FS_MD)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+          }
+        .width('100%')
+        .height(38)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(RADIUS_SM)
+        .onClick((): void => {
+          this.onClose();
+          this.onClear();
+        })
+        Row() {
+          SymbolGlyph($r('sys.symbol.trash'))
+            .fontSize(FS_SM)
+            .fontColor([T_TEXT_SECONDARY])
+            .width(24)
+          Text('全部清除')
+            .fontSize(FS_MD)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+          }
+        .width('100%')
+        .height(38)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(RADIUS_SM)
+        .onClick((): void => {
+          this.onClose();
+          this.onClearAll();
+        })
+      }
+      .width(130)
+      .padding(6)
+      .backgroundColor(this.panelBg)
+      .backdropBlur(24)
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .position({ x: this.menuX, y: this.menuY })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#000000E6')
+  }
+
+}
+
+@Component
+export struct TabCtxMenu {
+  menuX: number = 0;
+  menuY: number = 0;
+  openedAt: number = 0;
+  panelBg: string = '';
+  tabId: string = '';
+  onClose: () => void = (): void => {};
+  onCloseTab: (id: string) => void = (): void => {};
+  onDuplicateTab: (id: string) => void = (): void => {};
+  onCloseOthers: (id: string) => void = (): void => {};
+  onCloseRight: (id: string) => void = (): void => {};
+  onCloseAll: () => void = (): void => {};
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .onClick((): void => {
+          // 防误关：打开菜单的同一次合成点击不立即关闭
+          if (Date.now() - this.openedAt < 350) {
+            return;
+            }
+          this.onClose();
+        })
+      Column() {
+        Text('复制连接')
+          .fontSize(FS_MD)
+          .fontColor(T_TEXT_PRIMARY)
+          .width('100%')
+          .height(36)
+          .padding({ left: 12 })
+          .borderRadius(RADIUS_SM)
+          .onClick((): void => {
+            this.onDuplicateTab(this.tabId);
+            this.onClose();
+          })
+        Divider().color(T_BORDER_SUBTLE).margin({ top: 2, bottom: 2 })
+        Text('关闭')
+          .fontSize(FS_MD)
+          .fontColor(T_TEXT_PRIMARY)
+          .width('100%')
+          .height(36)
+          .padding({ left: 12 })
+          .borderRadius(RADIUS_SM)
+          .onClick((): void => {
+            const id = this.tabId;
+            this.onClose();
+            this.onCloseTab(id);
+          })
+        Text('关闭其他')
+          .fontSize(FS_MD)
+          .fontColor(T_TEXT_PRIMARY)
+          .width('100%')
+          .height(36)
+          .padding({ left: 12 })
+          .borderRadius(RADIUS_SM)
+          .onClick((): void => {
+            const id = this.tabId;
+            this.onClose();
+            this.onCloseOthers(id);
+          })
+        Text('关闭右侧标签')
+          .fontSize(FS_MD)
+          .fontColor(T_TEXT_PRIMARY)
+          .width('100%')
+          .height(36)
+          .padding({ left: 12 })
+          .borderRadius(RADIUS_SM)
+          .onClick((): void => {
+            const id = this.tabId;
+            this.onClose();
+            this.onCloseRight(id);
+          })
+        Divider().color(T_BORDER_SUBTLE).margin({ top: 2, bottom: 2 })
+        Text('关闭全部')
+          .fontSize(FS_MD)
+          .fontColor(T_DANGER)
+          .width('100%')
+          .height(36)
+          .padding({ left: 12 })
+          .borderRadius(RADIUS_SM)
+          .onClick((): void => {
+            this.onClose();
+            this.onCloseAll();
+          })
+      }
+      .width(180)
+      .padding(6)
+      .backgroundColor(T_BG_PANEL)
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      // 跟随触发点弹出（右键=鼠标位置；长按=居中回退）
+      .position({ x: this.menuX, y: this.menuY })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#00000001')
+  }
+}

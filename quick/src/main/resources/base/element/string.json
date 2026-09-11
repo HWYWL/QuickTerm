@@ -11,6 +11,10 @@
     {
       "name": "QuickAbility_label",
       "value": "QuickShell"
+    },
+    {
+      "name": "READ_PASTEBOARD_reason",
+      "value": "远程桌面需要复制粘贴内容到远端连接的主机上。"
     }
   ]
 }

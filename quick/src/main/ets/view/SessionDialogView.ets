@@ -4,7 +4,10 @@
 import { Session, TunnelRule } from '../model/Session';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
-import { T_BG_ROOT, T_BG_PANEL, T_BG_ELEVATED, T_BORDER_SUBTLE, T_BORDER_STRONG,
+import { util } from '@kit.ArkTS';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import testNapi from 'libquick.so';
+import { T_BG_PANEL, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DANGER,
   FS_XS, FS_SM, FS_MD, FS_LG, RADIUS_SM, RADIUS_LG } from '../model/Theme';
 
@@ -17,6 +20,7 @@ export struct SessionDialogView {
   onTest: (s: Session) => Promise<string> = (_s: Session): Promise<string> => Promise.resolve('');
   onCancel: () => void = () => {};
 
+  @State proto: string = 'ssh'; // 'ssh' | 'telnet' | 'serial' | 'rdp' | 'vnc'
   @State name: string = '';
   @State group: string = '';
   @State note: string = '';
@@ -40,6 +44,32 @@ export struct SessionDialogView {
   @State tunnels: TunnelRule[] = [];
   @State charsetOpen: boolean = false;
   @State jumpOpen: boolean = false;
+  // ── 串口参数（proto === 'serial'）──
+  @State portPath: string = '';
+  @State baudRate: string = '115200';
+  @State dataBits: string = '8';
+  @State stopBits: string = '1';
+  @State parity: string = 'none';
+  @State flowControl: string = 'none';
+  @State serialPorts: string[] = [];
+  @State portOpen: boolean = false;
+  @State parityOpen: boolean = false;
+  @State flowOpen: boolean = false;
+  // ── RDP 参数（proto === 'rdp'）──
+  @State domain: string = '';
+  // 分辨率已移除手动设置：RDP 始终跟随屏幕/窗口自适应（满屏无黑边）
+  @State rdpColorDepth: string = '32';
+  @State showDisplaySettings: boolean = false;
+  // ── VNC 参数（proto === 'vnc'）──
+  @State vncTls: boolean = false;               // 启用 TLS 传输加密
+  @State vncSecurityPolicy: string = 'trusted_network'; // secure_only | trusted_network | allow_plaintext
+  @State vncViewOnly: boolean = false;          // 只读模式：本机输入不下发
+  @State vncClipboardEnabled: boolean = true;   // 剪贴板同步
+  @State vncPreferredEncoding: string = 'auto'; // 首选编码
+  @State vncColorDepth: string = 'auto';        // 色深偏好
+  @State vncFrameRateLimit: string = '30';      // 帧率上限，0 = 不限
+  @State vncCertFingerprint: string = '';       // 已固定的服务器证书指纹（SHA-256）
+  @State showVncSettings: boolean = false;
   isEditing: boolean = false;
   // 弹窗面板/标题栏的最终半透明色（跟随壁纸主色与弹窗透明度设置；由 Index 的 syncWallpaperTint 写入 AppStorage）
   @StorageProp('dialogPanelBlur') dialogPanel: string = T_BG_PANEL;
@@ -53,12 +83,17 @@ export struct SessionDialogView {
     this.isEditing = this.editing !== null;
     const s = this.editing;
     if (s) {
+      this.proto = s.proto || 'ssh';
       this.name = s.name;
       this.group = s.group;
       this.note = s.note;
       this.host = s.host;
       this.port = s.port;
       this.user = s.user;
+      // RDP 会话默认用户名兜底：历史会话可能存的是 root，统一为 Administrator
+      if (this.proto === 'rdp' && (this.user.trim() === '' || this.user === 'root')) {
+        this.user = 'Administrator';
+      }
       this.auth = s.auth;
       // 编辑时密码留空表示保持原密码（照搬桌面版占位符语义）
       this.password = '';
@@ -73,12 +108,71 @@ export struct SessionDialogView {
         return { kind: t.kind, name: t.name, localHost: t.localHost,
           listenPort: t.listenPort, targetHost: t.targetHost, targetPort: t.targetPort };
       });
+      this.portPath = s.portPath;
+      this.baudRate = s.baudRate > 0 ? String(s.baudRate) : '115200';
+      this.dataBits = s.dataBits > 0 ? String(s.dataBits) : '8';
+      this.stopBits = s.stopBits > 0 ? String(s.stopBits) : '1';
+      this.parity = s.parity.length > 0 ? s.parity : 'none';
+      this.flowControl = s.flowControl.length > 0 ? s.flowControl : 'none';
+      this.domain = s.domain;
+      this.rdpColorDepth = s.rdpColorDepth > 0 ? String(s.rdpColorDepth) : '32';
+      this.vncTls = s.vncTls;
+      this.vncSecurityPolicy = s.vncSecurityPolicy.length > 0 ? s.vncSecurityPolicy : 'trusted_network';
+      this.vncViewOnly = s.vncViewOnly;
+      this.vncClipboardEnabled = s.vncClipboardEnabled;
+      this.vncPreferredEncoding = s.vncPreferredEncoding.length > 0 ? s.vncPreferredEncoding : 'auto';
+      this.vncColorDepth = s.vncColorDepth.length > 0 ? s.vncColorDepth : 'auto';
+      this.vncFrameRateLimit = s.vncFrameRateLimit >= 0 ? String(s.vncFrameRateLimit) : '30';
+      this.vncCertFingerprint = s.vncCertFingerprint;
+      hilog.info(0x0000, 'QTVncDlg',
+        'aboutToAppear load id=%{public}s tls=%{public}s viewOnly=%{public}s clip=%{public}s enc=%{public}s depth=%{public}s fps=%{public}s pol=%{public}s',
+        s.id, String(this.vncTls), String(this.vncViewOnly), String(this.vncClipboardEnabled),
+        this.vncPreferredEncoding, this.vncColorDepth, this.vncFrameRateLimit, this.vncSecurityPolicy);
     }
+    this.loadSerialPorts();
+  }
+
+  // 枚举本机串口设备（nyaListSerialPorts 返回 JSON 数组字符串）
+  loadSerialPorts(): void {
+    try {
+      const raw = testNapi.nyaListSerialPorts();
+      const arr = JSON.parse(raw) as string[];
+      this.serialPorts = Array.isArray(arr) ? arr : [];
+    } catch (_e) {
+      this.serialPorts = [];
+    }
+  }
+
+  parityLabel(p: string): string {
+    if (p === 'odd') {
+      return '奇校验 (Odd)';
+    }
+    if (p === 'even') {
+      return '偶校验 (Even)';
+    }
+    if (p === 'mark') {
+      return '标记 (Mark)';
+    }
+    if (p === 'space') {
+      return '空格 (Space)';
+    }
+    return '无 (None)';
+  }
+
+  flowLabel(f: string): string {
+    if (f === 'hardware') {
+      return '硬件流控 (RTS/CTS)';
+    }
+    if (f === 'software') {
+      return '软件流控 (XON/XOFF)';
+    }
+    return '无 (None)';
   }
 
   buildSession(): Session {
     const s = new Session();
     s.id = this.isEditing && this.editing ? this.editing.id : Session.newId();
+    s.proto = this.proto;
     s.name = this.name.trim();
     if (s.name === '') {
       s.name = this.user + '@' + this.host;
@@ -105,11 +199,176 @@ export struct SessionDialogView {
     s.jumpSessionId = this.jumpSessionId;
     s.disableShellIntegration = this.disableShellIntegration;
     s.tunnels = this.tunnels;
+    s.portPath = this.portPath.trim();
+    s.baudRate = parseInt(this.baudRate) || 115200;
+    s.dataBits = parseInt(this.dataBits) || 8;
+    s.stopBits = parseInt(this.stopBits) || 1;
+    s.parity = this.parity;
+    s.flowControl = this.flowControl;
+    s.domain = this.domain.trim();
+    // 分辨率不再提供手动设置：固定为 0 = 跟随屏幕/窗口满屏自适应（无黑边）
+    s.rdpWidth = 0;
+    s.rdpHeight = 0;
+    s.rdpColorDepth = parseInt(this.rdpColorDepth) || 32;
+    // ── VNC 参数 ──
+    s.vncTls = this.vncTls;
+    s.vncSecurityPolicy = this.vncSecurityPolicy;
+    s.vncViewOnly = this.vncViewOnly;
+    s.vncClipboardEnabled = this.vncClipboardEnabled;
+    s.vncPreferredEncoding = this.vncPreferredEncoding;
+    s.vncColorDepth = this.vncColorDepth;
+    const fr = parseInt(this.vncFrameRateLimit);
+    s.vncFrameRateLimit = isNaN(fr) ? 30 : Math.max(0, fr);
+    s.vncCertFingerprint = this.vncCertFingerprint.trim();
+    hilog.info(0x0000, 'QTVncDlg',
+      'buildSession id=%{public}s tls=%{public}s viewOnly=%{public}s clip=%{public}s enc=%{public}s depth=%{public}s fps=%{public}d pol=%{public}s',
+      s.id, String(s.vncTls), String(s.vncViewOnly), String(s.vncClipboardEnabled),
+      s.vncPreferredEncoding, s.vncColorDepth, s.vncFrameRateLimit, s.vncSecurityPolicy);
     return s;
   }
 
+  // VNC 连接选项摘要（安全策略 / TLS / 编码 / 色深 / 帧率）
+  private vncSettingsSummary(): string {
+    const sec = this.vncPolicyLabel(this.vncSecurityPolicy);
+    const tls = this.vncTls ? 'TLS 开' : 'TLS 关';
+    const enc = this.vncPreferredEncoding === 'auto' ? '自动编码' : this.vncPreferredEncoding.toUpperCase();
+    const fps = this.vncFrameRateLimit === '0' ? '不限帧率' : this.vncFrameRateLimit + ' fps';
+    return sec + ' · ' + tls + ' · ' + enc + ' · ' + fps;
+  }
+
+  // 安全策略显示名
+  private vncPolicyLabel(p: string): string {
+    if (p === 'secure_only') {
+      return '强制 TLS';
+    }
+    if (p === 'allow_plaintext') {
+      return '允许明文';
+    }
+    return '可信网络';
+  }
+
+  // 安全策略说明文案
+  private vncSecurityPolicyHint(): string {
+    if (this.vncSecurityPolicy === 'secure_only') {
+      return '仅允许加密连接：普通 VNC 服务器（5900 明文）会直接失败，需服务器本身支持 TLS。';
+    }
+    if (this.vncSecurityPolicy === 'allow_plaintext') {
+      return '始终允许明文，仅在完全可信的网络中使用。';
+    }
+    return '可信网络下允许明文（推荐）：服务器支持 TLS 时优先加密，否则回退明文。';
+  }
+
+  // RDP 显示摘要（分辨率恒为跟随屏幕，仅展示色深）
+  private rdpResSummary(): string {
+    return '跟随屏幕 · ' + this.rdpColorDepth + ' 位色深';
+  }
+
+  switchProto(p: string): void {
+    this.proto = p;
+    // 用户名默认值随协议切换（仅替换未修改的默认值：SSH/Telnet=root，RDP=Administrator）
+    if (p === 'rdp') {
+      if (this.user === 'root' || this.user.trim() === '') {
+        this.user = 'Administrator';
+      }
+    } else if (p === 'ssh' || p === 'telnet') {
+      if (this.user === 'Administrator') {
+        this.user = 'root';
+      }
+    }
+    if (p === 'ssh') {
+      this.port = '22';
+    } else if (p === 'telnet') {
+      this.port = '23';
+    } else if (p === 'rdp') {
+      this.port = '3389';
+    } else if (p === 'vnc') {
+      this.port = '5900';
+    } else if (p === 'serial') {
+      this.port = '';
+      // 自动识别本机串口：有设备则默认选中第一个，否则留空由用户下拉/手动输入
+      if (this.portPath.trim() === '' && this.serialPorts.length > 0) {
+        this.portPath = this.serialPorts[0];
+      }
+    } else {
+      this.port = '';
+    }
+  }
+
+  // 连接方式切换标签（SSH / Telnet / 串口 / RDP / VNC）
+  @Builder
+  protoTabs() {
+    Row({ space: 6 }) {
+      Text('SSH')
+        .fontSize(FS_SM)
+        .fontColor(this.proto === 'ssh' ? Color.White : T_TEXT_PRIMARY)
+        .textAlign(TextAlign.Center)
+        .layoutWeight(1)
+        .height(30)
+        .borderRadius(RADIUS_SM)
+        .backgroundColor(this.proto === 'ssh' ? T_ACCENT : Color.Transparent)
+        .border({ width: 1, color: this.proto === 'ssh' ? T_ACCENT : T_BORDER_SUBTLE })
+        .onClick((): void => {
+          this.switchProto('ssh');
+        })
+      Text('Telnet')
+        .fontSize(FS_SM)
+        .fontColor(this.proto === 'telnet' ? Color.White : T_TEXT_PRIMARY)
+        .textAlign(TextAlign.Center)
+        .layoutWeight(1)
+        .height(30)
+        .borderRadius(RADIUS_SM)
+        .backgroundColor(this.proto === 'telnet' ? T_ACCENT : Color.Transparent)
+        .border({ width: 1, color: this.proto === 'telnet' ? T_ACCENT : T_BORDER_SUBTLE })
+        .onClick((): void => {
+          this.switchProto('telnet');
+        })
+      Text('串口')
+        .fontSize(FS_SM)
+        .fontColor(this.proto === 'serial' ? Color.White : T_TEXT_PRIMARY)
+        .textAlign(TextAlign.Center)
+        .layoutWeight(1)
+        .height(30)
+        .borderRadius(RADIUS_SM)
+        .backgroundColor(this.proto === 'serial' ? T_ACCENT : Color.Transparent)
+        .border({ width: 1, color: this.proto === 'serial' ? T_ACCENT : T_BORDER_SUBTLE })
+        .onClick((): void => {
+          this.switchProto('serial');
+        })
+      Text('RDP')
+        .fontSize(FS_SM)
+        .fontColor(this.proto === 'rdp' ? Color.White : T_TEXT_PRIMARY)
+        .textAlign(TextAlign.Center)
+        .layoutWeight(1)
+        .height(30)
+        .borderRadius(RADIUS_SM)
+        .backgroundColor(this.proto === 'rdp' ? T_ACCENT : Color.Transparent)
+        .border({ width: 1, color: this.proto === 'rdp' ? T_ACCENT : T_BORDER_SUBTLE })
+        .onClick((): void => {
+          this.switchProto('rdp');
+        })
+      Text('VNC')
+        .fontSize(FS_SM)
+        .fontColor(this.proto === 'vnc' ? Color.White : T_TEXT_PRIMARY)
+        .textAlign(TextAlign.Center)
+        .layoutWeight(1)
+        .height(30)
+        .borderRadius(RADIUS_SM)
+        .backgroundColor(this.proto === 'vnc' ? T_ACCENT : Color.Transparent)
+        .border({ width: 1, color: this.proto === 'vnc' ? T_ACCENT : T_BORDER_SUBTLE })
+        .onClick((): void => {
+          this.switchProto('vnc');
+        })
+    }
+    .width('100%')
+  }
+
   doSubmit(): void {
-    if (this.host.trim() === '') {
+    if (this.proto === 'serial') {
+      if (this.portPath.trim() === '') {
+        this.hostMissing = true;
+        return;
+      }
+    } else if (this.host.trim() === '') {
       this.hostMissing = true;
       return;
     }
@@ -117,7 +376,12 @@ export struct SessionDialogView {
   }
 
   doTest(): void {
-    if (this.host.trim() === '') {
+    if (this.proto === 'serial') {
+      if (this.portPath.trim() === '') {
+        this.hostMissing = true;
+        return;
+      }
+    } else if (this.host.trim() === '') {
       this.hostMissing = true;
       return;
     }
@@ -188,7 +452,7 @@ export struct SessionDialogView {
       .margin({ top: 4 })
       .borderRadius(RADIUS_SM)
       .border({ width: 1, color: T_BORDER_STRONG })
-      .backgroundColor(T_BG_ELEVATED)
+      .backgroundColor(Color.Transparent)
       .padding({ left: 10, right: 4 })
 
       if (this.groupsOpen) {
@@ -219,8 +483,8 @@ export struct SessionDialogView {
     .alignItems(HorizontalAlign.Start)
   }
 
-  // 私钥路径文件选择：从系统文件选择器选私钥，复制到应用沙箱后填入路径
-  // （Rust 侧可直接读沙箱路径；选择器返回的是 uri，不是真实路径）
+  // 私钥文件选择：从系统文件选择器选私钥，加密后存入应用沙箱（.enc 后缀），
+  // 明文私钥不落盘（连接时解密为内存内容经 keyData 传给 Rust）
   async browseKeyFile(): Promise<void> {
     let srcUri = '';
     try {
@@ -232,15 +496,23 @@ export struct SessionDialogView {
         return; // 用户取消
       }
       srcUri = uris[0];
+      const src = fs.openSync(srcUri, fs.OpenMode.READ_ONLY);
+      const stat = fs.statSync(src.fd);
+      const buf = new ArrayBuffer(stat.size);
+      fs.readSync(src.fd, buf);
+      fs.closeSync(src.fd);
+      const plain = util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(buf));
+      const cipher = testNapi.credentialEncrypt(plain);
+      if (!cipher) {
+        return; // 加密失败（凭据密钥未就绪），静默返回，保留手输路径能力
+      }
       const keyDir = ctx.filesDir + '/keys';
       if (!fs.accessSync(keyDir)) {
         fs.mkdirSync(keyDir, true);
       }
-      const destPath = keyDir + '/id_key_' + Date.now();
-      const src = fs.openSync(srcUri, fs.OpenMode.READ_ONLY);
+      const destPath = keyDir + '/id_key_' + Date.now() + '.enc';
       const dst = fs.openSync(destPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
-      fs.copyFileSync(src.fd, dst.fd);
-      fs.closeSync(src.fd);
+      fs.writeSync(dst.fd, cipher);
       fs.closeSync(dst.fd);
       this.keyPath = destPath;
     } catch (e) {
@@ -302,7 +574,7 @@ export struct SessionDialogView {
       .width('100%')
       .height(34)
       .padding({ left: 10, right: 10 })
-      .backgroundColor(T_BG_ELEVATED)
+      .backgroundColor(Color.Transparent)
       .borderRadius(RADIUS_SM)
       .border({ width: 1, color: T_BORDER_SUBTLE })
       .alignItems(VerticalAlign.Center)
@@ -376,7 +648,7 @@ export struct SessionDialogView {
               .layoutWeight(1)
               .height(30)
               .borderRadius(RADIUS_SM)
-              .backgroundColor(this.proxyType === '' ? T_ACCENT : T_BG_ROOT)
+              .backgroundColor(this.proxyType === '' ? T_ACCENT : Color.Transparent)
               .border({ width: 1, color: this.proxyType === '' ? T_ACCENT : T_BORDER_SUBTLE })
               .onClick((): void => {
                 this.proxyType = '';
@@ -388,7 +660,7 @@ export struct SessionDialogView {
               .layoutWeight(1)
               .height(30)
               .borderRadius(RADIUS_SM)
-              .backgroundColor(this.proxyType === 'socks5' ? T_ACCENT : T_BG_ROOT)
+              .backgroundColor(this.proxyType === 'socks5' ? T_ACCENT : Color.Transparent)
               .border({ width: 1, color: this.proxyType === 'socks5' ? T_ACCENT : T_BORDER_SUBTLE })
               .onClick((): void => {
                 this.proxyType = 'socks5';
@@ -400,7 +672,7 @@ export struct SessionDialogView {
               .layoutWeight(1)
               .height(30)
               .borderRadius(RADIUS_SM)
-              .backgroundColor(this.proxyType === 'http' ? T_ACCENT : T_BG_ROOT)
+              .backgroundColor(this.proxyType === 'http' ? T_ACCENT : Color.Transparent)
               .border({ width: 1, color: this.proxyType === 'http' ? T_ACCENT : T_BORDER_SUBTLE })
               .onClick((): void => {
                 this.proxyType = 'http';
@@ -519,7 +791,7 @@ export struct SessionDialogView {
             .width(18)
             .height(18)
             .borderRadius(3)
-            .backgroundColor(this.disableShellIntegration ? T_ACCENT : T_BG_ROOT)
+            .backgroundColor(this.disableShellIntegration ? T_ACCENT : Color.Transparent)
             .border({ width: 1, color: this.disableShellIntegration ? T_ACCENT : T_BORDER_STRONG })
             .alignItems(VerticalAlign.Center)
             .justifyContent(FlexAlign.Center)
@@ -552,7 +824,7 @@ export struct SessionDialogView {
                   .layoutWeight(1)
                   .height(28)
                   .borderRadius(RADIUS_SM)
-                  .backgroundColor(t.kind === 'L' ? T_ACCENT : T_BG_ROOT)
+                  .backgroundColor(t.kind === 'L' ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: t.kind === 'L' ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
                     t.kind = 'L';
@@ -565,7 +837,7 @@ export struct SessionDialogView {
                   .layoutWeight(1)
                   .height(28)
                   .borderRadius(RADIUS_SM)
-                  .backgroundColor(t.kind === 'R' ? T_ACCENT : T_BG_ROOT)
+                  .backgroundColor(t.kind === 'R' ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: t.kind === 'R' ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
                     t.kind = 'R';
@@ -578,7 +850,7 @@ export struct SessionDialogView {
                   .layoutWeight(1)
                   .height(28)
                   .borderRadius(RADIUS_SM)
-                  .backgroundColor(t.kind === 'D' ? T_ACCENT : T_BG_ROOT)
+                  .backgroundColor(t.kind === 'D' ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: t.kind === 'D' ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
                     t.kind = 'D';
@@ -657,7 +929,7 @@ export struct SessionDialogView {
             .width('100%')
             .padding(10)
             .borderRadius(RADIUS_SM)
-            .backgroundColor(T_BG_ROOT)
+            .backgroundColor(Color.Transparent)
             .border({ width: 1, color: T_BORDER_SUBTLE })
           }, (t: TunnelRule, i: number): string => i + '|' + t.kind)
           Row() {
@@ -680,6 +952,451 @@ export struct SessionDialogView {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
+  }
+
+  // ── RDP 显示设置入口（会话弹窗内一行摘要，点击打开子对话框）──
+  @Builder
+  displaySettingsEntry() {
+    Column() {
+      Text('显示设置')
+        .fontSize(FS_SM)
+        .fontColor(T_TEXT_SECONDARY)
+        .width('100%')
+      Row() {
+        Text(this.rdpResSummary())
+          .fontSize(FS_MD)
+          .fontColor(T_TEXT_PRIMARY)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(FS_XS)
+          .fontColor([T_TEXT_SECONDARY])
+          .width(30)
+          .height(30)
+      }
+      .width('100%')
+      .height(34)
+      .margin({ top: 4 })
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .backgroundColor('#33FFFFFF')
+      .padding({ left: 10, right: 4 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        this.showDisplaySettings = true;
+      })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  // ── RDP 显示设置子对话框：色深（分辨率固定跟随屏幕自适应）──
+  @Builder
+  displaySettingsDialog() {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#00000080')
+        .onClick((): void => {
+          this.showDisplaySettings = false;
+        })
+      Column() {
+        Row() {
+          Text('显示设置')
+            .fontSize(FS_MD)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(16)
+            .fontColor([T_TEXT_SECONDARY])
+            .width(30)
+            .height(30)
+            .onClick((): void => {
+              this.showDisplaySettings = false;
+            })
+        }
+        .width('100%')
+        .height(44)
+        .padding({ left: 16, right: 8 })
+        .backgroundColor(this.dialogHeader)
+        .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
+
+        Column({ space: 12 }) {
+          // 色深（分辨率固定跟随屏幕自适应，无手动设置）
+          Column() {
+            Text('颜色深度')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_SECONDARY)
+              .width('100%')
+            Row({ space: 6 }) {
+              ForEach(['16', '24', '32'], (d: string) => {
+                Text(d + ' 位')
+                  .fontSize(FS_SM)
+                  .fontColor(this.rdpColorDepth === d ? Color.White : T_TEXT_PRIMARY)
+                  .textAlign(TextAlign.Center)
+                  .layoutWeight(1)
+                  .height(30)
+                  .borderRadius(RADIUS_SM)
+                  .backgroundColor(this.rdpColorDepth === d ? T_ACCENT : Color.Transparent)
+                  .border({ width: 1, color: this.rdpColorDepth === d ? T_ACCENT : T_BORDER_SUBTLE })
+                  .onClick((): void => {
+                    this.rdpColorDepth = d;
+                  })
+              }, (d: string): string => 'depth#' + d)
+            }
+            .width('100%')
+            .margin({ top: 4 })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .padding(16)
+        .alignItems(HorizontalAlign.Start)
+
+        Row({ space: 8 }) {
+          Button('取消')
+            .layoutWeight(1)
+            .height(34)
+            .fontSize(FS_MD)
+            .backgroundColor('#33FFFFFF')
+            .fontColor(T_TEXT_PRIMARY)
+            .onClick((): void => {
+              this.showDisplaySettings = false;
+            })
+          Button('确定')
+            .layoutWeight(1)
+            .height(34)
+            .fontSize(FS_MD)
+            .backgroundColor(T_ACCENT)
+            .fontColor(Color.White)
+            .onClick((): void => {
+              this.showDisplaySettings = false;
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 16 })
+      }
+      .width('80%')
+      .constraintSize({ maxWidth: 420 })
+      .backgroundColor(this.dialogPanel)
+      .backdropBlur(24)
+      .borderRadius(RADIUS_LG)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .clip(true)
+      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 200, curve: Curve.Friction }))
+    }
+    .width('100%')
+    .height('100%')
+    .alignContent(Alignment.Center)
+  }
+
+  // ── VNC 连接选项入口（会话弹窗内一行摘要，点击打开子对话框）──
+  @Builder
+  vncSettingsEntry() {
+    Column() {
+      Text('连接选项')
+        .fontSize(FS_SM)
+        .fontColor(T_TEXT_SECONDARY)
+        .width('100%')
+      Row() {
+        Text(this.vncSettingsSummary())
+          .fontSize(FS_MD)
+          .fontColor(T_TEXT_PRIMARY)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(FS_XS)
+          .fontColor([T_TEXT_SECONDARY])
+          .width(30)
+          .height(30)
+      }
+      .width('100%')
+      .height(34)
+      .margin({ top: 4 })
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .backgroundColor('#33FFFFFF')
+      .padding({ left: 10, right: 4 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        hilog.info(0x0000, 'QTVncDlg', 'entry open, summary=%{public}s', this.vncSettingsSummary());
+        this.showVncSettings = true;
+      })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  // ── VNC 连接选项子对话框：编码 / 色深 / 帧率 + 只读 / 剪贴板 / TLS ──
+  @Builder
+  vncSettingsDialog() {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#00000080')
+        .onClick((): void => {
+          this.showVncSettings = false;
+        })
+      Column() {
+        Row() {
+          Text('连接选项')
+            .fontSize(FS_MD)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(16)
+            .fontColor([T_TEXT_SECONDARY])
+            .width(30)
+            .height(30)
+            .onClick((): void => {
+              this.showVncSettings = false;
+            })
+        }
+        .width('100%')
+        .height(44)
+        .padding({ left: 16, right: 8 })
+        .backgroundColor(this.dialogHeader)
+        .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
+
+        Column({ space: 12 }) {
+          // 安全策略：决定明文是否被允许（secure_only 会在未启用 TLS 时直接拒绝连接）
+          Column() {
+            Text('安全策略')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_SECONDARY)
+              .width('100%')
+            Row({ space: 6 }) {
+              ForEach(['trusted_network', 'allow_plaintext', 'secure_only'], (p: string) => {
+                Text(this.vncPolicyLabel(p))
+                  .fontSize(FS_SM)
+                  .fontColor(this.vncSecurityPolicy === p ? Color.White : T_TEXT_PRIMARY)
+                  .textAlign(TextAlign.Center)
+                  .layoutWeight(1)
+                  .height(30)
+                  .borderRadius(RADIUS_SM)
+                  .backgroundColor(this.vncSecurityPolicy === p ? T_ACCENT : Color.Transparent)
+                  .border({ width: 1, color: this.vncSecurityPolicy === p ? T_ACCENT : T_BORDER_SUBTLE })
+                  .onClick((): void => {
+                    hilog.info(0x0000, 'QTVncDlg', 'policy pick=%{public}s', p);
+                    this.vncSecurityPolicy = p;
+                  })
+              }, (p: string): string => 'vpol#' + p)
+            }
+            .width('100%')
+            .margin({ top: 4 })
+            Text(this.vncSecurityPolicyHint())
+              .fontSize(FS_XS)
+              .fontColor(T_TEXT_MUTED)
+              .width('100%')
+              .margin({ top: 4 })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+
+          // 首选编码（auto = 交给原生按服务器能力协商）
+          Column() {
+            Text('首选编码')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_SECONDARY)
+              .width('100%')
+            Row({ space: 6 }) {
+              ForEach(['auto', 'zrle', 'hextile', 'raw', 'copyrect'], (e: string) => {
+                Text(e === 'auto' ? '自动' : e.toUpperCase())
+                  .fontSize(FS_SM)
+                  .fontColor(this.vncPreferredEncoding === e ? Color.White : T_TEXT_PRIMARY)
+                  .textAlign(TextAlign.Center)
+                  .layoutWeight(1)
+                  .height(30)
+                  .borderRadius(RADIUS_SM)
+                  .backgroundColor(this.vncPreferredEncoding === e ? T_ACCENT : Color.Transparent)
+                  .border({ width: 1, color: this.vncPreferredEncoding === e ? T_ACCENT : T_BORDER_SUBTLE })
+                  .onClick((): void => {
+                    hilog.info(0x0000, 'QTVncDlg', 'encoding pick=%{public}s', e);
+                    this.vncPreferredEncoding = e;
+                  })
+              }, (e: string): string => 'enc#' + e)
+            }
+            .width('100%')
+            .margin({ top: 4 })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+
+          // 色深偏好
+          Column() {
+            Text('色深偏好')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_SECONDARY)
+              .width('100%')
+            Row({ space: 6 }) {
+              ForEach(['auto', '24', '16', '8'], (d: string) => {
+                Text(d === 'auto' ? '自动' : d + ' 位')
+                  .fontSize(FS_SM)
+                  .fontColor(this.vncColorDepth === d ? Color.White : T_TEXT_PRIMARY)
+                  .textAlign(TextAlign.Center)
+                  .layoutWeight(1)
+                  .height(30)
+                  .borderRadius(RADIUS_SM)
+                  .backgroundColor(this.vncColorDepth === d ? T_ACCENT : Color.Transparent)
+                  .border({ width: 1, color: this.vncColorDepth === d ? T_ACCENT : T_BORDER_SUBTLE })
+                  .onClick((): void => {
+                    hilog.info(0x0000, 'QTVncDlg', 'depth pick=%{public}s', d);
+                    this.vncColorDepth = d;
+                  })
+              }, (d: string): string => 'vdepth#' + d)
+            }
+            .width('100%')
+            .margin({ top: 4 })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+
+          // 帧率上限（0 = 不限）
+          Column() {
+            Text('帧率上限（0 = 不限）')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_SECONDARY)
+              .width('100%')
+            TextInput({ text: this.vncFrameRateLimit, placeholder: '30' })
+              .type(InputType.Number)
+              .width('100%')
+              .height(34)
+              .margin({ top: 4 })
+              .borderRadius(RADIUS_SM)
+              .backgroundColor('#33FFFFFF')
+              .fontColor(T_TEXT_PRIMARY)
+              .placeholderColor(T_TEXT_MUTED)
+              .onChange((v: string): void => {
+                this.vncFrameRateLimit = v;
+              })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+
+          // 只读模式
+          Row() {
+            Text('只读模式（本机输入不下发）')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_SECONDARY)
+              .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.vncViewOnly })
+              .selectedColor(T_ACCENT)
+              .onChange((on: boolean): void => {
+                this.vncViewOnly = on;
+              })
+          }
+          .width('100%')
+
+          // 剪贴板同步
+          Row() {
+            Text('剪贴板同步')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_SECONDARY)
+              .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.vncClipboardEnabled })
+              .selectedColor(T_ACCENT)
+              .onChange((on: boolean): void => {
+                hilog.info(0x0000, 'QTVncDlg', 'clipboard toggle=%{public}s', String(on));
+                this.vncClipboardEnabled = on;
+              })
+          }
+          .width('100%')
+
+          // TLS 加密
+          Row() {
+            Text('TLS 加密（传输层）')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_SECONDARY)
+              .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.vncTls })
+              .selectedColor(T_ACCENT)
+              .onChange((on: boolean): void => {
+                hilog.info(0x0000, 'QTVncDlg', 'tls toggle=%{public}s', String(on));
+                this.vncTls = on;
+              })
+          }
+          .width('100%')
+
+          // 已固定的服务器证书指纹（可选，留空则首次连接时确认）
+          Column() {
+            Text('证书指纹 SHA-256（可选）')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_SECONDARY)
+              .width('100%')
+            TextInput({ text: this.vncCertFingerprint, placeholder: '留空则首次连接时弹窗确认' })
+              .width('100%')
+              .height(34)
+              .margin({ top: 4 })
+              .borderRadius(RADIUS_SM)
+              .backgroundColor('#33FFFFFF')
+              .fontColor(T_TEXT_PRIMARY)
+              .placeholderColor(T_TEXT_MUTED)
+              .onChange((v: string): void => {
+                this.vncCertFingerprint = v;
+              })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+
+          Text('未填写指纹时，首次连接会展示服务器证书供确认；确认后即按本次结果连接。')
+            .fontSize(FS_XS)
+            .fontColor(T_TEXT_MUTED)
+            .width('100%')
+        }
+        .width('100%')
+        .padding(16)
+        .alignItems(HorizontalAlign.Start)
+
+        Row({ space: 8 }) {
+          Button('取消')
+            .layoutWeight(1)
+            .height(34)
+            .fontSize(FS_MD)
+            .backgroundColor('#33FFFFFF')
+            .fontColor(T_TEXT_PRIMARY)
+            .onClick((): void => {
+              this.showVncSettings = false;
+            })
+          Button('确定')
+            .layoutWeight(1)
+            .height(34)
+            .fontSize(FS_MD)
+            .backgroundColor(T_ACCENT)
+            .fontColor(Color.White)
+            .onClick((): void => {
+              hilog.info(0x0000, 'QTVncDlg',
+                'confirm tls=%{public}s viewOnly=%{public}s clip=%{public}s enc=%{public}s depth=%{public}s fps=%{public}s pol=%{public}s',
+                String(this.vncTls), String(this.vncViewOnly), String(this.vncClipboardEnabled),
+                this.vncPreferredEncoding, this.vncColorDepth, this.vncFrameRateLimit, this.vncSecurityPolicy);
+              this.showVncSettings = false;
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 16 })
+      }
+      .width('80%')
+      .constraintSize({ maxWidth: 420 })
+      .backgroundColor(this.dialogPanel)
+      .backdropBlur(24)
+      .borderRadius(RADIUS_LG)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .clip(true)
+      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 200, curve: Curve.Friction }))
+    }
+    .width('100%')
+    .height('100%')
+    .alignContent(Alignment.Center)
   }
 
   build() {
@@ -727,6 +1444,8 @@ export struct SessionDialogView {
 
         Scroll() {
           Column({ space: 12 }) {
+            // 连接方式切换（SSH / Telnet / 串口 / RDP / VNC）
+            this.protoTabs()
             this.labeledInput('名称', '例如：production web-01', this.name,
               (v: string): void => {
                 this.name = v;
@@ -737,63 +1456,160 @@ export struct SessionDialogView {
                 this.note = v;
               }, false)
 
-            // 主机 + 端口
-            Row({ space: 10 }) {
+            // 主机 + 端口（串口时改为设备路径输入）
+            if (this.proto === 'serial') {
+              // 串口设备：自动识别本机串口，下拉选择；未检测到时提供手动输入兜底
               Column() {
-                Text('主机 / IP')
+                Text('串口设备')
                   .fontSize(FS_SM)
                   .fontColor(T_TEXT_SECONDARY)
                   .width('100%')
-                TextInput({ text: this.host, placeholder: '192.168.1.10' })
+                Column() {
+                  Row() {
+                    Text(this.portPath === '' ? '选择串口设备' : this.portPath)
+                      .fontSize(FS_MD)
+                      .fontColor(this.portPath === '' ? T_TEXT_MUTED : T_TEXT_PRIMARY)
+                      .layoutWeight(1)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    SymbolGlyph($r('sys.symbol.chevron_down'))
+                      .fontSize(FS_XS)
+                      .fontColor([T_TEXT_SECONDARY])
+                      .width(30)
+                      .height(30)
+                      .onClick((): void => {
+                        this.portOpen = !this.portOpen;
+                        this.parityOpen = false;
+                        this.flowOpen = false;
+                      })
+                  }
                   .width('100%')
                   .height(34)
-                  .margin({ top: 4 })
                   .borderRadius(RADIUS_SM)
+                  .border({ width: 1, color: T_BORDER_STRONG })
                   .backgroundColor('#33FFFFFF')
-                  .fontColor(T_TEXT_PRIMARY)
-                  .placeholderColor(T_TEXT_MUTED)
-                  .onChange((v: string): void => {
-                    this.host = v;
-                  })
+                  .padding({ left: 10, right: 4 })
+                  if (this.portOpen) {
+                    Column() {
+                      if (this.serialPorts.length === 0) {
+                        Column() {
+                          Text('未检测到串口设备，可手动输入：')
+                            .fontSize(FS_XS)
+                            .fontColor(T_TEXT_MUTED)
+                            .width('100%')
+                          TextInput({ text: this.portPath, placeholder: '/dev/ttyS0' })
+                            .width('100%')
+                            .height(32)
+                            .margin({ top: 4 })
+                            .borderRadius(RADIUS_SM)
+                            .backgroundColor('#33FFFFFF')
+                            .fontColor(T_TEXT_PRIMARY)
+                            .placeholderColor(T_TEXT_MUTED)
+                            .onChange((v: string): void => {
+                              this.portPath = v;
+                            })
+                        }
+                        .width('100%')
+                        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                      }
+                      ForEach(this.serialPorts, (p: string) => {
+                        Row() {
+                          Text(p)
+                            .fontSize(FS_MD)
+                            .fontColor(p === this.portPath ? T_ACCENT : T_TEXT_PRIMARY)
+                            .layoutWeight(1)
+                            .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          if (p === this.portPath) {
+                            SymbolGlyph($r('sys.symbol.checkmark'))
+                              .fontSize(FS_XS)
+                              .fontColor([T_ACCENT])
+                          }
+                        }
+                        .width('100%')
+                        .height(32)
+                        .padding({ left: 10, right: 10 })
+                        .onClick((): void => {
+                          this.portPath = p;
+                          this.portOpen = false;
+                        })
+                      }, (p: string): string => 'port#' + p)
+                    }
+                    .width('100%')
+                    .backgroundColor(T_BG_PANEL)
+                    .borderRadius(RADIUS_SM)
+                    .border({ width: 1, color: T_BORDER_SUBTLE })
+                    .margin({ top: 2 })
+                  }
+                }
+                .width('100%')
+                .margin({ top: 4 })
+                .alignItems(HorizontalAlign.Start)
               }
-              .layoutWeight(2)
+              .width('100%')
               .alignItems(HorizontalAlign.Start)
+            } else {
+              Row({ space: 10 }) {
+                Column() {
+                  Text('主机 / IP')
+                    .fontSize(FS_SM)
+                    .fontColor(T_TEXT_SECONDARY)
+                    .width('100%')
+                  TextInput({ text: this.host, placeholder: '192.168.1.10' })
+                    .width('100%')
+                    .height(34)
+                    .margin({ top: 4 })
+                    .borderRadius(RADIUS_SM)
+                    .backgroundColor('#33FFFFFF')
+                    .fontColor(T_TEXT_PRIMARY)
+                    .placeholderColor(T_TEXT_MUTED)
+                    .onChange((v: string): void => {
+                      this.host = v;
+                    })
+                }
+                .layoutWeight(2)
+                .alignItems(HorizontalAlign.Start)
 
-              Column() {
-                Text('端口')
-                  .fontSize(FS_SM)
-                  .fontColor(T_TEXT_SECONDARY)
-                  .width('100%')
-                TextInput({ text: this.port, placeholder: '22' })
-                  .width('100%')
-                  .height(34)
-                  .margin({ top: 4 })
-                  .borderRadius(RADIUS_SM)
-                  .backgroundColor('#33FFFFFF')
-                  .fontColor(T_TEXT_PRIMARY)
-                  .placeholderColor(T_TEXT_MUTED)
-                  .type(InputType.Number)
-                  .onChange((v: string): void => {
-                    this.port = v;
-                  })
+                Column() {
+                  Text('端口')
+                    .fontSize(FS_SM)
+                    .fontColor(T_TEXT_SECONDARY)
+                    .width('100%')
+                  TextInput({ text: this.port, placeholder: '22' })
+                    .width('100%')
+                    .height(34)
+                    .margin({ top: 4 })
+                    .borderRadius(RADIUS_SM)
+                    .backgroundColor('#33FFFFFF')
+                    .fontColor(T_TEXT_PRIMARY)
+                    .placeholderColor(T_TEXT_MUTED)
+                    .type(InputType.Number)
+                    .onChange((v: string): void => {
+                      this.port = v;
+                    })
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
               }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start)
+              .width('100%')
             }
-            .width('100%')
 
-            if (this.hostMissing && this.host.trim() === '') {
-              Text('请输入主机 / IP 地址。')
+            if (this.hostMissing && (this.proto === 'serial' ? this.portPath.trim() === '' : this.host.trim() === '')) {
+              Text(this.proto === 'serial' ? '请输入串口设备路径。' : '请输入主机 / IP 地址。')
                 .fontSize(FS_SM)
                 .fontColor(T_DANGER)
                 .width('100%')
             }
 
-            this.labeledInput('用户名', '留空则连接时提示输入', this.user,
-              (v: string): void => {
-                this.user = v;
-              }, false)
+            if (this.proto !== 'serial' && this.proto !== 'vnc') {
+              this.labeledInput('用户名', '留空则连接时提示输入', this.user,
+                (v: string): void => {
+                  this.user = v;
+                }, false)
+            }
 
+            // ── 认证方式 / 密码 / 高级（仅 SSH 显示）──
+            if (this.proto === 'ssh') {
             // 认证方式
             Column() {
               Text('认证方式')
@@ -809,7 +1625,7 @@ export struct SessionDialogView {
                   .layoutWeight(1)
                   .height(30)
                   .borderRadius(RADIUS_SM)
-                  .backgroundColor(this.auth === 'password' ? T_ACCENT : T_BG_ROOT)
+                  .backgroundColor(this.auth === 'password' ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: this.auth === 'password' ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
                     this.auth = 'password';
@@ -821,10 +1637,22 @@ export struct SessionDialogView {
                   .layoutWeight(1)
                   .height(30)
                   .borderRadius(RADIUS_SM)
-                  .backgroundColor(this.auth === 'key' ? T_ACCENT : T_BG_ROOT)
+                  .backgroundColor(this.auth === 'key' ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: this.auth === 'key' ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
                     this.auth = 'key';
+                  })
+                Text('键盘交互')
+                  .fontSize(FS_MD)
+                  .fontColor(this.auth === 'keyboard-interactive' ? Color.White : T_TEXT_PRIMARY)
+                  .textAlign(TextAlign.Center)
+                  .layoutWeight(1)
+                  .height(30)
+                  .borderRadius(RADIUS_SM)
+                  .backgroundColor(this.auth === 'keyboard-interactive' ? T_ACCENT : Color.Transparent)
+                  .border({ width: 1, color: this.auth === 'keyboard-interactive' ? T_ACCENT : T_BORDER_SUBTLE })
+                  .onClick((): void => {
+                    this.auth = 'keyboard-interactive';
                   })
               }
               .width('100%')
@@ -833,7 +1661,17 @@ export struct SessionDialogView {
             .width('100%')
             .alignItems(HorizontalAlign.Start)
 
-            if (this.auth === 'password') {
+            if (this.auth === 'keyboard-interactive') {
+              this.labeledInput('密码',
+                this.isEditing ? '留空保持当前密码' : '••••••••', this.password,
+                (v: string): void => {
+                  this.password = v;
+                }, true)
+              Text('键盘交互认证（JumpServer 等堡垒机）：密码用于登录，验证码/动态口令将在连接时弹窗输入。')
+                .fontSize(FS_XS)
+                .fontColor(T_TEXT_MUTED)
+                .width('100%')
+            } else if (this.auth === 'password') {
               this.labeledInput('密码',
                 this.isEditing ? '留空保持当前密码' : '••••••••', this.password,
                 (v: string): void => {
@@ -885,6 +1723,283 @@ export struct SessionDialogView {
 
             // 高级（默认折叠）
             this.advancedSection()
+            } else if (this.proto === 'telnet') {
+              // Telnet：密码（连接后按提示自动发送）+ 终端字符集
+              this.labeledInput('密码',
+                this.isEditing ? '留空保持当前密码' : '可留空（连接后按提示输入）', this.password,
+                (v: string): void => {
+                  this.password = v;
+                }, true)
+              Column() {
+                Text('终端字符集')
+                  .fontSize(FS_SM)
+                  .fontColor(T_TEXT_SECONDARY)
+                  .width('100%')
+                TextInput({ text: this.charset, placeholder: 'UTF-8' })
+                  .width('100%')
+                  .height(34)
+                  .margin({ top: 4 })
+                  .borderRadius(RADIUS_SM)
+                  .backgroundColor('#33FFFFFF')
+                  .fontColor(T_TEXT_PRIMARY)
+                  .placeholderColor(T_TEXT_MUTED)
+                  .onChange((v: string): void => {
+                    this.charset = v;
+                  })
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+            } else if (this.proto === 'serial') {
+              // 串口参数：波特率 / 数据位 / 停止位 / 校验 / 流控 + 终端字符集
+              Row({ space: 10 }) {
+                Column() {
+                  Text('波特率')
+                    .fontSize(FS_SM)
+                    .fontColor(T_TEXT_SECONDARY)
+                    .width('100%')
+                  TextInput({ text: this.baudRate, placeholder: '115200' })
+                    .width('100%')
+                    .height(34)
+                    .margin({ top: 4 })
+                    .borderRadius(RADIUS_SM)
+                    .backgroundColor('#33FFFFFF')
+                    .fontColor(T_TEXT_PRIMARY)
+                    .placeholderColor(T_TEXT_MUTED)
+                    .type(InputType.Number)
+                    .onChange((v: string): void => {
+                      this.baudRate = v;
+                    })
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+
+                Column() {
+                  Text('数据位')
+                    .fontSize(FS_SM)
+                    .fontColor(T_TEXT_SECONDARY)
+                    .width('100%')
+                  TextInput({ text: this.dataBits, placeholder: '8' })
+                    .width('100%')
+                    .height(34)
+                    .margin({ top: 4 })
+                    .borderRadius(RADIUS_SM)
+                    .backgroundColor('#33FFFFFF')
+                    .fontColor(T_TEXT_PRIMARY)
+                    .placeholderColor(T_TEXT_MUTED)
+                    .type(InputType.Number)
+                    .onChange((v: string): void => {
+                      this.dataBits = v;
+                    })
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+
+                Column() {
+                  Text('停止位')
+                    .fontSize(FS_SM)
+                    .fontColor(T_TEXT_SECONDARY)
+                    .width('100%')
+                  TextInput({ text: this.stopBits, placeholder: '1' })
+                    .width('100%')
+                    .height(34)
+                    .margin({ top: 4 })
+                    .borderRadius(RADIUS_SM)
+                    .backgroundColor('#33FFFFFF')
+                    .fontColor(T_TEXT_PRIMARY)
+                    .placeholderColor(T_TEXT_MUTED)
+                    .type(InputType.Number)
+                    .onChange((v: string): void => {
+                      this.stopBits = v;
+                    })
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+              }
+              .width('100%')
+
+              // 校验位下拉（无 / 奇 / 偶 / 标记 / 空格）
+              Column() {
+                Text('校验位')
+                  .fontSize(FS_SM)
+                  .fontColor(T_TEXT_SECONDARY)
+                  .width('100%')
+                Column() {
+                  Row() {
+                    Text(this.parityLabel(this.parity))
+                      .fontSize(FS_MD)
+                      .fontColor(T_TEXT_PRIMARY)
+                      .layoutWeight(1)
+                    SymbolGlyph($r('sys.symbol.chevron_down'))
+                      .fontSize(FS_XS)
+                      .fontColor([T_TEXT_SECONDARY])
+                      .width(30)
+                      .height(30)
+                      .onClick((): void => {
+                        this.parityOpen = !this.parityOpen;
+                        this.portOpen = false;
+                        this.flowOpen = false;
+                      })
+                  }
+                  .width('100%')
+                  .height(34)
+                  .borderRadius(RADIUS_SM)
+                  .border({ width: 1, color: T_BORDER_STRONG })
+                  .backgroundColor('#33FFFFFF')
+                  .padding({ left: 10, right: 4 })
+                  if (this.parityOpen) {
+                    Column() {
+                      ForEach(['none', 'odd', 'even', 'mark', 'space'], (p: string) => {
+                        Row() {
+                          Text(this.parityLabel(p))
+                            .fontSize(FS_MD)
+                            .fontColor(p === this.parity ? T_ACCENT : T_TEXT_PRIMARY)
+                            .layoutWeight(1)
+                          if (p === this.parity) {
+                            SymbolGlyph($r('sys.symbol.checkmark'))
+                              .fontSize(FS_XS)
+                              .fontColor([T_ACCENT])
+                          }
+                        }
+                        .width('100%')
+                        .height(32)
+                        .padding({ left: 10, right: 10 })
+                        .onClick((): void => {
+                          this.parity = p;
+                          this.parityOpen = false;
+                        })
+                      }, (p: string): string => 'parity#' + p)
+                    }
+                    .width('100%')
+                    .backgroundColor(T_BG_PANEL)
+                    .borderRadius(RADIUS_SM)
+                    .border({ width: 1, color: T_BORDER_SUBTLE })
+                    .margin({ top: 2 })
+                  }
+                }
+                .width('100%')
+                .margin({ top: 4 })
+                .alignItems(HorizontalAlign.Start)
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+
+              // 流控下拉（无 / 硬件 / 软件）
+              Column() {
+                Text('流控')
+                  .fontSize(FS_SM)
+                  .fontColor(T_TEXT_SECONDARY)
+                  .width('100%')
+                Column() {
+                  Row() {
+                    Text(this.flowLabel(this.flowControl))
+                      .fontSize(FS_MD)
+                      .fontColor(T_TEXT_PRIMARY)
+                      .layoutWeight(1)
+                    SymbolGlyph($r('sys.symbol.chevron_down'))
+                      .fontSize(FS_XS)
+                      .fontColor([T_TEXT_SECONDARY])
+                      .width(30)
+                      .height(30)
+                      .onClick((): void => {
+                        this.flowOpen = !this.flowOpen;
+                        this.portOpen = false;
+                        this.parityOpen = false;
+                      })
+                  }
+                  .width('100%')
+                  .height(34)
+                  .borderRadius(RADIUS_SM)
+                  .border({ width: 1, color: T_BORDER_STRONG })
+                  .backgroundColor('#33FFFFFF')
+                  .padding({ left: 10, right: 4 })
+                  if (this.flowOpen) {
+                    Column() {
+                      ForEach(['none', 'hardware', 'software'], (f: string) => {
+                        Row() {
+                          Text(this.flowLabel(f))
+                            .fontSize(FS_MD)
+                            .fontColor(f === this.flowControl ? T_ACCENT : T_TEXT_PRIMARY)
+                            .layoutWeight(1)
+                          if (f === this.flowControl) {
+                            SymbolGlyph($r('sys.symbol.checkmark'))
+                              .fontSize(FS_XS)
+                              .fontColor([T_ACCENT])
+                          }
+                        }
+                        .width('100%')
+                        .height(32)
+                        .padding({ left: 10, right: 10 })
+                        .onClick((): void => {
+                          this.flowControl = f;
+                          this.flowOpen = false;
+                        })
+                      }, (f: string): string => 'flow#' + f)
+                    }
+                    .width('100%')
+                    .backgroundColor(T_BG_PANEL)
+                    .borderRadius(RADIUS_SM)
+                    .border({ width: 1, color: T_BORDER_SUBTLE })
+                    .margin({ top: 2 })
+                  }
+                }
+                .width('100%')
+                .margin({ top: 4 })
+                .alignItems(HorizontalAlign.Start)
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+
+              Column() {
+                Text('终端字符集')
+                  .fontSize(FS_SM)
+                  .fontColor(T_TEXT_SECONDARY)
+                  .width('100%')
+                TextInput({ text: this.charset, placeholder: 'UTF-8' })
+                  .width('100%')
+                  .height(34)
+                  .margin({ top: 4 })
+                  .borderRadius(RADIUS_SM)
+                  .backgroundColor('#33FFFFFF')
+                  .fontColor(T_TEXT_PRIMARY)
+                  .placeholderColor(T_TEXT_MUTED)
+                  .onChange((v: string): void => {
+                    this.charset = v;
+                  })
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+              Text('串口设备需暴露 /dev/tty* 节点并具备访问权限；常见波特率如 9600、19200、38400、57600、115200。')
+                .fontSize(FS_XS)
+                .fontColor(T_TEXT_MUTED)
+                .width('100%')
+            } else if (this.proto === 'rdp') {
+              // RDP：密码 + 域 + 显示设置（子对话框）
+              this.labeledInput('密码',
+                this.isEditing ? '留空保持当前密码' : '••••••••', this.password,
+                (v: string): void => {
+                  this.password = v;
+                }, true)
+              this.labeledInput('Windows 域', '留空为本地账号（可选）', this.domain,
+                (v: string): void => {
+                  this.domain = v;
+                }, false)
+              this.displaySettingsEntry();
+            } else if (this.proto === 'vnc') {
+              // VNC：密码 + 连接选项（安全策略 / 编码 / 色深 / 帧率 / 只读 / 剪贴板 / TLS）
+              this.labeledInput('密码',
+                this.isEditing ? '留空保持当前密码' : '••••••••', this.password,
+                (v: string): void => {
+                  this.password = v;
+                }, true)
+              this.vncSettingsEntry();
+            } else {
+              // Telnet：仅密码
+              this.labeledInput('密码',
+                this.isEditing ? '留空保持当前密码' : '••••••••', this.password,
+                (v: string): void => {
+                  this.password = v;
+                }, true)
+            }
 
             // 底部按钮
             Row({ space: 8 }) {
@@ -948,6 +2063,13 @@ export struct SessionDialogView {
       .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
         .combine(TransitionEffect.OPACITY)
         .animation({ duration: 230, curve: Curve.Friction }))
+
+    if (this.showDisplaySettings) {
+      this.displaySettingsDialog()
+    }
+    if (this.showVncSettings) {
+      this.vncSettingsDialog()
+    }
     }
     .width('100%')
     .height('100%')

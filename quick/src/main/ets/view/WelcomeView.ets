@@ -45,6 +45,8 @@ export struct WelcomeView {
   private menuOpenedAt: number = 0;
   // 壁纸蒙层色（Index 按壁纸/遮罩写入 AppStorage）
   @StorageProp('wallpaperTint') wallpaperTint: string = T_BG_ROOT;
+  // 弹窗毛玻璃面板半透明色（alpha 跟随「弹窗透明度」设置，由 Index syncWallpaperTint 写入）
+  @StorageProp('dialogPanelBlur') dialogPanelBlur: string = T_BG_PANEL;
   // 菜单弹出位置（组件坐标，跟随鼠标；长按打开时保持居中）
   @StorageProp('topAvoidVp') topAvoidVp: number = 0;
   @State ctxMenuX: number = 8;
@@ -113,6 +115,40 @@ export struct WelcomeView {
     r.group = s.group;
     r.session = s;
     return r;
+  }
+
+  // 协议缩写徽标文字
+  private protoLabel(proto: string): string {
+    if (proto === 'telnet') {
+      return 'TEL';
+    }
+    if (proto === 'serial') {
+      return 'SER';
+    }
+    if (proto === 'rdp') {
+      return 'RDP';
+    }
+    if (proto === 'vnc') {
+      return 'VNC';
+    }
+    return 'SSH';
+  }
+
+  // 协议徽标配色
+  private protoColor(proto: string): string {
+    if (proto === 'telnet') {
+      return '#34c759';
+    }
+    if (proto === 'serial') {
+      return '#ff9f0a';
+    }
+    if (proto === 'rdp') {
+      return '#ff375f';
+    }
+    if (proto === 'vnc') {
+      return '#bf5af2';
+    }
+    return '#0a84ff';
   }
 
   // "移动到"目标列表：default（未分组，group=''）置顶 + 命名分组，排除当前分组
@@ -260,7 +296,8 @@ export struct WelcomeView {
       }
       .width(220)
       .padding(6)
-      .backgroundColor(T_BG_PANEL)
+      .backgroundColor(this.dialogPanelBlur)
+      .backdropBlur(24)
       .borderRadius(RADIUS_SM)
       .border({ width: 1, color: T_BORDER_STRONG })
       // 跟随鼠标位置弹出（右键）；长按打开时为居中位置
@@ -544,18 +581,24 @@ export struct WelcomeView {
   @Builder
   sessionLine(row: WelcomeRow) {
     Row() {
-      // 彩色主机图标 + 在线状态点（绿=在线 红=离线 灰=探测中/未知）
+      // 协议标识徽标（SSH/TEL/SER/RDP/VNC）+ 在线状态点（绿=在线 红=离线 灰=探测中/未知）
       Stack() {
-        SymbolGlyph($r('sys.symbol.computer_host_fill'))
-          .fontSize(18)
-          .fontColor(['#0a84ff', '#34c759', '#ff9f0a'])
+        Text(this.protoLabel(row.session ? row.session.proto : 'ssh'))
+          .fontSize(9)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Color.White)
+          .textAlign(TextAlign.Center)
+          .width(34)
+          .height(18)
+          .backgroundColor(this.protoColor(row.session ? row.session.proto : 'ssh'))
+          .borderRadius(4)
         if (row.session && row.session.online >= 0) {
           Circle({ width: 8, height: 8 })
             .fill(row.session.online === 1 ? T_SUCCESS : T_DANGER)
-            .position({ x: 15, y: -4 })
+            .position({ x: 28, y: -4 })
         }
       }
-      .width(20)
+      .width(34)
       .height(20)
 
       if (this.compact) {

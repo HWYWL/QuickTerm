@@ -55,7 +55,7 @@ static TUNNELS: LazyLock<Mutex<HashMap<String, TunnelRuntime>>> =
 // 工具
 // ---------------------------------------------------------------------------
 
-fn json_escape(s: &str) -> String {
+pub(crate) fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     for c in s.chars() {
         match c {

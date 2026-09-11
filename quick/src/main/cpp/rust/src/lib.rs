@@ -3,6 +3,7 @@
 //! Phase 0：C ABI 探测函数（验证 Rust → .a → libquick.so 链接链路）。
 //! Phase 1：精简 SSH 会话核心（russh + tokio），事件经 C 回调 → TSFN → ArkTS。
 
+pub mod credential;
 pub mod sftp;
 pub mod ssh;
 pub mod tunnel;

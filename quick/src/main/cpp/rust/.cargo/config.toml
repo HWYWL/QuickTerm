@@ -4,18 +4,18 @@
 target-dir = "target_ohos"
 
 [target.aarch64-unknown-linux-ohos]
-linker = "C:/OpenHarmony/Huawei/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
+linker = "F:/OpenHarmony/Huawei/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
 rustflags = [
   "-C", "link-arg=--target=aarch64-linux-ohos",
-  "-C", "link-arg=--sysroot=C:/OpenHarmony/Huawei/DevEco Studio/sdk/default/openharmony/native/sysroot",
+  "-C", "link-arg=--sysroot=F:/OpenHarmony/Huawei/DevEco Studio/sdk/default/openharmony/native/sysroot",
   "-C", "link-arg=-D__MUSL__",
 ]
 
 [target.x86_64-unknown-linux-ohos]
-linker = "C:/OpenHarmony/Huawei/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
+linker = "F:/OpenHarmony/Huawei/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
 rustflags = [
   "-C", "link-arg=--target=x86_64-linux-ohos",
-  "-C", "link-arg=--sysroot=C:/OpenHarmony/Huawei/DevEco Studio/sdk/default/openharmony/native/sysroot",
+  "-C", "link-arg=--sysroot=F:/OpenHarmony/Huawei/DevEco Studio/sdk/default/openharmony/native/sysroot",
   "-C", "link-arg=-D__MUSL__",
 ]
 

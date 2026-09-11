@@ -67,6 +67,7 @@ pub const EVT_PROC: i32 = 15; // data = 进程列表文本（PROC_CMD 输出，_
 pub const EVT_CWD: i32 = 16; // data = UTF-8 远端 cwd 路径（shell 集成 OSC 7，SFTP 面板跟随终端目录）
 pub const EVT_PROBE: i32 = 18; // data = UTF-8 JSON {"host":"..","port":n,"ok":bool}（TCP 在线探测结果，逐条上报）
 pub const EVT_TUNNEL: i32 = 19; // data = UTF-8 JSON 隧道状态（-L/-R/-D 启动/错误/关闭，逐条上报）
+pub const EVT_MFA_PROMPT: i32 = 20; // data = UTF-8 JSON {"prompt":"..","echo":bool}（keyboard-interactive 的 MFA 提示，等待用户输入）
 
 /// 跨 FFI 的事件负载：Rust 分配，C++ 侧解析后必须调用 meat_free_event 释放。
 #[repr(C)]
@@ -230,6 +231,12 @@ pub struct SessionCtx {
 static SESSIONS: LazyLock<Mutex<HashMap<u64, Arc<SessionCtx>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// keyboard-interactive 认证期间挂起的 MFA 应答通道：session_id → oneshot。
+/// Rust 认证协程在发出 EVT_MFA_PROMPT 后阻塞在此等待；ArkTS 弹窗让用户输入，
+/// 经 `meat_ssh_mfa_response` / `meat_ssh_mfa_cancel` 送回（对齐 meatshell #86-MFA）。
+static MFA_WAITERS: LazyLock<Mutex<HashMap<u64, tokio::sync::oneshot::Sender<Option<String>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
 pub fn runtime() -> &'static tokio::runtime::Runtime {
@@ -293,18 +300,13 @@ async fn probe_prompt_setup_once(handle: &Handle<SshHandler>) -> Option<bool> {
 }
 
 /// 探测远端 shell 是否支持提示符钩子注入（bash/zsh）。
-/// 独立 exec 通道 + 4 秒超时 + 超时重试一次：负载高的远端通道建立慢，1 秒超时易误判。
+/// 单次 exec 通道 + 2 秒超时：正常服务器 exec 探测几百 ms 内返回 bash/zsh；
+/// 堡垒机/受限 shell 会卡满超时。原来 4s + 重试会让堡垒机在连接阶段白等 8s
+/// （登录慢的根因）。误判为 false 的代价只是失去 cwd 跟随（文件面板不自动
+/// 切目录），不影响终端核心功能，故可安全收紧到单次 2s。
 async fn remote_supports_prompt_setup(handle: &Handle<SshHandler>) -> bool {
-    if let Ok(v) = tokio::time::timeout(
-        std::time::Duration::from_millis(4000),
-        probe_prompt_setup_once(handle),
-    )
-    .await
-    {
-        return v.unwrap_or(false);
-    }
     tokio::time::timeout(
-        std::time::Duration::from_millis(4000),
+        std::time::Duration::from_millis(2000),
         probe_prompt_setup_once(handle),
     )
     .await
@@ -353,33 +355,44 @@ async fn flush_write_backlog(session_id: u64, channel: &Channel<Msg>, backlog: &
 /// 尝试都在主循环内占用 1~2 秒，用户按键 write 会在命令队列里排队数秒
 /// （表现为"输入命令 5 秒后才显示/回车没反应"）。
 async fn run_auxiliary_query(session_id: u64, handle: &Handle<SshHandler>, kind: QueryKind) -> bool {
-    let (cmd, evt, timeout) = match kind {
-        QueryKind::Monitor => (MON_CMD_ONCE, EVT_MONITOR, 3),
-        QueryKind::Proc => (PROC_CMD, EVT_PROC, 3),
-        // sysinfo 含 lspci/hostname 等可能偏慢的命令，放宽到 8 秒
-        QueryKind::Sysinfo => (SYS_CMD, EVT_SYSINFO, 8),
+    // 超时统一收紧到 1.5s/2s：正常服务器 exec 采集（awk/ps/lspci）实测远快于
+    // 500ms；堡垒机场景下 exec 被静默吞掉、Close 永不返回，超时就是"发现被吞"
+    // 的延迟，越短则用户输入排队越短（"tab 补全卡住"根因）。秒级超时会让主循环
+    // 每次查询白白占用 3~8 秒。
+    let (cmd, evt, timeout_ms) = match kind {
+        QueryKind::Monitor => (MON_CMD_ONCE, EVT_MONITOR, 1500u64),
+        QueryKind::Proc => (PROC_CMD, EVT_PROC, 1500u64),
+        QueryKind::Sysinfo => (SYS_CMD, EVT_SYSINFO, 2000u64),
     };
     let operation = async {
         let mut channel = handle.channel_open_session().await?;
         channel.exec(true, cmd).await?;
-        // 只在 Close 时结束：ExitStatus/Eof 之后仍可能有余下 Data（如 df 输出），
-        // 提前 break 会丢掉尾部数据。
         let mut buf: Vec<u8> = Vec::with_capacity(8192);
         while let Some(msg) = channel.wait().await {
             match msg {
                 ChannelMsg::Data { data } => buf.extend_from_slice(&data),
-                ChannelMsg::Close => break,
+                // Eof 表示数据流结束（SSH 协议保证之后无 Data），可安全提前结束，
+                // 不必死等 Close——正常服务器上能比 Close 更早收尾；堡垒机 exec
+                // 被吞时两者都不来，纯靠外层 timeout 兜底。
+                ChannelMsg::Eof | ChannelMsg::Close => break,
                 _ => {}
             }
         }
         Ok::<Vec<u8>, anyhow::Error>(buf)
     };
-    match tokio::time::timeout(std::time::Duration::from_secs(timeout), operation).await {
+    match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), operation).await {
         Ok(Ok(buf)) => {
             if !buf.is_empty() {
                 dispatch(session_id, evt, buf);
+                true
+            } else {
+                // 空输出 = 命令未真正执行（堡垒机菜单 shell 不执行 exec 命令时
+                // 通道能开但无数据）。若仍返回 true，aux_fail 会被清零、熔断永不
+                // 生效，监控查询每次都在主循环内白白占用整个超时窗口，用户输入
+                // 持续排队（"tab 补全卡住"的直接根因）。视为失败以触发熔断。
+                meat_info(&format!("[ssh:{session_id}] query {kind:?} empty"));
+                false
             }
-            true
         }
         Ok(Err(e)) => {
             meat_info(&format!("[ssh:{session_id}] query {kind:?} err: {e}"));
@@ -423,11 +436,12 @@ async fn session_loop(
     // ready 由 shell 在注入后毫秒级输出，3s 已非常宽裕；兜底过长会让堡垒机
     // 会话的开屏输出被多吞数秒（表现为"屏幕长时间无反应"）。
     let mut suppress_deadline = std::time::Instant::now();
-    // 辅助查询熔断：连续 2 次通道打开失败（AdministrativelyProhibited/超时）
-    // 即停用该会话的 monitor/proc/sysinfo 查询。堡垒机只允许单一会话通道，
-    // 重试永远失败；且每次尝试都在主循环占用 1~2 秒（网络往返），用户按键
-    // 的 Write 命令在 cmd_rx 里排队 5~9 秒——"输入 5 秒才显示"的直接根因。
-    // 成功一次即清零，正常服务器的偶发失败不会误熔断。
+    // 辅助查询熔断：首次失败（AdministrativelyProhibited/超时/空输出）即停用
+    // 该会话的 monitor/proc/sysinfo 查询。堡垒机只允许单一会话通道，重试永远
+    // 失败；每次尝试都在主循环内阻塞整个超时窗口，用户按键的 Write 在 cmd_rx
+    // 里排队——"tab 补全卡住"的直接根因。改为 1 次即熔断，堡垒机最多卡一次
+    // 就永久流畅；成功即清零，正常服务器 exec 采集几乎不失败，误熔断只影响
+    // 监控面板刷新、不影响终端输入输出。
     let mut aux_fail: u32 = 0;
     let mut aux_disabled = false;
     // ── 预测回显（高延迟链路跟手，mosh/Termius 同类方案）─────────────────
@@ -557,10 +571,10 @@ async fn session_loop(
                                 aux_fail = 0;
                             } else {
                                 aux_fail += 1;
-                                if aux_fail >= 2 {
+                                if aux_fail >= 1 {
                                     aux_disabled = true;
                                     meat_info(&format!(
-                                        "[ssh:{session_id}] aux queries disabled: server rejects extra channels ({} consecutive failures)",
+                                        "[ssh:{session_id}] aux queries disabled: server rejects extra channels ({} failure)",
                                         aux_fail
                                     ));
                                 }
@@ -1122,9 +1136,19 @@ fn serialize_screen(parser: &mut vt100::Parser) -> Vec<u8> {
 // C ABI：连接 / 输入 / 调整尺寸 / 断开
 // ---------------------------------------------------------------------------
 
+/// 为私钥统一配置签名算法：RSA 必须显式 SHA-2（对齐 meatshell），
+/// 其余密钥类型自带算法，无需覆盖。
+fn with_hash_alg(
+    key: russh_keys::PrivateKey,
+) -> Result<russh_keys::key::PrivateKeyWithHashAlg, russh_keys::Error> {
+    let hash = key.algorithm().is_rsa().then_some(russh_keys::HashAlg::Sha256);
+    russh_keys::key::PrivateKeyWithHashAlg::new(Arc::new(key), hash)
+}
+
 /// 发起 SSH 连接（异步，立即返回 0）。结果通过 EVT_CONNECTED / EVT_ERROR 上报。
-/// 认证方式：key_path 非空走公钥认证（russh-keys 加载私钥文件，口令可空），
-/// 否则走密码认证。私钥加载失败以 EVT_ERROR 上报中文错误信息。
+/// `auth_method`：显式认证方式 "password" | "key" | "keyboard-interactive"；
+/// 空字符串时按旧规则回退（key_data 内存私钥 > key_path 文件 > 密码）。
+/// 私钥加载失败以 EVT_ERROR 上报中文错误信息。
 #[no_mangle]
 pub extern "C" fn meat_ssh_connect(
     session_id: u64,
@@ -1134,6 +1158,8 @@ pub extern "C" fn meat_ssh_connect(
     password: *const c_char,
     key_path: *const c_char,
     key_passphrase: *const c_char,
+    key_data: *const c_char,
+    auth_method: *const c_char,
 ) -> i32 {
     let host = unsafe { CStr::from_ptr(host) }.to_string_lossy().into_owned();
     let user = unsafe { CStr::from_ptr(user) }.to_string_lossy().into_owned();
@@ -1142,6 +1168,10 @@ pub extern "C" fn meat_ssh_connect(
     let key_passphrase = unsafe { CStr::from_ptr(key_passphrase) }
         .to_string_lossy()
         .into_owned();
+    // 私钥内容（前端解密后的明文，内存私钥）；非空时优先于 key_path 文件加载
+    let key_data = unsafe { CStr::from_ptr(key_data) }.to_string_lossy().into_owned();
+    // 显式认证方式；空则回退旧优先级规则（兼容旧调用方）
+    let auth_method = unsafe { CStr::from_ptr(auth_method) }.to_string_lossy().into_owned();
     if host.is_empty() || user.is_empty() {
         return -1;
     }
@@ -1193,47 +1223,65 @@ pub extern "C" fn meat_ssh_connect(
         };
         match connected {
             Ok(mut handle) => {
-                // 认证：私钥（key_path 非空）优先，否则密码
-                let authed = if !key_path.is_empty() {
-                    let pass = if key_passphrase.is_empty() {
-                        None
+                // 认证：内存私钥内容 > 私钥文件路径 > 密码
+                let pass = if key_passphrase.is_empty() {
+                    None
+                } else {
+                    Some(key_passphrase.as_str())
+                };
+                // Unpad Error 是 OpenSSH 加密私钥解密后的 padding 校验失败，
+                // 密码学上等价于口令不匹配（或加密算法不受支持）
+                let unpad_hint = |e: &russh_keys::Error| {
+                    if e.to_string().contains("Unpad") {
+                        "（口令不匹配或加密算法不受支持，请核对私钥口令）"
                     } else {
-                        Some(key_passphrase.as_str())
-                    };
-                    match russh_keys::load_secret_key(&key_path, pass) {
-                        Ok(key) => {
-                            // RSA 密钥必须显式 SHA-2 签名（对齐 meatshell）；
-                            // 其余密钥类型自带算法，无需覆盖
-                            let hash = key.algorithm().is_rsa()
-                                .then_some(russh_keys::HashAlg::Sha256);
-                            let key = match russh_keys::key::PrivateKeyWithHashAlg::new(
-                                Arc::new(key),
-                                hash,
-                            ) {
-                                Ok(k) => k,
-                                Err(e) => {
-                                    dispatch(
-                                        session_id,
-                                        EVT_ERROR,
-                                        format!("加载私钥失败: {e}").into_bytes(),
-                                    );
-                                    return;
-                                }
-                            };
-                            handle.authenticate_publickey(user.as_str(), key).await
-                        }
+                        ""
+                    }
+                };
+                // 认证：显式 keyboard-interactive 优先；否则按旧规则（内存私钥 > 文件 > 密码）
+                let authed = if auth_method == "keyboard-interactive" {
+                    // 键盘交互认证（JumpServer 等强制 MFA 的堡垒机）：
+                    // 第一条密码类提示用保存的密码自动应答，其余（验证码/动态口令）
+                    // 经 EVT_MFA_PROMPT 弹窗让用户输入，认证协程阻塞等待。
+                    match keyboard_interactive_auth(
+                        &mut handle,
+                        user.as_str(),
+                        password.as_str(),
+                        session_id,
+                        &host,
+                    )
+                    .await
+                    {
+                        Ok(v) => Ok(v),
                         Err(e) => {
-                            // Unpad Error 是 OpenSSH 加密私钥解密后的 padding 校验失败，
-                            // 密码学上等价于口令不匹配（或加密算法不受支持）
-                            let hint = if e.to_string().contains("Unpad") {
-                                "（口令不匹配或加密算法不受支持，请核对私钥口令）"
-                            } else {
-                                ""
-                            };
                             dispatch(
                                 session_id,
                                 EVT_ERROR,
-                                format!("加载私钥失败({}): {}{}", key_path, e, hint).into_bytes(),
+                                format!("键盘交互认证失败: {e}").into_bytes(),
+                            );
+                            return;
+                        }
+                    }
+                } else if !key_data.is_empty() {
+                    match russh_keys::decode_secret_key(&key_data, pass).and_then(with_hash_alg) {
+                        Ok(key) => handle.authenticate_publickey(user.as_str(), key).await,
+                        Err(e) => {
+                            dispatch(
+                                session_id,
+                                EVT_ERROR,
+                                format!("解密私钥失败: {}{}", e, unpad_hint(&e)).into_bytes(),
+                            );
+                            return;
+                        }
+                    }
+                } else if !key_path.is_empty() {
+                    match russh_keys::load_secret_key(&key_path, pass).and_then(with_hash_alg) {
+                        Ok(key) => handle.authenticate_publickey(user.as_str(), key).await,
+                        Err(e) => {
+                            dispatch(
+                                session_id,
+                                EVT_ERROR,
+                                format!("加载私钥失败({}): {}{}", key_path, e, unpad_hint(&e)).into_bytes(),
                             );
                             return;
                         }
@@ -1299,6 +1347,110 @@ pub extern "C" fn meat_ssh_connect(
     });
 
     0
+}
+
+/// 判断 keyboard-interactive 的某条提示是否为 MFA / 验证码类（对齐 meatshell #86-MFA）。
+/// 覆盖 JumpServer、Google Authenticator (PAM)、Duo 等常见中英文措辞。
+fn looks_like_mfa(prompt: &str) -> bool {
+    let t = prompt.to_lowercase();
+    t.contains("code")
+        || t.contains("otp")
+        || t.contains("mfa")
+        || t.contains("2fa")
+        || t.contains("factor")
+        || t.contains("duo")
+        || t.contains("verification")
+        || t.contains("verify")
+        || t.contains("token")
+        || t.contains("authenticator")
+        || t.contains("passcode")
+        || t.contains("one-time")
+        || t.contains("one time")
+        || t.contains("验证码")
+        || t.contains("动态")
+        || t.contains("令牌")
+}
+
+/// keyboard-interactive 认证（对齐 meatshell #86-MFA）：第一条密码类提示用保存的
+/// 密码自动应答，其余提示（MFA 验证码）经 EVT_MFA_PROMPT 弹窗询问用户，认证协程
+/// 阻塞等待用户输入。
+async fn keyboard_interactive_auth(
+    handle: &mut Handle<SshHandler>,
+    user: &str,
+    password: &str,
+    session_id: u64,
+    host: &str,
+) -> Result<bool, russh::Error> {
+    use russh::client::KeyboardInteractiveAuthResponse as Kb;
+    let mut res = handle
+        .authenticate_keyboard_interactive_start(user.to_string(), None)
+        .await?;
+    let mut password_used = false;
+    // 限制交互轮数，防止异常服务器无限循环
+    for _ in 0..16 {
+        match res {
+            Kb::Success => return Ok(true),
+            Kb::Failure => return Ok(false),
+            Kb::InfoRequest { prompts, .. } => {
+                let mut responses = Vec::with_capacity(prompts.len());
+                for p in &prompts {
+                    if !password_used && !password.is_empty() && !looks_like_mfa(&p.prompt) {
+                        responses.push(password.to_string());
+                        password_used = true;
+                    } else {
+                        match ask_mfa_prompt(session_id, host, &p.prompt, p.echo).await {
+                            Some(answer) => responses.push(answer),
+                            None => return Ok(false), // 用户取消
+                        }
+                    }
+                }
+                res = handle
+                    .authenticate_keyboard_interactive_respond(responses)
+                    .await?;
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// 向 UI 询问单条 keyboard-interactive 应答（MFA 验证码），阻塞等待用户输入。
+/// 返回 None 表示用户取消或事件上行失败。
+async fn ask_mfa_prompt(session_id: u64, host: &str, prompt: &str, echo: bool) -> Option<String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    MFA_WAITERS.lock().unwrap().insert(session_id, tx);
+    let payload = format!(
+        "{{\"host\":\"{}\",\"prompt\":\"{}\",\"echo\":{}}}",
+        crate::tunnel::json_escape(host),
+        crate::tunnel::json_escape(prompt),
+        echo
+    );
+    dispatch(session_id, EVT_MFA_PROMPT, payload.into_bytes());
+    rx.await.ok().flatten()
+}
+
+/// 用户应答 keyboard-interactive 的 MFA 提示（ArkTS 弹窗「确定」）。
+#[no_mangle]
+pub extern "C" fn meat_ssh_mfa_response(session_id: u64, response: *const c_char) -> i32 {
+    let response = unsafe { CStr::from_ptr(response) }.to_string_lossy().into_owned();
+    match MFA_WAITERS.lock().unwrap().remove(&session_id) {
+        Some(tx) => {
+            let _ = tx.send(Some(response));
+            0
+        }
+        None => -1,
+    }
+}
+
+/// 用户取消 MFA 提示（ArkTS 弹窗「取消」）。
+#[no_mangle]
+pub extern "C" fn meat_ssh_mfa_cancel(session_id: u64) -> i32 {
+    match MFA_WAITERS.lock().unwrap().remove(&session_id) {
+        Some(tx) => {
+            let _ = tx.send(None);
+            0
+        }
+        None => -1,
+    }
 }
 
 /// 向会话写入终端输入字节。
@@ -1421,6 +1573,10 @@ pub extern "C" fn meat_ssh_term_search(session_id: u64, keyword: *const c_char) 
 /// 断开会话。
 #[no_mangle]
 pub extern "C" fn meat_ssh_disconnect(session_id: u64) -> i32 {
+    // 认证阶段（MFA 等待中）会话尚未入表：先取消挂起的 MFA 等待，避免认证协程永久阻塞
+    if let Some(tx) = MFA_WAITERS.lock().unwrap().remove(&session_id) {
+        let _ = tx.send(None);
+    }
     let rt = runtime();
     let Some(ctx) = SESSIONS.lock().unwrap().get(&session_id).cloned() else {
         return -2;
