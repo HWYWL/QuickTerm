@@ -18,13 +18,13 @@ export default class QuickAbility extends UIAbility {
         onUnhandledException(errMsg: string): void {
           // errMsg 已包含异常信息与完整堆栈，逐行输出保证 hilog 不截断
           errMsg.split('\n').forEach((line: string, i: number): void => {
-            hilog.error(DOMAIN, 'meatcore', 'JSERR%{public}d: %{public}s', i, line);
+            hilog.error(DOMAIN, 'quickcore', 'JSERR%{public}d: %{public}s', i, line);
           });
         }
       };
       errorManager.on('error', observer);
     } catch (err) {
-      hilog.error(DOMAIN, 'meatcore', 'errorManager setup failed: %{public}s', JSON.stringify(err));
+      hilog.error(DOMAIN, 'quickcore', 'errorManager setup failed: %{public}s', JSON.stringify(err));
     }
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
   }

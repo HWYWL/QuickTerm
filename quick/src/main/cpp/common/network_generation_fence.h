@@ -5,7 +5,7 @@
 #include <mutex>
 #include <utility>
 
-namespace remotedesk::net {
+namespace quickterm::net {
 
 struct NetworkGenerationSnapshot final {
     uint64_t generation = 0;
@@ -75,4 +75,4 @@ private:
 /** Shared fence fed by the native default-network observer. */
 NetworkGenerationFence& ProcessNetworkGenerationFence();
 
-} // namespace remotedesk::net
+} // namespace quickterm::net

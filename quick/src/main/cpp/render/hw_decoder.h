@@ -31,9 +31,9 @@
 #include <thread>
 
 #if defined(__GNUC__) || defined(__clang__)
-#define REMOTEDESK_DECODER_INTERNAL __attribute__((visibility("hidden")))
+#define QUICKTERM_DECODER_INTERNAL __attribute__((visibility("hidden")))
 #else
-#define REMOTEDESK_DECODER_INTERNAL
+#define QUICKTERM_DECODER_INTERNAL
 #endif
 
 // OH_AVCodec / NativeImage 前向声明
@@ -94,7 +94,7 @@ struct DecoderTelemetrySnapshot {
 // Private native presentation proof kept separate from the established
 // diagnostics DTO so existing RDP/RustDesk/VNC NAPI output and ABI remain
 // byte-for-byte stable.
-struct REMOTEDESK_DECODER_INTERNAL DecoderPresentationTelemetrySnapshot {
+struct QUICKTERM_DECODER_INTERNAL DecoderPresentationTelemetrySnapshot {
     bool valid = false;
     bool ready = false;
     bool hardware = false;
@@ -145,7 +145,7 @@ struct REMOTEDESK_DECODER_INTERNAL DecoderPresentationTelemetrySnapshot {
     bool rendererFlipY = false;
 };
 
-struct REMOTEDESK_DECODER_INTERNAL OwnedDecoderCreationResult {
+struct QUICKTERM_DECODER_INTERNAL OwnedDecoderCreationResult {
     bool ok = false;
     int64_t decoderHandle = 0;
     uint64_t decoderGeneration = 0;
@@ -201,7 +201,7 @@ enum class DecoderError {
     FLUSH_FAILED = -6
 };
 
-enum class REMOTEDESK_DECODER_INTERNAL HardwareDecodeAdmission : uint8_t {
+enum class QUICKTERM_DECODER_INTERNAL HardwareDecodeAdmission : uint8_t {
     Queued,
     Backpressure,
     NeedKeyframe,
@@ -277,7 +277,7 @@ public:
      * @return 0=成功
      */
     int Decode(const uint8_t* data, size_t size, uint64_t timestamp, bool isKeyFrame = false);
-    REMOTEDESK_DECODER_INTERNAL int DecodeOwned(
+    QUICKTERM_DECODER_INTERNAL int DecodeOwned(
         const uint8_t* data, size_t size, uint64_t timestamp, bool isKeyFrame,
         HardwareDecodeAdmission& admission);
 
@@ -554,30 +554,30 @@ namespace DecoderNapi {
     int DecodeNative(int64_t handle, const VideoFrame& frame);
     int DecodeActiveNative(const DecoderSessionIdentity& owner, const VideoFrame& frame);
     /** Exact-owner typed boundary for non-NAPI protocol sinks. */
-    REMOTEDESK_DECODER_INTERNAL OwnedSubmitStatus DecodeOwnedNative(
+    QUICKTERM_DECODER_INTERNAL OwnedSubmitStatus DecodeOwnedNative(
         int64_t decoderHandle, uint64_t decoderGeneration,
         uint64_t displayGeneration, const DecoderSessionIdentity& owner,
         const VideoFrame& frame);
     bool IsActiveSessionOwner(const DecoderSessionIdentity& owner);
     bool IsActiveDisplayFrame(const DecoderSessionIdentity& owner, const VideoFrame& frame);
     DecoderTelemetrySnapshot GetActiveTelemetry(const DecoderSessionIdentity& expectedOwner);
-    REMOTEDESK_DECODER_INTERNAL DecoderPresentationTelemetrySnapshot
+    QUICKTERM_DECODER_INTERNAL DecoderPresentationTelemetrySnapshot
     GetActivePresentationTelemetry(const DecoderSessionIdentity& expectedOwner);
     /** Create and bind the existing hardware decoder for one exact native owner. */
-    REMOTEDESK_DECODER_INTERNAL OwnedDecoderCreationResult
+    QUICKTERM_DECODER_INTERNAL OwnedDecoderCreationResult
     CreateOwnedHardwareDecoder(int width, int height, int codec,
                                int64_t rendererHandle,
                                const DecoderSessionIdentity& owner,
                                bool desktopSurfaceCompatibility = false);
     /** Create one independent hardware/NativeImage pipeline for a RustDesk display. */
-    REMOTEDESK_DECODER_INTERNAL OwnedDecoderCreationResult
+    QUICKTERM_DECODER_INTERNAL OwnedDecoderCreationResult
     CreateOwnedAuxHardwareDecoder(int width, int height, int codec, int display,
                                   int64_t rendererHandle,
                                   const DecoderSessionIdentity& owner);
-    REMOTEDESK_DECODER_INTERNAL int DecodeOwnedAuxNative(
+    QUICKTERM_DECODER_INTERNAL int DecodeOwnedAuxNative(
         int64_t decoderHandle, const DecoderSessionIdentity& owner,
         int display, const VideoFrame& frame);
-    REMOTEDESK_DECODER_INTERNAL DecoderPresentationTelemetrySnapshot
+    QUICKTERM_DECODER_INTERNAL DecoderPresentationTelemetrySnapshot
     GetOwnedAuxPresentationTelemetry(int64_t decoderHandle,
                                      const DecoderSessionIdentity& owner);
     void SetActiveSessionId(const DecoderSessionIdentity& owner);
@@ -590,7 +590,7 @@ namespace DecoderNapi {
     /** Rebind a surviving decoder to the current renderer after transport continuity. */
     bool RebindActiveVideoPipeline(const DecoderSessionIdentity& owner);
     /** Exact hidden rebind seam for a protocol-owned detached decoder. */
-    REMOTEDESK_DECODER_INTERNAL bool RebindOwnedVideoPipeline(
+    QUICKTERM_DECODER_INTERNAL bool RebindOwnedVideoPipeline(
         int64_t decoderHandle, uint64_t decoderGeneration,
         int64_t rendererHandle, uint64_t rendererGeneration,
         const DecoderSessionIdentity& owner);
@@ -623,6 +623,6 @@ namespace DecoderNapi {
 #endif
 }
 
-#undef REMOTEDESK_DECODER_INTERNAL
+#undef QUICKTERM_DECODER_INTERNAL
 
 #endif // HW_DECODER_H

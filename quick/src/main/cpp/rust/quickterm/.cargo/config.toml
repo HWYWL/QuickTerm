@@ -1,0 +1,31 @@
+[build]
+# 独立 target 目录：避免与 meatcore 的 target_ohos 混用
+target-dir = "target_quickterm"
+
+[target.aarch64-unknown-linux-ohos]
+linker = "F:/OpenHarmony/Huawei/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
+rustflags = [
+  "-C", "link-arg=--target=aarch64-linux-ohos",
+  "-C", "link-arg=--sysroot=F:/OpenHarmony/Huawei/DevEco Studio/sdk/default/openharmony/native/sysroot",
+  "-C", "link-arg=-D__MUSL__",
+]
+
+[target.x86_64-unknown-linux-ohos]
+linker = "F:/OpenHarmony/Huawei/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
+rustflags = [
+  "-C", "link-arg=--target=x86_64-linux-ohos",
+  "-C", "link-arg=--sysroot=F:/OpenHarmony/Huawei/DevEco Studio/sdk/default/openharmony/native/sysroot",
+  "-C", "link-arg=-D__MUSL__",
+]
+
+# ring 0.17（vendor russh 0.62 的 crypto backend）需要 C 编译器交叉编译 C/汇编。
+# 指定鸿蒙 clang 及目标平台参数，使 ring 的 build.rs（cc crate）能正确编译。
+# 注意：CFLAGS 会被 cc crate 按空格拆分，路径含空格（"DevEco Studio"）会断参，
+# 故 CFLAGS 中的 --sysroot 使用 8.3 短路径规避空格。
+[env]
+CC_aarch64_unknown_linux_ohos = { value = "F:/OPENHA~1/Huawei/DEVECO~1/sdk/default/OPENHA~1/native/llvm/bin/clang.exe", force = true }
+CFLAGS_aarch64_unknown_linux_ohos = { value = "--target=aarch64-linux-ohos --sysroot=F:/OPENHA~1/Huawei/DEVECO~1/sdk/default/OPENHA~1/native/sysroot", force = true }
+CC_x86_64_unknown_linux_ohos = { value = "F:/OPENHA~1/Huawei/DEVECO~1/sdk/default/OPENHA~1/native/llvm/bin/clang.exe", force = true }
+CFLAGS_x86_64_unknown_linux_ohos = { value = "--target=x86_64-linux-ohos --sysroot=F:/OPENHA~1/Huawei/DEVECO~1/sdk/default/OPENHA~1/native/sysroot", force = true }
+AR_aarch64_unknown_linux_ohos = { value = "F:/OPENHA~1/Huawei/DEVECO~1/sdk/default/OPENHA~1/native/llvm/bin/llvm-ar.exe", force = true }
+AR_x86_64_unknown_linux_ohos = { value = "F:/OPENHA~1/Huawei/DEVECO~1/sdk/default/OPENHA~1/native/llvm/bin/llvm-ar.exe", force = true }

@@ -22,11 +22,11 @@ inline bool vncNativeRepeaterViewerModeIsAvailable(const std::string& mode) {
 }
 
 inline bool vncEndpointIsIpLiteral(const std::string& value) {
-    const auto parsed = remotedesk::endpoint::ParseHost(
-        value, remotedesk::endpoint::ParseMode::Runtime);
+    const auto parsed = quickterm::endpoint::ParseHost(
+        value, quickterm::endpoint::ParseMode::Runtime);
     return parsed.ok &&
-        (parsed.endpoint.family() == remotedesk::endpoint::AddressFamily::Ipv4 ||
-         parsed.endpoint.family() == remotedesk::endpoint::AddressFamily::Ipv6);
+        (parsed.endpoint.family() == quickterm::endpoint::AddressFamily::Ipv4 ||
+         parsed.endpoint.family() == quickterm::endpoint::AddressFamily::Ipv6);
 }
 
 /**
@@ -42,13 +42,13 @@ inline bool vncNormalizeCertificateEndpoint(
     if (port < 1 || port > 65535) {
         return false;
     }
-    const auto parsed = remotedesk::endpoint::ParseFields(
+    const auto parsed = quickterm::endpoint::ParseFields(
         transportHost, static_cast<std::uint16_t>(port),
-        remotedesk::endpoint::ParseMode::Persisted);
+        quickterm::endpoint::ParseMode::Persisted);
     if (!parsed.ok) {
         return false;
     }
-    transportHost = remotedesk::endpoint::TransportHost(parsed.endpoint);
+    transportHost = quickterm::endpoint::TransportHost(parsed.endpoint);
     defaultServerName = parsed.endpoint.canonicalHost();
     return true;
 }
@@ -62,24 +62,24 @@ inline bool vncResolveCertificateIdentity(
     sendSni = false;
     if (!configuredServerName.empty()) {
         const auto parsedIdentity =
-            remotedesk::endpoint::ParseServerIdentity(configuredServerName);
+            quickterm::endpoint::ParseServerIdentity(configuredServerName);
         if (!parsedIdentity.ok) {
             return false;
         }
         identity = parsedIdentity.identity.canonicalName();
         sendSni = parsedIdentity.identity.kind() ==
-            remotedesk::endpoint::ServerIdentityKind::Dns;
+            quickterm::endpoint::ServerIdentityKind::Dns;
         return true;
     }
 
-    const auto parsedHost = remotedesk::endpoint::ParseHost(
-        transportHost, remotedesk::endpoint::ParseMode::Persisted);
+    const auto parsedHost = quickterm::endpoint::ParseHost(
+        transportHost, quickterm::endpoint::ParseMode::Persisted);
     if (!parsedHost.ok) {
         return false;
     }
     identity = parsedHost.endpoint.canonicalHost();
     sendSni = parsedHost.endpoint.family() ==
-        remotedesk::endpoint::AddressFamily::Hostname;
+        quickterm::endpoint::AddressFamily::Hostname;
     return true;
 }
 
@@ -91,13 +91,13 @@ inline bool vncFormatWebSocketAuthority(
     if (port < 1 || port > 65535) {
         return false;
     }
-    const auto parsed = remotedesk::endpoint::ParseFields(
+    const auto parsed = quickterm::endpoint::ParseFields(
         transportHost, static_cast<std::uint16_t>(port),
-        remotedesk::endpoint::ParseMode::Persisted);
+        quickterm::endpoint::ParseMode::Persisted);
     if (!parsed.ok) {
         return false;
     }
-    authority = remotedesk::endpoint::FormatUriAuthority(parsed.endpoint);
+    authority = quickterm::endpoint::FormatUriAuthority(parsed.endpoint);
     return true;
 }
 

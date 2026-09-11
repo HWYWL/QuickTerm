@@ -1,0 +1,89 @@
+[package]
+name = "quickterm"
+version = "0.1.0"
+edition = "2024"
+description = "QuickTerm backend core for HarmonyOS, bridged via NAPI"
+# 本 crate 的主体代码迁移自 MIT 授权的 NyaTerm，依 MIT 条款作为 QuickTerm 的一部分
+# 以 Apache-2.0 分发；NyaTerm 原始版权声明与 MIT 全文保留在 LICENSES/MIT.txt 与
+# 同目录 THIRD_PARTY_NOTICES.md。
+license = "Apache-2.0"
+
+[lib]
+name = "quickterm"
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+thiserror = "2"
+russh = { path = "vendor/russh/russh", default-features = false, features = ["des", "dsa", "flate2", "ring", "rsa"] }
+russh-sftp = { path = "vendor/russh-sftp" }
+zmodem2 = { path = "vendor/zmodem2" }
+libc = "0.2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "net", "time", "fs", "process", "io-util"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+nucleo-matcher = "0.3"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+redb = "4"
+aes-gcm = "0.10"
+aes = "0.8"
+cbc = "0.1"
+base64 = "0.22"
+sha2 = "0.10"
+sha1 = "0.10"
+sha3 = "0.10"
+pbkdf2 = "0.12"
+hmac = "0.12"
+md-5 = "0.10"
+hex = "0.4"
+zeroize = "1"
+rand = "0.8"
+async-trait = "0.1"
+futures-util = "0.3"
+tracing = "0.1"
+time = { version = "0.3", features = ["formatting", "local-offset", "macros"] }
+lazy_static = "1.5.0"
+regex = "1"
+notify = { version = "8.2.0", features = ["serde"] }
+tokio-socks = "0.5.2"
+async-http-proxy = { version = "1.2.5", features = ["runtime-tokio", "basic-auth"] }
+encoding_rs = "0.8"
+smallvec = "1"
+strip-ansi-escapes = "0.2"
+x509-cert = { version = "0.2", default-features = false, features = ["std"] }
+http = "1"
+urlencoding = "2"
+zip = "8"
+quick-xml = "0.40"
+# 鸿蒙 musl 无系统 TLS，native-tls 不可用，改用 rustls（纯 Rust）。
+# reqwest 的 `rustls` 默认用 aws-lc-rs（需 cmake，鸿蒙交叉编译困难），
+# 改用 `rustls-no-provider` + rustls 的 ring 后端（纯 Rust，无 C 编译）。
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "form", "query", "rustls-no-provider"] }
+opendal = { version = "0.58", default-features = false, features = [
+    "executors-tokio", "http-transport-reqwest-rustls-no-provider",
+    "services-aliyun-drive", "services-gdrive", "services-onedrive",
+    "services-s3", "services-webdav",
+    "layers-retry", "layers-timeout", "layers-tracing",
+] }
+quickterm-otp = { path = "crates/otp" }
+# RDP (IronRDP)。鸿蒙无 aws-lc-rs 编译条件，rustls 后端已 patch 为 ring（纯 Rust）。
+ironrdp = { version = "0.17", default-features = false, features = ["client", "client-clipboard", "cliprdr", "connector", "core", "input", "pdu", "rustls"] }
+# 直接依赖（经 [patch.crates-io] 指向 vendor）：读取 BITMAP_STATS 诊断计数
+ironrdp-session = { path = "vendor/ironrdp-session", default-features = false }
+
+[patch.crates-io]
+ironrdp-connector = { path = "vendor/ironrdp-connector" }
+ironrdp-client = { path = "vendor/ironrdp-client" }
+ironrdp-session = { path = "vendor/ironrdp-session" }
+ironrdp-tls = { path = "vendor/ironrdp-tls" }
+picky = { path = "vendor/picky" }
+sspi = { path = "vendor/sspi" }
+
+# 体积优化：release 默认 codegen-units=16。改用单 codegen unit 提升跨单元
+# 内联与死代码消除效果，减小最终 .text。参见 rust/Cargo.toml 中关于 lto 与
+# 「两个 staticlib 各自链接 std 会导致 duplicate symbol」的说明。
+[profile.release]
+opt-level = 3
+codegen-units = 1

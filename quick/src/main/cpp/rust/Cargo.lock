@@ -752,25 +752,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "490cc448043f947bae3cbee9c203358d62dbee0db12107a74be5c30ccfd09771"
 
 [[package]]
-name = "meatcore"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "anyhow",
- "async-trait",
- "futures",
- "hex",
- "rand",
- "russh",
- "russh-keys",
- "russh-sftp",
- "ssh-key",
- "tokio",
- "unicode-width",
- "vt100",
-]
-
-[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1042,6 +1023,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "quickcore"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "anyhow",
+ "async-trait",
+ "futures",
+ "hex",
+ "rand",
+ "russh",
+ "russh-keys",
+ "russh-sftp",
+ "ssh-key",
+ "tokio",
+ "unicode-width",
+ "vt100",
 ]
 
 [[package]]

@@ -1,8 +1,8 @@
-// 会话数据模型 —— 对应 meatshell src/config/struct/session.rs 的 Session（Phase 1 字段子集）
+// 会话数据模型
 // Rust 层暂只支持密码认证，私钥字段先持久化，Phase 4 接入
 import { util } from '@kit.ArkTS';
 
-// 端口转发规则（对应 meatshell tunnel 配置；Rust 侧后续接入）
+// 端口转发规则（Rust 侧后续接入）
 export interface TunnelRule {
   kind: string;       // 'L' 本地 | 'R' 远程 | 'D' 动态
   name: string;       // 可选
@@ -34,7 +34,7 @@ export class Session {
   // 先 UI + 持久化，连接时 Rust 侧后续逐项接入
   charset: string = 'UTF-8';              // 终端字符集：UTF-8 | GB2312 | GBK
   proxyType: string = '';                 // '' 无 | 'socks5' | 'http'
-  proxyAddr: string = '';                 // 代理地址 host:port（对齐原版 draft-proxy-hostport）
+  proxyAddr: string = '';                 // 代理地址 host:port
   jumpSessionId: string = '';             // 跳板机：另一会话 id，'' = 直接连接
   disableShellIntegration: boolean = false;
   tunnels: TunnelRule[] = [];

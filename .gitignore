@@ -10,12 +10,12 @@
 /.clang-tidy
 **/.test
 /.appanalyzer
-# Rust meatcore 构建产物
+# Rust quickcore 构建产物
 quick/src/main/cpp/rust/target
 quick/src/main/cpp/rust/target_ohos
-# Rust nyaterm 构建产物（含 target_nyaterm，体积可达 20GB，严禁入库）
-quick/src/main/cpp/rust/nyaterm/target
-quick/src/main/cpp/rust/nyaterm/target_nyaterm
+# Rust quickterm 构建产物（含 target_quickterm，体积可达 20GB，严禁入库）
+quick/src/main/cpp/rust/quickterm/target
+quick/src/main/cpp/rust/quickterm/target_quickterm
 /build-profile.json5.bak_api23
 /.workbuddy
 /.vscode

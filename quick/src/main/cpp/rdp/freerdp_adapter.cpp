@@ -166,9 +166,9 @@ bool resolveRdpEndpointRoute(const ConnectionConfig& cfg,
         errorMessage = "RDP endpoint port is invalid";
         return false;
     }
-    const auto targetEndpoint = remotedesk::endpoint::ParseFields(
+    const auto targetEndpoint = quickterm::endpoint::ParseFields(
         cfg.host, static_cast<std::uint16_t>(route.targetPort),
-        remotedesk::endpoint::ParseMode::Persisted);
+        quickterm::endpoint::ParseMode::Persisted);
     if (!targetEndpoint.ok) {
         errorCode = "E-RDP-ENDPOINT";
         errorMessage = "RDP target endpoint is invalid";
@@ -180,14 +180,14 @@ bool resolveRdpEndpointRoute(const ConnectionConfig& cfg,
         errorMessage = "RD Gateway target cannot use this device's interface scope";
         return false;
     }
-    route.targetHost = remotedesk::endpoint::TransportHost(targetEndpoint.endpoint);
+    route.targetHost = quickterm::endpoint::TransportHost(targetEndpoint.endpoint);
     const std::string configuredTargetName = cfg.targetServerName.empty()
         ? cfg.customHostname : cfg.targetServerName;
-    const auto targetIdentity = remotedesk::endpoint::ParseServerIdentity(
+    const auto targetIdentity = quickterm::endpoint::ParseServerIdentity(
         configuredTargetName.empty() ? targetEndpoint.endpoint.canonicalHost() :
             configuredTargetName);
     if (!targetIdentity.ok ||
-        targetIdentity.identity.kind() == remotedesk::endpoint::ServerIdentityKind::None) {
+        targetIdentity.identity.kind() == quickterm::endpoint::ServerIdentityKind::None) {
         errorCode = "E-RDP-IDENTITY";
         errorMessage = "RDP target server identity is invalid";
         return false;
@@ -206,20 +206,20 @@ bool resolveRdpEndpointRoute(const ConnectionConfig& cfg,
             errorMessage = "Microsoft RD Gateway requires gatewayHost";
             return false;
         }
-        const auto gatewayEndpoint = remotedesk::endpoint::ParseFields(
+        const auto gatewayEndpoint = quickterm::endpoint::ParseFields(
             cfg.gatewayHost, static_cast<std::uint16_t>(route.gatewayPort),
-            remotedesk::endpoint::ParseMode::Persisted);
+            quickterm::endpoint::ParseMode::Persisted);
         if (!gatewayEndpoint.ok) {
             errorCode = "E-RDP-ENDPOINT";
             errorMessage = "RDP Gateway endpoint is invalid";
             return false;
         }
-        route.gatewayHost = remotedesk::endpoint::TransportHost(gatewayEndpoint.endpoint);
-        const auto gatewayIdentity = remotedesk::endpoint::ParseServerIdentity(
+        route.gatewayHost = quickterm::endpoint::TransportHost(gatewayEndpoint.endpoint);
+        const auto gatewayIdentity = quickterm::endpoint::ParseServerIdentity(
             cfg.rdpGatewayServerName.empty() ? gatewayEndpoint.endpoint.canonicalHost() :
                 cfg.rdpGatewayServerName);
         if (!gatewayIdentity.ok ||
-            gatewayIdentity.identity.kind() == remotedesk::endpoint::ServerIdentityKind::None) {
+            gatewayIdentity.identity.kind() == quickterm::endpoint::ServerIdentityKind::None) {
             errorCode = "E-RDP-GATEWAY-SNI";
             errorMessage = "RDP Gateway server identity is invalid";
             return false;
@@ -738,25 +738,25 @@ RdpCertificateInfo probeGatewayCertificateOverTls(const std::string& host, int p
     }
 
     const std::string portText = std::to_string(effectivePort);
-    remotedesk::net::ConnectOptions connectOptions;
+    quickterm::net::ConnectOptions connectOptions;
     connectOptions.deadline = std::chrono::steady_clock::now() +
         std::chrono::milliseconds(5000);
     connectOptions.cancelled = cancelled;
     connectOptions.restoreBlocking = false;
-    remotedesk::net::ConnectResult connection;
-    const remotedesk::net::ResolveResult resolution =
-        remotedesk::net::ResolveAndConnectTcp(
+    quickterm::net::ConnectResult connection;
+    const quickterm::net::ResolveResult resolution =
+        quickterm::net::ResolveAndConnectTcp(
             host, portText, connectOptions, connection);
-    if (resolution.status != remotedesk::net::ResolveStatus::Ready) {
-        if (resolution.status == remotedesk::net::ResolveStatus::Cancelled ||
+    if (resolution.status != quickterm::net::ResolveStatus::Ready) {
+        if (resolution.status == quickterm::net::ResolveStatus::Cancelled ||
             rdpProbeCancelled(cancelled)) {
             return makeNetworkChangedProbeError(host, effectivePort);
         }
         return makeProbeError(host, effectivePort, -31, "Unable to resolve RD Gateway host");
     }
-    if (connection.status != remotedesk::net::ConnectStatus::Connected ||
+    if (connection.status != quickterm::net::ConnectStatus::Connected ||
         connection.descriptor < 0) {
-        if (connection.status == remotedesk::net::ConnectStatus::Cancelled ||
+        if (connection.status == quickterm::net::ConnectStatus::Cancelled ||
             rdpProbeCancelled(cancelled)) {
             return makeNetworkChangedProbeError(host, effectivePort);
         }
@@ -939,17 +939,17 @@ RdpCertificateInfo probeRdpCertificateOverTls(const std::string& host, int port,
     }
 
     const std::string portText = std::to_string(effectivePort);
-    remotedesk::net::ConnectOptions connectOptions;
+    quickterm::net::ConnectOptions connectOptions;
     connectOptions.deadline = std::chrono::steady_clock::now() +
         std::chrono::milliseconds(5000);
     connectOptions.cancelled = cancelled;
     connectOptions.restoreBlocking = false;
-    remotedesk::net::ConnectResult connection;
-    const remotedesk::net::ResolveResult resolution =
-        remotedesk::net::ResolveAndConnectTcp(
+    quickterm::net::ConnectResult connection;
+    const quickterm::net::ResolveResult resolution =
+        quickterm::net::ResolveAndConnectTcp(
             host, portText, connectOptions, connection);
-    if (resolution.status != remotedesk::net::ResolveStatus::Ready) {
-        if (resolution.status == remotedesk::net::ResolveStatus::Cancelled ||
+    if (resolution.status != quickterm::net::ResolveStatus::Ready) {
+        if (resolution.status == quickterm::net::ResolveStatus::Cancelled ||
             rdpProbeCancelled(cancelled)) {
             return makeNetworkChangedProbeError(host, effectivePort);
         }
@@ -959,9 +959,9 @@ RdpCertificateInfo probeRdpCertificateOverTls(const std::string& host, int port,
     }
     OH_LOG_INFO(LOG_APP, "[RDP-CERT] resolve ok host=%{public}s:%{public}d", logHost.c_str(), effectivePort);
 
-    if (connection.status != remotedesk::net::ConnectStatus::Connected ||
+    if (connection.status != quickterm::net::ConnectStatus::Connected ||
         connection.descriptor < 0) {
-        if (connection.status == remotedesk::net::ConnectStatus::Cancelled ||
+        if (connection.status == quickterm::net::ConnectStatus::Cancelled ||
             rdpProbeCancelled(cancelled)) {
             return makeNetworkChangedProbeError(host, effectivePort);
         }
@@ -1354,7 +1354,7 @@ static std::string sanitizeRdpDriveName(const std::string& name) {
             break;
         }
     }
-    return out.empty() ? "RemoteDesktop" : out;
+    return out.empty() ? "QuickTermtop" : out;
 }
 
 static int64_t steadyNowUs() {
@@ -7184,8 +7184,8 @@ int FreeRdpAdapter::connectInternal(
     // 在独立线程中执行 freerdp_connect(), 避免阻塞 NAPI/ArkTS UI
     const uint64_t connectGeneration =
         impl_->sessionGeneration.load(std::memory_order_acquire);
-    const remotedesk::net::NetworkGenerationSnapshot networkSnapshot =
-        remotedesk::net::ProcessNetworkGenerationFence().snapshot();
+    const quickterm::net::NetworkGenerationSnapshot networkSnapshot =
+        quickterm::net::ProcessNetworkGenerationFence().snapshot();
     if (!networkSnapshot.available) {
         impl_->connecting.store(false, std::memory_order_release);
         impl_->setState(
@@ -7232,7 +7232,7 @@ int FreeRdpAdapter::connectInternal(
             } catch (...) {
                 retained->impl_->connecting.store(false, std::memory_order_release);
                 if (!retained->impl_->stopRequested.load(std::memory_order_acquire) &&
-                    !remotedesk::net::ProcessNetworkGenerationFence().shouldCancel(
+                    !quickterm::net::ProcessNetworkGenerationFence().shouldCancel(
                         networkSnapshot)) {
                     retained->impl_->setState(
                         ConnectionState::ERROR,
@@ -7301,8 +7301,8 @@ void FreeRdpAdapter::connectThreadFunc(
         return impl_->sessionGeneration.load(std::memory_order_acquire) ==
                 expectedGeneration &&
             !impl_->stopRequested.load(std::memory_order_acquire) &&
-            !remotedesk::net::ProcessNetworkGenerationFence().shouldCancel(
-                remotedesk::net::NetworkGenerationSnapshot {
+            !quickterm::net::ProcessNetworkGenerationFence().shouldCancel(
+                quickterm::net::NetworkGenerationSnapshot {
                     expectedNetworkGeneration, true});
     };
     const auto cleanupAttempt = [this, expectedGeneration,
@@ -7601,7 +7601,7 @@ void FreeRdpAdapter::connectThreadFunc(
         const std::string drivePathId = SafeLog::HashForLog(cfg.rdDrivePath);
         OH_LOG_INFO(LOG_APP,
                     "[RDP] redirected drive requested for async post-connected mount: name=%{public}s drivePathId=%{public}s",
-                    cfg.rdDriveName.empty() ? "RemoteDesktop" : cfg.rdDriveName.c_str(),
+                    cfg.rdDriveName.empty() ? "QuickTermtop" : cfg.rdDriveName.c_str(),
                     drivePathId.c_str());
     }
 

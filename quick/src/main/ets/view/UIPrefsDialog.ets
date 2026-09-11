@@ -94,7 +94,7 @@ export struct UIPrefsDialog {
     return '#' + a + hex.substring(1);
   }
 
-  // ── 设置-字体分类的内容表单（对齐原版：大小/行距/加粗/光标类型/颜色/预览）──
+  // ── 设置-字体分类的内容表单（大小/行距/加粗/光标类型/颜色/预览）──
   @Builder
   prefRow(label: string, desc: string) {
     Column() {
@@ -153,7 +153,7 @@ export struct UIPrefsDialog {
       .onClick(onClick)
   }
 
-  // 光标颜色选择面板（对齐原版：当前色预览 + hex + 色块网格）
+  // 光标颜色选择面板（当前色预览 + hex + 色块网格）
   @Builder
   cursorColorPopup() {
     Column({ space: 10 }) {
@@ -445,7 +445,7 @@ export struct UIPrefsDialog {
     .scrollBar(BarState.Auto)
   }
 
-  // ── 界面设置弹窗（对齐原版设置：左侧分类列表 + 右侧内容区，内容开发中）────
+  // ── 界面设置弹窗（左侧分类列表 + 右侧内容区，内容开发中）────
   @Builder
   UIPrefItemRow(icon: Resource, label: string, index: number) {
     Row() {
@@ -879,7 +879,7 @@ export struct UIPrefsDialog {
                 .width('100%')
                 .alignItems(VerticalAlign.Top)
 
-                // 遮罩透明度（原版语义：越右壁纸越透出；纯色壁纸时无效果）
+                // 遮罩透明度（越右壁纸越透出；纯色壁纸时无效果）
                 Column() {
                   Text('遮罩')
                     .fontSize(FS_MD)
@@ -1376,7 +1376,7 @@ export struct UIPrefsDialog {
     .height('100%')
   }
 
-  // ── 快捷键弹窗（对齐原版 keyboard-shortcuts dialog：键位 chip + 说明 + 分组）──
+  // ── 快捷键弹窗（键位 chip + 说明 + 分组）──
   // 仅列出鸿蒙版实际实现的快捷键（Index.onKey / encodeKey）
   private shortcutGroups: ShortcutGroup[] = [
     {

@@ -10,8 +10,8 @@ public:
 
     static bool canRetryCancelledAttempt(
         int completedAttempt,
-        const remotedesk::net::NetworkGenerationSnapshot& captured,
-        const remotedesk::net::NetworkGenerationSnapshot& current) {
+        const quickterm::net::NetworkGenerationSnapshot& captured,
+        const quickterm::net::NetworkGenerationSnapshot& current) {
         return completedAttempt == 0 && current.available &&
             current.generation > captured.generation;
     }
@@ -25,7 +25,7 @@ public:
         UnavailableResult&& unavailableResult,
         RetryObserver&& retryObserver) {
         for (int attempt = 0; attempt < kMaximumAttempts; ++attempt) {
-            const remotedesk::net::NetworkGenerationSnapshot captured =
+            const quickterm::net::NetworkGenerationSnapshot captured =
                 snapshotProvider();
             if (!captured.available) {
                 return unavailableResult();
@@ -34,7 +34,7 @@ public:
             if (!isNetworkCancelled(result)) {
                 return result;
             }
-            const remotedesk::net::NetworkGenerationSnapshot current =
+            const quickterm::net::NetworkGenerationSnapshot current =
                 snapshotProvider();
             if (!canRetryCancelledAttempt(attempt, captured, current)) {
                 return result;

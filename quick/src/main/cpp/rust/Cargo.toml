@@ -1,9 +1,9 @@
 [package]
-name = "meatcore"
+name = "quickcore"
 version = "0.1.0"
 edition = "2021"
-description = "meatshell core ported for HarmonyOS (SSH/SFTP/terminal), bridged via NAPI"
-license = "MIT OR Apache-2.0"
+description = "QuickTerm core for HarmonyOS (SSH/SFTP/terminal), bridged via NAPI"
+license = "Apache-2.0"
 
 [lib]
 crate-type = ["staticlib"]
@@ -34,7 +34,7 @@ vt100 = { path = "vendor/vt100" }
 
 # 体积优化：release 默认 codegen-units=16，静态库因此偏大。单 codegen unit
 # 能提升跨单元内联与死代码消除效果，减小最终链接进 libquick.so 的 .text。
-# 注意：此处不能开 lto —— meatcore 与 nyaterm 是两个独立的 staticlib，各自
+# 注意：此处不能开 lto —— quickcore 与 quickterm 是两个独立的 staticlib，各自
 # 静态链接了 Rust std，开启 LTO 后 std 符号会由 weak/局部变为全局强符号，
 # ld.lld 链接时报大量 duplicate symbol（core::io::error::Error、std::sys::* 等）。
 [profile.release]

@@ -1,6 +1,6 @@
 // VT100/ANSI 终端模拟器（ArkTS）
-// 把 nyaterm 后端透传的解码文本流解析成结构化 ScreenFrame（复用现有 Canvas 渲染层）。
-// 输出与 meatshell 后端 Rust vt100 的「屏幕快照」对齐：lines + segs + 光标 + scrollback。
+// 把后端透传的解码文本流解析成结构化 ScreenFrame（复用现有 Canvas 渲染层）。
+// 输出为屏幕快照结构：lines + segs + 光标 + scrollback。
 import { ScreenSegment, ScreenFrame, idxToColor } from './Types';
 
 // serializeRow 的返回结构（ArkTS 要求对象字面量有显式声明的类型）

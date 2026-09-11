@@ -208,7 +208,7 @@ struct ConnectionConfig {
           sshProxyPort(0), sshHostKeyPromptEnabled(false),
           rdImageQuality(1), rdDirectIp(false), rdConnectionStrategy(), rdDirectPort(21118),
           rdLanDiscovery(true), rdPrivacyMode(false), rdAudioEnabled(true), rdClipboardEnabled(true),
-          rdDriveName("RemoteDesktop"), rdpAllowUntrustedRoot(false), rdpAllowHostMismatch(false),
+          rdDriveName("QuickTermtop"), rdpAllowUntrustedRoot(false), rdpAllowHostMismatch(false),
           rdpCertificateAllowUnpinnedOnce(false), rdpAllowStandardSecurityOnce(false),
           rdpTlsWithoutNla(false),
           rdpCertificateAllowTimeAnomalyOnce(false),

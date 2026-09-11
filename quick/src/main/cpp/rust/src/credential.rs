@@ -3,8 +3,7 @@
 //! 主密钥（32B）在首次初始化时用系统熵源随机生成，持久化到应用私有目录
 //! `{key_dir}/.credkey`（OHOS 应用沙箱隔离，其他应用不可读，Unix 下权限 0600），
 //! 进程内缓存于 OnceLock。对外暴露 encrypt/decrypt 纯函数，前端把密码/私钥口令等
-//! 敏感字段加密后再写入 Preferences，替代明文直存（对齐 nyaterm 的敏感字段
-//! AES-GCM 加密落盘）。
+//! 敏感字段加密后再写入 Preferences，替代明文直存（AES-GCM 加密落盘）。
 //!
 //! 密文格式：hex(nonce[12B] || ciphertext+tag[GCM]）。
 

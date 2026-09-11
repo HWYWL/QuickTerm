@@ -10,7 +10,7 @@ import testNapi from 'libquick.so';
 import { Session } from './Session';
 
 const DOMAIN: number = 0x0000;
-const PREF_NAME: string = 'quickshell';
+const PREF_NAME: string = 'quickterm';
 const KEY_SESSIONS: string = 'sessions';
 const KEY_EXTRA_GROUPS: string = 'extra_groups';
 const KEY_COLLAPSED: string = 'collapsed_groups';
@@ -58,7 +58,7 @@ export class SessionStore {
       }
       return list;
     } catch (e) {
-      hilog.info(DOMAIN, 'meatcore', 'SessionStore.load err');
+      hilog.info(DOMAIN, 'quickcore', 'SessionStore.load err');
       return [];
     }
   }
@@ -77,7 +77,7 @@ export class SessionStore {
       pref.putSync(KEY_COLLAPSED, JSON.stringify(collapsed));
       pref.flush();
     } catch (e) {
-      hilog.info(DOMAIN, 'meatcore', 'SessionStore.save err');
+      hilog.info(DOMAIN, 'quickcore', 'SessionStore.save err');
     }
   }
 

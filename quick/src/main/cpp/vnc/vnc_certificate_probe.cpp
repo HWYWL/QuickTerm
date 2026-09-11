@@ -148,22 +148,22 @@ WaitStatus waitForFd(int fd, short events, const ProbeDeadline& deadline,
 WaitStatus resolveAddresses(const std::string& host, const std::string& port,
                             const ProbeDeadline& deadline,
                             const std::shared_ptr<std::atomic_bool>& token,
-                            std::vector<remotedesk::net::ResolvedAddress>& addresses,
+                            std::vector<quickterm::net::ResolvedAddress>& addresses,
                             int& lookupResult) {
-    auto resolved = remotedesk::net::ResolveTcpAddresses(
+    auto resolved = quickterm::net::ResolveTcpAddresses(
         host, port, deadline.value, [token]() { return isCancelled(token); },
         AF_UNSPEC, kMaxResolvedAddresses);
     lookupResult = resolved.gaiError;
     addresses = std::move(resolved.addresses);
     switch (resolved.status) {
-    case remotedesk::net::ResolveStatus::Ready:
+    case quickterm::net::ResolveStatus::Ready:
         return addresses.empty() ? WaitStatus::Failed : WaitStatus::Ready;
-    case remotedesk::net::ResolveStatus::Cancelled:
+    case quickterm::net::ResolveStatus::Cancelled:
         return WaitStatus::Cancelled;
-    case remotedesk::net::ResolveStatus::TimedOut:
+    case quickterm::net::ResolveStatus::TimedOut:
         return WaitStatus::TimedOut;
-    case remotedesk::net::ResolveStatus::Failed:
-    case remotedesk::net::ResolveStatus::ResourceExhausted:
+    case quickterm::net::ResolveStatus::Failed:
+    case quickterm::net::ResolveStatus::ResourceExhausted:
         return WaitStatus::Failed;
     }
     return WaitStatus::Failed;
@@ -468,7 +468,7 @@ VncCertificateInfo probeVncCertificate(const VncCertificateProbeConfig& config) 
     }
 
     const std::string portText = std::to_string(config.port);
-    std::vector<remotedesk::net::ResolvedAddress> addresses;
+    std::vector<quickterm::net::ResolvedAddress> addresses;
     int lookup = EAI_FAIL;
     const WaitStatus resolveStatus = resolveAddresses(config.host, portText, deadline,
                                                       config.cancelled, addresses, lookup);
@@ -486,19 +486,19 @@ VncCertificateInfo probeVncCertificate(const VncCertificateProbeConfig& config) 
         return errorResult(config, VncCertificateProbeErrorCode::ResolveFailed);
     }
 
-    remotedesk::net::ConnectOptions options;
+    quickterm::net::ConnectOptions options;
     options.deadline = deadline.value;
     options.cancelled = [token = config.cancelled]() { return isCancelled(token); };
     options.restoreBlocking = false;
-    const remotedesk::net::ConnectResult connection =
-        remotedesk::net::ConnectTcpCandidates(addresses, options);
-    if (connection.status == remotedesk::net::ConnectStatus::Cancelled) {
+    const quickterm::net::ConnectResult connection =
+        quickterm::net::ConnectTcpCandidates(addresses, options);
+    if (connection.status == quickterm::net::ConnectStatus::Cancelled) {
         return errorResult(config, VncCertificateProbeErrorCode::Cancelled);
     }
-    if (connection.status == remotedesk::net::ConnectStatus::TimedOut) {
+    if (connection.status == quickterm::net::ConnectStatus::TimedOut) {
         return errorResult(config, VncCertificateProbeErrorCode::ConnectTimeout);
     }
-    if (connection.status != remotedesk::net::ConnectStatus::Connected ||
+    if (connection.status != quickterm::net::ConnectStatus::Connected ||
         connection.descriptor < 0) {
         return errorResult(config, VncCertificateProbeErrorCode::ConnectFailed);
     }

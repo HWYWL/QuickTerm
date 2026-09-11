@@ -1,0 +1,347 @@
+# QuickTerm
+
+> 运行在 HarmonyOS 平板 / 2-in-1 设备上的**多协议远程终端与远程桌面客户端**。
+
+把 SSH、Telnet、串口、RDP、VNC 收进同一个窗口：左侧是会话，右侧是标签页，
+终端仿真、远程桌面渲染、文件传输、端口转发与运维辅助工具共用一套底层连接与渲染管线。
+
+- **应用名**：QuickTerm
+- **Bundle Name**：`com.yi.term`
+- **版本**：2.0.0（versionCode 2）
+- **支持设备**：`tablet`、`2in1`
+- **运行平台**：HarmonyOS，`targetSdkVersion 6.1.1(24)` / `compatibleSdkVersion 6.1.0(23)`
+
+---
+
+## 界面预览
+
+| SSH 终端 | SSH 多会话 |
+| :---: | :---: |
+| ![SSH 终端](docs/images/ssh-1.jpg) | ![SSH 多会话](docs/images/ssh-2.jpg) |
+
+| RDP 远程桌面 | VNC 远程桌面 |
+| :---: | :---: |
+| ![RDP](docs/images/rdp.jpg) | ![VNC](docs/images/vnc.jpg) |
+
+---
+
+## 功能特性
+
+### 连接协议
+
+| 协议 | 说明 |
+| --- | --- |
+| **SSH** | 基于 `russh` 的完整实现，支持密码 / 公钥认证、跳板机（Proxy Jump）、`~/.ssh/config` 解析 |
+| **Telnet** | 支持自动登录配置、启动命令、终端字符集协商 |
+| **串口** | 波特率 / 数据位 / 停止位 / 校验 / 流控可配，启动时自动枚举本机串口设备 |
+| **RDP** | 真实 FreeRDP 3.x 适配器 + 原生 GL 渲染，支持硬解（VideoToolbox 等）/ FFmpeg 软解后备 |
+| **VNC** | 自研 RFB 引擎，支持 ZRLE 等编码、`DES` 认证、证书探测与传输层复用 |
+
+### 终端能力
+
+- VT 终端仿真（`VtTerminal`），含光标、滚动区、备用屏幕等控制序列处理
+- 终端内容语法高亮与自定义**高亮规则**（`HlRuleDialog`）
+- 多标签页（`TabBarView` / `TermTab`），标签可自由切换与关闭
+- **快捷命令 / 片段**（`SnippetsDialog`）与**批量执行**（`BatchExecDialog`）
+- **ZMODEM** 文件收发
+- 粘贴确认，避免多行命令误触发
+
+### 会话与凭据
+
+- 会话新建/编辑弹窗支持分组、备注、认证方式、字符集、代理等高级项
+- 主机密钥校验（`known_hosts`）与主机锁定（`host_locker`）
+- 凭据使用 AES-256-GCM 加密落盘，主密钥由设备级密钥库保护
+- **OTP** 动态口令支持
+- 会话数据持久化于 `quickterm.redb` / `nyaterm.redb`
+
+### 文件与传输
+
+- SFTP 文件浏览、上传下载、属性查看（`FilePropsDialog`）
+- 传输管理器与传输历史（`TransferManagerDialog` / `TransferHistory`）
+- 端口转发 / 隧道规则管理（`TunnelDialog`）
+
+### 远程桌面
+
+- XComponent Surface 上的 OpenGL ES 渲染管线（`gl_renderer`）
+- 帧泵 + 损伤区域累积（`rdp_frame_pump` / `rdp_damage_accumulator`），只在必要时上传纹理
+- 后台帧缓存（`rdp_background_frame_cache`）与 GL 上传闸门（`rdp_gl_upload_gate`）
+- 视频背压控制与性能计数器（`video_backpressure_controller` / `video_perf_counters`）
+- 剪贴板双向桥接，支持文件剪贴板（`rdp_file_clipboard_bridge`）
+- 远程光标快照、键盘捕获（含 RDP 键盘捕获专用路径）
+- RDP 诊断 HUD（`RdpDiagnosticsHud`），可实时查看连接与解码指标
+
+### 运维辅助
+
+- 系统信息面板（`SysInfoDialog` / `SysInfoState`）
+- 实时监控面板（`MonitorPanel` / `MonitorDialog`）与仪表盘（`DashboardDialog`）
+- 远程执行（`remote_exec`）、会话录制（`recording`）、历史检索（`history`）
+- 导入既有终端工具配置（`importer`）、便携快照（`portable_snapshot`）
+- 网络状态感知：网络世代栅栏（`network_generation_fence`）+ Happy Eyeballs 连接（`happy_eyeballs_connector`）
+
+---
+
+## 技术架构
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│  ArkTS / ArkUI                                               │
+│  pages/Index.ets（单页应用） + view/（21 个对话框/面板组件）   │
+│  model/（VtTerminal、SyntaxHighlighter、Session、Theme…）      │
+└───────────────────────────┬──────────────────────────────────┘
+                            │ NAPI（模块名 quick / libquick.so）
+┌───────────────────────────▼──────────────────────────────────┐
+│  C++ Native（C++17，arm64-v8a）                               │
+│  rdp/     FreeRDP 3.x 适配器、帧泵、剪贴板桥、认证策略          │
+│  vnc/     自研 RFB 引擎（ZRLE 解码、DES、传输、证书探测）        │
+│  render/  GL 渲染、硬解 / 软解、背压与性能计数                  │
+│  audio/   OHAudio 播放/采集、输入与剪贴板桥                     │
+│  common/  端点地址策略、Happy Eyeballs、网络世代栅栏、日志       │
+│  security/ 摘要工具与主机锁                                    │
+└───────────────────────────┬──────────────────────────────────┘
+                            │ C ABI + TSFN 事件回推
+┌───────────────────────────▼──────────────────────────────────┐
+│  Rust 静态库                                                  │
+│  quickcore（ssh / sftp / tunnel / credential）                │
+│  quickterm（会话、终端仿真后端、录制、监控、云同步…）            │
+└──────────────────────────────────────────────────────────────┘
+```
+
+**分工原则**：网络协议与状态机放在 Rust；需要直接触达系统图形/音频/输入栈的部分放在 C++；
+UI 与平台能力（剪贴板、文件选择器、字体、钥匙串）留在 ArkTS，由 Rust 通过桥接层回调。
+
+---
+
+## 目录结构
+
+```
+QuickTerm/
+├── AppScope/                     # 应用级配置与资源（bundleName、版本、图标）
+├── build-profile.json5           # 签名配置、product、SDK 版本、ABI
+├── oh-package.json5              # 根依赖（仅测试框架）
+├── docs/images/                  # README 界面截图
+└── quick/                        # 唯一 entry 模块
+    ├── libs/                     # 预编译三方库
+    │   ├── openssl/install/      #   OpenSSL 静态库（TLS / NLA / 摘要）
+    │   ├── freerdp-ohos/         #   FreeRDP 3.x 头文件与静态库（按 ABI 分目录）
+    │   └── ffmpeg-ohos/          #   FFmpeg 软件解码（可选，缺失则仅硬解）
+    └── src/
+        ├── main/
+        │   ├── ets/
+        │   │   ├── pages/Index.ets           # 主页面（单页应用）
+        │   │   ├── view/                     # 对话框与面板组件
+        │   │   ├── model/                     # 终端仿真、会话、主题、类型
+        │   │   ├── quickability/              # 入口 Ability
+        │   │   └── quickbackupability/        # 数据备份扩展
+        │   ├── cpp/
+        │   │   ├── CMakeLists.txt             # 原生构建总入口
+        │   │   ├── napi_init.cpp              # NAPI 模块注册
+        │   │   ├── extensions/                # NAPI 层与适配器契约
+        │   │   ├── rdp/ vnc/ render/ audio/   # 协议与渲染管线
+        │   │   ├── common/ input/ security/   # 通用工具
+        │   │   └── rust/                      # Rust 源码（quickcore + quickterm）
+        │   └── resources/                     # 字符串、颜色、图标、备份配置
+        └── ohosTest/                          # 测试模块
+```
+
+---
+
+## 环境要求
+
+| 组件 | 要求 |
+| --- | --- |
+| DevEco Studio | 支持 `modelVersion 6.1.1` 的版本 |
+| HarmonyOS SDK | API 23（compatible）/ API 24（target） |
+| Node.js | 随 DevEco Studio 提供 |
+| CMake | ≥ 3.5.0（构建脚本内声明） |
+| Rust 工具链 | rustup + `aarch64-unknown-linux-ohos` target |
+| 目标 ABI | 仅 `arm64-v8a` |
+
+Rust 交叉编译目标：
+
+```bash
+rustup target add aarch64-unknown-linux-ohos
+```
+
+---
+
+## 构建
+
+1. 用 DevEco Studio 打开工程根目录。
+2. 在 **Project Structure → Signing Configs** 中重新配置签名（见下节）。
+3. 选择 product `default`（调试）或 `release`（发布），Build Mode 选 `debug` / `release`。
+4. 执行 Build / Run。
+
+构建过程会自动串联 Native 层：
+
+- CMake 先调用 `cargo build --release --target aarch64-unknown-linux-ohos` 生成
+  `libquickcore.a` 与 `libquickterm.a`；
+- 随后编译 C++ 源并链接 FreeRDP / OpenSSL / FFmpeg 静态库与两个 Rust 静态库，
+  产出 NAPI 模块 `libquick.so`。
+
+**关于 cargo 路径**：`quick/src/main/cpp/CMakeLists.txt` 中 `RUST_CARGO` 默认为
+`C:/Users/Administrator/.cargo/bin/cargo.exe`。若本机路径不同，设置环境变量 `CARGO` 覆盖即可。
+
+**无 Rust 工具链时**：若 `cargo` 不存在但预编译静态库已就位，构建会打印警告并直接使用
+预编译产物；两者皆缺则构建失败并给出提示。
+
+**构建产物体积**：Rust 的 `target` / `target_quickterm` 目录体积可观（后者可达 20 GB），
+已在 `.gitignore` 中排除，请勿入库。
+
+---
+
+## 签名配置
+
+`build-profile.json5` 中定义了两套签名：
+
+| 名称 | 用途 | 证书 |
+| --- | --- | --- |
+| `default` | 调试（自动签名） | `%USERPROFILE%\.ohos\config\default_QuickTerm_*.cer` |
+| `release` | 发布 | 自定义证书（`QuickShell`） |
+
+签名材料文件路径为**开发者本机绝对路径**，克隆到其他机器后需要在 DevEco Studio 中重新配置。
+
+> 注意：更换签名材料会改变应用的 `appId`（设备端以 `oldAppIds` 记录历史身份）。
+> 同一台设备从旧签名切换到新签名时，安装无法作为同一应用的覆盖升级处理。
+
+---
+
+## 权限
+
+| 权限 | 用途 |
+| --- | --- |
+| `ohos.permission.INTERNET` | 建立 SSH / Telnet / RDP / VNC 等网络连接 |
+| `ohos.permission.READ_PASTEBOARD` | 远程桌面需要把剪贴板内容粘贴到远端主机 |
+
+---
+
+## 说明与限制
+
+- 目前为**单页面应用**（`pages/Index`），设置类功能均以对话框/面板形式承载。
+- 本机 PTY 终端未在此平台上实现，终端类会话支持 **串口** 与 **Telnet**。
+- FFmpeg 软件解码为可选依赖：缺少时自动降级为纯硬件解码路径。
+- Debug 构建下 VNC 热路径（线协议 / 传输 / 引擎）单独开启 `-O2`，避免全屏 ZRLE 解码被人为拖慢。
+- 链接期已启用 `--gc-sections` / `--exclude-libs=ALL` / `--icf=all` 做体积裁剪；
+  Rust 侧 `[profile.release]` 使用 `codegen-units = 1` 但**不开启 LTO**（两个 `staticlib`
+  各自静态链接 Rust 标准库，开启 LTO 会产生重复符号）。
+
+---
+
+## 致谢
+
+QuickTerm 的实现建立在众多开源项目之上，在此向作者与社区致以诚挚感谢。
+下列项目名称均可点击跳转至对应仓库。
+
+### 特别感谢
+
+以下三个项目对本项目的成型有直接帮助，单独列出：
+
+- [**RemoteDeskHarmonyOS**](https://github.com/Mydstiny/RemoteDeskHarmonyOS) —— 面向 HarmonyOS NEXT 的
+  原生多协议远程桌面客户端（ArkUI + C/C++ NAPI + Rust，覆盖 RDP / RustDesk / SSH / SFTP / VNC /
+  Moonlight）。**QuickTerm 所用的 OHOS 预编译 FreeRDP / WinPR 链路来自该项目**：
+  `quick/libs/freerdp-ohos/arm64-v8a` 下的 21 个库文件与其上游**逐文件 SHA256 完全一致**。
+  随之受益的还有该项目提交给 FreeRDP 的一组补丁——IP 字面量省略 TLS SNI、有界双栈 TCP 竞速、
+  网关安全的双栈路由、OHOS 线程终止修复；本仓库 `rdp/` 管线的地址族策略与连接竞速正是建立在这套
+  改动之上。取用的是该项目**声明为 Apache-2.0 的 `freerdp-ohos` 组件**，未取用其 AGPL-3.0
+  应用代码，许可边界详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+- [**meatshell**](https://github.com/yituorou/meatshell) —— 轻量、低内存占用的 SSH / 终端客户端
+  （Rust + [Slint](https://slint.dev)，灵感源自 FinalShell），把资源监控侧栏、会话管理与多标签
+  终端整合在同一工作区。作为同领域的先行项目，它为本项目的功能取舍与交互组织提供了重要参照
+  （该项目未附带许可证文件，本项目仅作思路参照，未复制其代码）。
+- [**NyaTerm**](https://github.com/nyakang/nyaterm) —— 基于 Tauri、React 与 Rust 的现代远程终端
+  工作台，在单一桌面客户端内集成 SSH、本地 Shell、Telnet、串口、RDP、VNC、SFTP、隧道、OTP 与
+  加密同步。**QuickTerm 的 HarmonyOS Rust 后端即由 NyaTerm 的桌面端 Rust 后端
+  （`src-tauri/`）迁移而来**：`quick/src/main/cpp/rust/quickterm` 下的 `src/`
+  （`config` / `core` / `storage` / `utils` 等）与 `crates/otp` 均出自该项目，
+  逐文件映射见其 [`MIGRATION_MAP.md`](quick/src/main/cpp/rust/quickterm/MIGRATION_MAP.md)。
+  使用侧仅剥离 Tauri 运行时、改以 NAPI + TSFN 桥接并适配 OHOS 平台。该部分代码原始许可为 MIT，
+  现作为 QuickTerm 的一部分以 Apache-2.0 分发，NyaTerm 的原始版权声明与 MIT 许可全文始终保留，
+  见 [`LICENSES/MIT.txt`](LICENSES/MIT.txt) 与
+  [`quickterm/THIRD_PARTY_NOTICES.md`](quick/src/main/cpp/rust/quickterm/THIRD_PARTY_NOTICES.md)。
+  这是本项目最核心的上游依赖，特此郑重致谢。
+
+感谢三位作者 [@Mydstiny](https://github.com/Mydstiny)、[@yituorou](https://github.com/yituorou)
+与 [@nyakang](https://github.com/nyakang)。
+
+### 协议引擎与编解码
+
+| 项目 | 版本 | 在本项目中的作用 |
+| --- | --- | --- |
+| [**FreeRDP**](https://github.com/FreeRDP/FreeRDP) | 3.26.1 | RDP 协议实现，`rdp/` 原生管线的基础（含 WinPR 与客户端通道） |
+| [**IronRDP**](https://github.com/Devolutions/IronRDP) | 0.17 | RDP 协议实现（`ironrdp-client` / `-session` / `-connector` / `-tls` 套件） |
+| [**russh**](https://github.com/warp-tech/russh) | 0.49 | SSH 协议栈（含 `russh-config`、`russh-util`、`pageant`） |
+| [**russh-sftp**](https://github.com/AspectUnk/russh-sftp) | 2.x | SFTP 文件传输 |
+| [**russh-cryptovec**](https://github.com/warp-tech/russh) | 0.48 | SSH 加密缓冲区 |
+| [**vt100-rust**](https://github.com/doy/vt100-rust) | 0.15.2 | VT 终端状态机 |
+| [**zmodem2**](https://codeberg.org/jarkko/zmodem2) | 0.5.0 | ZMODEM 文件收发 |
+| [**OpenSSL**](https://github.com/openssl/openssl) | 3.4.1 | FreeRDP 的 TLS / NLA 与主机锁摘要 |
+| [**FFmpeg**](https://github.com/FFmpeg/FFmpeg) | 8.x（libavcodec 62） | 远程桌面软件解码后备：`libavcodec` / `libswscale` / `libavutil` |
+| [**picky-rs**](https://github.com/Devolutions/picky-rs) | — | X.509 证书处理 |
+| [**sspi-rs**](https://github.com/devolutions/sspi-rs) | — | NTLM / NLA 认证 |
+
+### 基础设施
+
+| 项目 | 在本项目中的作用 |
+| --- | --- |
+| [**Tokio**](https://github.com/tokio-rs/tokio) | 异步运行时，网络 / 文件 / 进程 IO |
+| [**rustls**](https://github.com/rustls/rustls) + [**ring**](https://github.com/briansmith/ring) | 纯 Rust TLS（鸿蒙 musl 无系统 TLS，这条路径是必需的） |
+| [**RustCrypto**](https://github.com/RustCrypto) | `aes-gcm` / `aes` / `cbc` / `sha1` / `sha2` / `sha3` / `hmac` / `pbkdf2` / `md-5` 等加密原语 |
+| [**Serde**](https://github.com/serde-rs/serde) | 序列化，NAPI 与 Rust 之间的数据交换 |
+| [**redb**](https://github.com/cberner/redb) | 嵌入式数据库，承载会话、历史与快捷命令 |
+| [**Apache OpenDAL**](https://github.com/apache/opendal) | 云同步后端：OneDrive / Google Drive / 阿里云盘 / S3 / WebDAV |
+| [**Reqwest**](https://github.com/seanmonstar/reqwest) | 云同步与网盘的 HTTP 客户端 |
+| [**tracing**](https://github.com/tokio-rs/tracing) | 日志与可观测性 |
+| [**futures-rs**](https://github.com/rust-lang/futures-rs) | 异步流与组合子 |
+| [**tokio-socks**](https://github.com/sfackler/tokio-socks) | SOCKS 代理 |
+| [**notify**](https://github.com/notify-rs/notify) | 文件变更监听 |
+
+### 工具库
+
+| 项目 | 在本项目中的作用 |
+| --- | --- |
+| [**nucleo**](https://github.com/helix-editor/nucleo) | 模糊匹配，用于搜索与过滤 |
+| [**encoding_rs**](https://github.com/hsivonen/encoding_rs) | 终端字符集转换 |
+| [**quick-xml**](https://github.com/tafia/quick-xml) | XML 解析 |
+| [**zip-rs**](https://github.com/zip-rs/zip2) | 归档读写，配置导入导出 |
+| [**rust-url**](https://github.com/servo/rust-url) | URL 解析 |
+| [**uuid**](https://github.com/uuid-rs/uuid) | 标识符生成 |
+| [**base64**](https://github.com/marshallpierce/rust-base64) | Base64 编解码 |
+| [**rust-hex**](https://github.com/KokaKiwi/rust-hex) | 十六进制编解码 |
+| [**rand**](https://github.com/rust-random/rand) | 随机数 |
+| [**regex**](https://github.com/rust-lang/regex) | 正则匹配 |
+| [**thiserror**](https://github.com/dtolnay/thiserror) | 错误类型派生 |
+| [**time**](https://github.com/time-rs/time) | 时间格式化与时区 |
+| [**lazy_static**](https://github.com/rust-lang-nursery/lazy-static.rs) | 惰性静态初始化 |
+| [**smallvec**](https://github.com/servo/rust-smallvec) | 小容量向量优化 |
+| [**zeroize**](https://github.com/RustCrypto/utils) | 敏感数据擦除 |
+| [**strip-ansi-escapes**](https://github.com/luser/strip-ansi-escapes) | ANSI 转义剥离 |
+
+### 向上游反馈的本地修补
+
+为适配 HarmonyOS 运行时限制，仓库内 `vendor/` 保留了两处补丁，原项目同样值得致谢：
+
+- [**russh-cryptovec**](https://github.com/warp-tech/russh)（`rust/vendor/russh-cryptovec`）：
+  OHOS 应用的 `RLIMIT_MEMLOCK` 很小，`mlock` 失败会导致原实现 panic，表现为 SSH 会话运行
+  数十秒后被静默杀死。补丁将 `mlock` / `munlock` 失败降级为忽略。
+- [**vt100**](https://github.com/doy/vt100-rust)（`rust/vendor/vt100`）：缺少 deferred wrap
+  处理，恰好写满一行宽度再跟 `\r\n` 会多出一个空行（宽 `ls` 输出、长 banner 行下方
+  「凸出一块」）。补丁在 `lf()` 中实现延迟换行。
+
+---
+
+## 许可证
+
+本项目以 **Apache-2.0** 发布，全文见 [`LICENSE`](LICENSE)，归属声明见 [`NOTICE`](NOTICE)。
+
+发行产物中包含若干第三方组件，各自适用其原始许可，完整的来源、许可与义务记录在
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。其中两项需要特别注意：
+
+- **NyaTerm（MIT）**：本项目的鸿蒙 Rust 后端主体代码由其迁移而来。该部分代码原始许可为 MIT，
+  现作为 QuickTerm 的一部分以 Apache-2.0 分发，NyaTerm 的原始版权声明与 MIT 许可全文保留在
+  [`LICENSES/MIT.txt`](LICENSES/MIT.txt)。
+- **FFmpeg（LGPL-2.1-or-later）**：`quick/libs/ffmpeg-ohos` 以**静态库**形式链接进 `libquick.so`，
+  触发 LGPL-2.1 §6 的重新链接义务。若不依赖软件解码，可移除该目录，让 `CMakeLists.txt` 自动降级为
+  硬解-only，从而完全免除该义务。
+
+---
+
+<p align="center">感谢所有开源作者</p>

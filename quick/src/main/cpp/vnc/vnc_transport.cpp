@@ -76,8 +76,8 @@ bool isCancelled(const std::shared_ptr<std::atomic_bool>& token,
         return true;
     }
     return networkGeneration != 0 &&
-        remotedesk::net::ProcessNetworkGenerationFence().shouldCancel(
-            remotedesk::net::NetworkGenerationSnapshot {
+        quickterm::net::ProcessNetworkGenerationFence().shouldCancel(
+            quickterm::net::NetworkGenerationSnapshot {
                 networkGeneration, true});
 }
 
@@ -106,8 +106,8 @@ TransportWaitStatus resolveTransportAddresses(
     const TransportDeadline& deadline,
     const std::shared_ptr<std::atomic_bool>& cancelled,
     uint64_t networkGeneration,
-    std::vector<remotedesk::net::ResolvedAddress>& addresses, int& lookupResult) {
-    auto resolved = remotedesk::net::ResolveTcpAddresses(
+    std::vector<quickterm::net::ResolvedAddress>& addresses, int& lookupResult) {
+    auto resolved = quickterm::net::ResolveTcpAddresses(
         host, port, deadline.value,
         [cancelled, networkGeneration]() {
             return isCancelled(cancelled, networkGeneration);
@@ -116,14 +116,14 @@ TransportWaitStatus resolveTransportAddresses(
     lookupResult = resolved.gaiError;
     addresses = std::move(resolved.addresses);
     switch (resolved.status) {
-    case remotedesk::net::ResolveStatus::Ready:
+    case quickterm::net::ResolveStatus::Ready:
         return addresses.empty() ? TransportWaitStatus::Failed : TransportWaitStatus::Ready;
-    case remotedesk::net::ResolveStatus::Cancelled:
+    case quickterm::net::ResolveStatus::Cancelled:
         return TransportWaitStatus::Cancelled;
-    case remotedesk::net::ResolveStatus::TimedOut:
+    case quickterm::net::ResolveStatus::TimedOut:
         return TransportWaitStatus::TimedOut;
-    case remotedesk::net::ResolveStatus::Failed:
-    case remotedesk::net::ResolveStatus::ResourceExhausted:
+    case quickterm::net::ResolveStatus::Failed:
+    case quickterm::net::ResolveStatus::ResourceExhausted:
         return TransportWaitStatus::Failed;
     }
     return TransportWaitStatus::Failed;
@@ -286,7 +286,7 @@ bool VncTransport::connectTcp(const std::string& host, int port,
                               std::string& error) {
     const TransportDeadline deadline {deadlineValue};
     const std::string portText = std::to_string(port);
-    std::vector<remotedesk::net::ResolvedAddress> addresses;
+    std::vector<quickterm::net::ResolvedAddress> addresses;
     int lookup = EAI_FAIL;
     const TransportWaitStatus resolveStatus = resolveTransportAddresses(
         host, portText, deadline, cancelled, networkGeneration,
@@ -306,7 +306,7 @@ bool VncTransport::connectTcp(const std::string& host, int port,
         return false;
     }
 
-    remotedesk::net::ConnectOptions options;
+    quickterm::net::ConnectOptions options;
     options.deadline = deadlineValue;
     options.cancelled = [cancelled, networkGeneration]() {
         return isCancelled(cancelled, networkGeneration);
@@ -315,17 +315,17 @@ bool VncTransport::connectTcp(const std::string& host, int port,
 #if defined(RDP_TESTS_ONLY)
     options.afterRestoreForTest = afterConnectRestoreForTesting_;
 #endif
-    const remotedesk::net::ConnectResult connection =
-        remotedesk::net::ConnectTcpCandidates(addresses, options);
-    if (connection.status == remotedesk::net::ConnectStatus::Cancelled) {
+    const quickterm::net::ConnectResult connection =
+        quickterm::net::ConnectTcpCandidates(addresses, options);
+    if (connection.status == quickterm::net::ConnectStatus::Cancelled) {
         error = "E-VNC-CERT-CANCELLED";
         return false;
     }
-    if (connection.status == remotedesk::net::ConnectStatus::TimedOut) {
+    if (connection.status == quickterm::net::ConnectStatus::TimedOut) {
         error = "E-VNC-CERT-CONNECT-TIMEOUT";
         return false;
     }
-    if (connection.status != remotedesk::net::ConnectStatus::Connected ||
+    if (connection.status != quickterm::net::ConnectStatus::Connected ||
         connection.descriptor < 0) {
         error = "unable to connect to VNC endpoint";
         return false;

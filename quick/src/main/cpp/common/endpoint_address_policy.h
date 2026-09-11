@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string>
 
-namespace remotedesk::endpoint {
+namespace quickterm::endpoint {
 
 enum class AddressFamily {
     Hostname,
@@ -127,4 +127,4 @@ std::string FormatUriAuthority(const Address& endpoint);
 ServerIdentityResult ParseServerIdentity(const std::string& input);
 IdentityResult IdentityV2(const Address& endpoint, const ServerIdentity& serverIdentity = {});
 
-} // namespace remotedesk::endpoint
+} // namespace quickterm::endpoint

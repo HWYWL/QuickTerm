@@ -1,5 +1,5 @@
-#ifndef REMOTEDESK_SHARED_SESSION_CONTEXT_H
-#define REMOTEDESK_SHARED_SESSION_CONTEXT_H
+#ifndef QUICKTERM_SHARED_SESSION_CONTEXT_H
+#define QUICKTERM_SHARED_SESSION_CONTEXT_H
 
 #include "video_perf_counters.h"
 
@@ -14,4 +14,4 @@ void DeactivateAllSharedSessionSinks() noexcept;
 
 } // namespace Render
 
-#endif // REMOTEDESK_SHARED_SESSION_CONTEXT_H
+#endif // QUICKTERM_SHARED_SESSION_CONTEXT_H

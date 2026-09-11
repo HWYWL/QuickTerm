@@ -11,8 +11,8 @@ endif()
 include_directories(${NATIVERENDER_ROOT_PATH}
                     ${NATIVERENDER_ROOT_PATH}/include)
 
-# ── meatcore (Rust) ─────────────────────────────────────────────────────────
-# meatshell 核心的鸿蒙移植静态库，由 cargo 预编译（见 rust/ 目录）。
+# ── quickcore (Rust) ─────────────────────────────────────────────────────────
+# QuickTerm 核心的鸿蒙静态库，由 cargo 预编译（见 rust/ 目录）。
 # CMake 按当前 ABI 选择对应的 .a：arm64-v8a → aarch64-unknown-linux-ohos，
 # x86_64 → x86_64-unknown-linux-ohos。
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
@@ -23,8 +23,8 @@ else()
     set(RUST_TARGET "aarch64-unknown-linux-ohos")
 endif()
 
-set(RUST_OUT_LIB ${NATIVERENDER_ROOT_PATH}/rust/target_ohos/${RUST_TARGET}/release/libmeatcore.a)
-message(STATUS "meatcore rust lib: ${RUST_OUT_LIB}")
+set(RUST_OUT_LIB ${NATIVERENDER_ROOT_PATH}/rust/target_ohos/${RUST_TARGET}/release/libquickcore.a)
+message(STATUS "quickcore rust lib: ${RUST_OUT_LIB}")
 
 # 自动编译 Rust 静态库：DevEco 一键构建时若 Rust 源码有更新，先跑 cargo build。
 # cargo 路径按本机 rustup 默认安装位置；如有差异可修改 RUST_CARGO 变量。
@@ -56,50 +56,50 @@ if(RUST_CARGO_AVAILABLE)
             ${NATIVERENDER_ROOT_PATH}/rust/src/ssh.rs
             ${NATIVERENDER_ROOT_PATH}/rust/src/sftp.rs
             ${NATIVERENDER_ROOT_PATH}/rust/.cargo/config.toml
-        COMMENT "Building meatcore (Rust) for ${RUST_TARGET}"
+        COMMENT "Building quickcore (Rust) for ${RUST_TARGET}"
         VERBATIM
     )
-    add_custom_target(meatcore ALL DEPENDS ${RUST_OUT_LIB})
+    add_custom_target(quickcore ALL DEPENDS ${RUST_OUT_LIB})
 elseif(EXISTS ${RUST_OUT_LIB})
-    add_custom_target(meatcore ALL DEPENDS ${RUST_OUT_LIB})
+    add_custom_target(quickcore ALL DEPENDS ${RUST_OUT_LIB})
 else()
     message(FATAL_ERROR
-        "meatcore 静态库缺失且本机无 cargo：${RUST_OUT_LIB}\n"
+        "quickcore 静态库缺失且本机无 cargo：${RUST_OUT_LIB}\n"
         "请安装 Rust 工具链（rustup）后重新构建。")
 endif()
 
-# ── nyaterm (Rust) ──────────────────────────────────────────────────────────
-# NyaTerm 后端移植静态库。cargo 在 rust/nyaterm 目录执行（其 .cargo/config.toml
-# 配置了 target_nyaterm 输出目录 + 鸿蒙 clang/llvm-ar 交叉编译环境变量，供
+# ── quickterm (Rust) ──────────────────────────────────────────────────────────
+# QuickTerm 后端静态库。cargo 在 rust/quickterm 目录执行（其 .cargo/config.toml
+# 配置了 target_quickterm 输出目录 + 鸿蒙 clang/llvm-ar 交叉编译环境变量，供
 # vendor russh 0.62 的 ring C 代码编译）。
-set(NYATERM_OUT_LIB ${NATIVERENDER_ROOT_PATH}/rust/nyaterm/target_nyaterm/${RUST_TARGET}/release/libnyaterm.a)
-message(STATUS "nyaterm rust lib: ${NYATERM_OUT_LIB}")
+set(QUICKTERM_OUT_LIB ${NATIVERENDER_ROOT_PATH}/rust/quickterm/target_quickterm/${RUST_TARGET}/release/libquickterm.a)
+message(STATUS "quickterm rust lib: ${QUICKTERM_OUT_LIB}")
 
 if(RUST_CARGO_AVAILABLE)
     add_custom_command(
-        OUTPUT ${NYATERM_OUT_LIB}
+        OUTPUT ${QUICKTERM_OUT_LIB}
         COMMAND ${RUST_CARGO} build --release --target ${RUST_TARGET}
-        WORKING_DIRECTORY ${NATIVERENDER_ROOT_PATH}/rust/nyaterm
+        WORKING_DIRECTORY ${NATIVERENDER_ROOT_PATH}/rust/quickterm
         DEPENDS
-            ${NATIVERENDER_ROOT_PATH}/rust/nyaterm/Cargo.toml
-            ${NATIVERENDER_ROOT_PATH}/rust/nyaterm/src/lib.rs
-            ${NATIVERENDER_ROOT_PATH}/rust/nyaterm/src/ffi.rs
-            ${NATIVERENDER_ROOT_PATH}/rust/nyaterm/.cargo/config.toml
-        COMMENT "Building nyaterm (Rust) for ${RUST_TARGET}"
+            ${NATIVERENDER_ROOT_PATH}/rust/quickterm/Cargo.toml
+            ${NATIVERENDER_ROOT_PATH}/rust/quickterm/src/lib.rs
+            ${NATIVERENDER_ROOT_PATH}/rust/quickterm/src/ffi.rs
+            ${NATIVERENDER_ROOT_PATH}/rust/quickterm/.cargo/config.toml
+        COMMENT "Building quickterm (Rust) for ${RUST_TARGET}"
         VERBATIM
     )
-    add_custom_target(nyaterm ALL DEPENDS ${NYATERM_OUT_LIB})
-elseif(EXISTS ${NYATERM_OUT_LIB})
-    add_custom_target(nyaterm ALL DEPENDS ${NYATERM_OUT_LIB})
+    add_custom_target(quickterm ALL DEPENDS ${QUICKTERM_OUT_LIB})
+elseif(EXISTS ${QUICKTERM_OUT_LIB})
+    add_custom_target(quickterm ALL DEPENDS ${QUICKTERM_OUT_LIB})
 else()
     message(FATAL_ERROR
-        "nyaterm 静态库缺失且本机无 cargo：${NYATERM_OUT_LIB}\n"
+        "quickterm 静态库缺失且本机无 cargo：${QUICKTERM_OUT_LIB}\n"
         "请安装 Rust 工具链（rustup）后重新构建。")
 endif()
 
 # ═══════════════════════════════════════════════════════════════════════════
-# RDP 原生管线（移植自 RemoteDeskHarmonyOS）
-#   放弃 IronRDP（Rust nyaterm）承载 RDP，改用真实 FreeRDP 3.x + 原生 GL 渲染：
+# RDP 原生管线
+#   放弃 IronRDP（Rust quickterm）承载 RDP，改用真实 FreeRDP 3.x + 原生 GL 渲染：
 #     rdp/        — FreeRDP 适配器、帧泵、损伤累积、剪贴板桥
 #     render/     — GL 渲染器（XComponent Surface）+ 硬解/软解
 #     audio/      — OHAudio 播放/采集 + 输入/剪贴板桥
@@ -267,7 +267,7 @@ else()
 endif()
 
 # ── quick (NAPI 模块) ───────────────────────────────────────────────────────
-# ArkTS 侧模块名仍为 libquick.so：Rust 侧继续承载 SSH/SFTP/终端（meatcore/nyaterm），
+# ArkTS 侧模块名仍为 libquick.so：Rust 侧继续承载 SSH/SFTP/终端（quickcore/quickterm），
 # RDP 改由原生 FreeRDP 管线实现，导出 rdp* 系列接口（见 extensions/rdp_napi.cpp）。
 add_library(quick SHARED
     napi_init.cpp
@@ -299,4 +299,4 @@ target_link_libraries(quick PUBLIC
     # RDP 后端
     freerdp_client_channels freerdp3 winpr3 qt_ssl qt_crypto
     ${QT_FFMPEG_LIBS}
-    ${RUST_OUT_LIB} ${NYATERM_OUT_LIB})
+    ${RUST_OUT_LIB} ${QUICKTERM_OUT_LIB})

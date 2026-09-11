@@ -27,9 +27,9 @@
 #include <EGL/eglext.h>
 
 #if defined(__GNUC__) || defined(__clang__)
-#define REMOTEDESK_RENDER_INTERNAL __attribute__((visibility("hidden")))
+#define QUICKTERM_RENDER_INTERNAL __attribute__((visibility("hidden")))
 #else
-#define REMOTEDESK_RENDER_INTERNAL
+#define QUICKTERM_RENDER_INTERNAL
 #endif
 
 struct RendererCanvasTransformSnapshot {
@@ -70,7 +70,7 @@ public:
     void RenderFrame(GLuint textureId,
                      const Render::NativeImageTransform& textureTransform);
     /** Present one OES frame and return the actual EGL swap result. */
-    REMOTEDESK_RENDER_INTERNAL RdpPresentMetrics PresentFrame(
+    QUICKTERM_RENDER_INTERNAL RdpPresentMetrics PresentFrame(
         GLuint textureId,
         const Render::NativeImageTransform& textureTransform);
 
@@ -314,7 +314,7 @@ namespace RendererNapi {
     void RenderNative(int64_t handle, const Render::DecoderSessionIdentity& owner,
                       GLuint textureId,
                       const Render::NativeImageTransform& textureTransform);
-    REMOTEDESK_RENDER_INTERNAL RdpPresentMetrics PresentNative(
+    QUICKTERM_RENDER_INTERNAL RdpPresentMetrics PresentNative(
         int64_t handle, const Render::DecoderSessionIdentity& owner,
         GLuint textureId,
         const Render::NativeImageTransform& textureTransform);
@@ -366,26 +366,26 @@ namespace RendererNapi {
     bool IsActiveRendererForOwnerUnderLease(
         int64_t handle, const Render::DecoderSessionIdentity& owner);
     /** Exact-owner renderer lookup that also admits auxiliary RustDesk canvases. */
-    REMOTEDESK_RENDER_INTERNAL bool IsRendererForOwnerUnderLease(
+    QUICKTERM_RENDER_INTERNAL bool IsRendererForOwnerUnderLease(
         int64_t handle, const Render::DecoderSessionIdentity& owner);
-    REMOTEDESK_RENDER_INTERNAL uint64_t GetRendererGenerationUnderOwnerLease(
+    QUICKTERM_RENDER_INTERNAL uint64_t GetRendererGenerationUnderOwnerLease(
         int64_t handle, const Render::DecoderSessionIdentity& owner);
-    REMOTEDESK_RENDER_INTERNAL uint64_t GetRendererGeneration(
+    QUICKTERM_RENDER_INTERNAL uint64_t GetRendererGeneration(
         int64_t handle, const Render::DecoderSessionIdentity& owner);
-    REMOTEDESK_RENDER_INTERNAL OwnedRendererCreationResult CreateOwnedAuxRenderer(
+    QUICKTERM_RENDER_INTERNAL OwnedRendererCreationResult CreateOwnedAuxRenderer(
         const std::string& surfaceId, int width, int height,
         const Render::DecoderSessionIdentity& owner);
     /** Publish a transform to an exact-owner renderer, including auxiliary canvases. */
-    REMOTEDESK_RENDER_INTERNAL uint64_t SetRendererCanvasTransform(
+    QUICKTERM_RENDER_INTERNAL uint64_t SetRendererCanvasTransform(
         int64_t handle, const Render::DecoderSessionIdentity& owner,
         double scale, double panX, double panY, int rotationQuarterTurns,
         bool flipX, bool flipY);
-    REMOTEDESK_RENDER_INTERNAL uint64_t GetActiveRendererGenerationUnderOwnerLease(
+    QUICKTERM_RENDER_INTERNAL uint64_t GetActiveRendererGenerationUnderOwnerLease(
         int64_t handle, const Render::DecoderSessionIdentity& owner);
-    REMOTEDESK_RENDER_INTERNAL RendererCanvasTransformSnapshot
+    QUICKTERM_RENDER_INTERNAL RendererCanvasTransformSnapshot
         GetRendererCanvasTransformUnderOwnerLease(
             int64_t handle, const Render::DecoderSessionIdentity& owner);
-    REMOTEDESK_RENDER_INTERNAL uint64_t GetActiveRendererGeneration(
+    QUICKTERM_RENDER_INTERNAL uint64_t GetActiveRendererGeneration(
         int64_t handle, const Render::DecoderSessionIdentity& owner);
     /** Return the live renderer token for an exact session owner, or zero. */
     int64_t GetActiveRendererHandle(const Render::DecoderSessionIdentity& owner);
@@ -412,6 +412,6 @@ namespace RendererNapi {
     void DestroyRendererHandle(int64_t handle, const Render::DecoderSessionIdentity& owner);
 }
 
-#undef REMOTEDESK_RENDER_INTERNAL
+#undef QUICKTERM_RENDER_INTERNAL
 
 #endif // GL_RENDERER_H

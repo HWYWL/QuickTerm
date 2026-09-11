@@ -2,7 +2,7 @@ export const add: (a: number, b: number) => number;
 export const version: () => string;
 export const strLen: (s: string) => number;
 
-export const enum MeatEvent {
+export const enum QcEvent {
   CONNECTED = 1,
   OUTPUT = 2,
   ERROR = 3,
@@ -16,9 +16,9 @@ export const enum MeatEvent {
   MFA_PROMPT = 20,
 }
 
-export type MeatEventCallback = (sessionId: number, type: number, data: Uint8Array) => void;
+export type QcEventCallback = (sessionId: number, type: number, data: Uint8Array) => void;
 
-export const setEventCallback: (cb: MeatEventCallback) => void;
+export const setEventCallback: (cb: QcEventCallback) => void;
 export const createSession: (sessionId: number, host: string, port: number, user: string, password: string, keyPath: string, keyPassphrase: string, keyData?: string, authMethod?: string) => number;
 export const mfaResponse: (sessionId: number, response: string) => number;
 export const mfaCancel: (sessionId: number) => number;
@@ -56,43 +56,43 @@ export const credentialInit: (keyDir: string) => number;
 export const credentialEncrypt: (plaintext: string) => string | null;
 export const credentialDecrypt: (ciphertext: string) => string | null;
 
-// ── nyaterm（NyaTerm 后端移植层）───────────────────────────────────────────
+// ── quickterm（QuickTerm 后端桥接层）───────────────────────────────────────────
 // 事件回调签名：cb(event: string, payload: string)
-export const nyaInit: (configDir: string, logDir: string) => number;
-export const nyaSetEventCallback: (cb: (event: string, payload: string) => void) => void;
-export const nyaCreateSession: (configJson: string) => number;
-export const nyaCreateTelnetSession: (configJson: string) => number;
-export const nyaCreateSerialSession: (configJson: string) => number;
-export const nyaListSerialPorts: () => string;
-export const nyaWrite: (sessionId: string, data: Uint8Array) => number;
-export const nyaResize: (sessionId: string, cols: number, rows: number) => number;
-export const nyaAckOutput: (sessionId: string, bytes: number) => number;
-export const nyaDisconnect: (sessionId: string) => number;
+export const quickInit: (configDir: string, logDir: string) => number;
+export const quickSetEventCallback: (cb: (event: string, payload: string) => void) => void;
+export const quickCreateSession: (configJson: string) => number;
+export const quickCreateTelnetSession: (configJson: string) => number;
+export const quickCreateSerialSession: (configJson: string) => number;
+export const quickListSerialPorts: () => string;
+export const quickWrite: (sessionId: string, data: Uint8Array) => number;
+export const quickResize: (sessionId: string, cols: number, rows: number) => number;
+export const quickAckOutput: (sessionId: string, bytes: number) => number;
+export const quickDisconnect: (sessionId: string) => number;
 
 // 认证交互应答
-export const nyaRespondHostKey: (requestId: string, accepted: number) => number;
-export const nyaRespondSshAuth: (requestId: string, responseJson: string) => number;
-export const nyaRespondOtp: (requestId: string, responsesJson: string) => number;
+export const quickRespondHostKey: (requestId: string, accepted: number) => number;
+export const quickRespondSshAuth: (requestId: string, responseJson: string) => number;
+export const quickRespondOtp: (requestId: string, responsesJson: string) => number;
 
-// SFTP（结果通过 nya-sftp-* 事件返回，payload 含 requestId 用于匹配）
-export const nyaSftpHome: (sessionId: string) => number;
-export const nyaSftpList: (sessionId: string, path: string) => number;
-export const nyaSftpReadText: (sessionId: string, path: string) => number;
-export const nyaSftpWriteText: (sessionId: string, path: string, content: string) => number;
-export const nyaSftpMkdir: (sessionId: string, path: string) => number;
-export const nyaSftpRm: (sessionId: string, path: string) => number;
-export const nyaSftpRename: (sessionId: string, from: string, to: string) => number;
-export const nyaSftpDownload: (sessionId: string, remotePath: string, localPath: string) => number;
-export const nyaSftpUpload: (sessionId: string, localPath: string, remotePath: string) => number;
+// SFTP（结果通过 quick-sftp-* 事件返回，payload 含 requestId 用于匹配）
+export const quickSftpHome: (sessionId: string) => number;
+export const quickSftpList: (sessionId: string, path: string) => number;
+export const quickSftpReadText: (sessionId: string, path: string) => number;
+export const quickSftpWriteText: (sessionId: string, path: string, content: string) => number;
+export const quickSftpMkdir: (sessionId: string, path: string) => number;
+export const quickSftpRm: (sessionId: string, path: string) => number;
+export const quickSftpRename: (sessionId: string, from: string, to: string) => number;
+export const quickSftpDownload: (sessionId: string, remotePath: string, localPath: string) => number;
+export const quickSftpUpload: (sessionId: string, localPath: string, remotePath: string) => number;
 
 // 隧道（端口转发）—— tunnelJson 为 TunnelConfig JSON，结果经 tunnel-runtime 事件
-export const nyaTunnelStart: (tunnelJson: string) => number;
-export const nyaTunnelStop: (tunnelId: string) => number;
+export const quickTunnelStart: (tunnelJson: string) => number;
+export const quickTunnelStop: (tunnelId: string) => number;
 
-// 系统监控 / 系统信息 / 进程采样（结果经 nya-monitor / nya-sysinfo / nya-proc 事件返回）
-export const nyaMonitorQuery: (sessionId: string) => number;
-export const nyaSysinfoQuery: (sessionId: string) => number;
-export const nyaProcQuery: (sessionId: string) => number;
+// 系统监控 / 系统信息 / 进程采样（结果经 quick-monitor / quick-sysinfo / quick-proc 事件返回）
+export const quickMonitorQuery: (sessionId: string) => number;
+export const quickSysinfoQuery: (sessionId: string) => number;
+export const quickProcQuery: (sessionId: string) => number;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // RDP（FreeRDP 3.x 原生后端，实现见 extensions/rdp_napi.cpp）

@@ -1,4 +1,4 @@
-// 欢迎页 —— 一比一复刻 meatshell ui/welcome.slint
+// 欢迎页
 // 结构：标题区 + 快速连接卡片（新建按钮 + 搜索 + 分组会话列表）
 // 交互：单击会话行连接；长按弹出上下文菜单（编辑/复制/删除/移动到分组）；
 //       分组头单击折叠/展开、长按分组菜单（重命名/删除空分组/新建分组）；
@@ -216,7 +216,7 @@ export struct WelcomeView {
         .height('100%')
         .backgroundColor('#00000080')
         .onClick(() => {
-          hilog.info(LOG_DOMAIN, 'meatcore', 'welcome ctx overlay clicked');
+          hilog.info(LOG_DOMAIN, 'quickcore', 'welcome ctx overlay clicked');
           if (Date.now() - this.menuOpenedAt < 350) {
             return;
           }
@@ -386,11 +386,11 @@ export struct WelcomeView {
         // 大标题区（仅独立欢迎页；侧栏模式隐藏，对应桌面版 !compact）
         if (!this.compact) {
           Column() {
-            Text('QuickShell')
+            Text('QuickTerm')
               .fontSize(28)
               .fontWeight(FontWeight.Bold)
               .fontColor(T_TEXT_PRIMARY)
-            Text('轻量级 Rust + Slint SSH 客户端的 HarmonyOS 移植版')
+            Text('轻量级 Rust 内核 · HarmonyOS 原生终端')
               .fontSize(FS_MD)
               .fontColor(T_TEXT_SECONDARY)
               .margin({ top: 4 })
@@ -656,11 +656,11 @@ export struct WelcomeView {
         this.onConnectSession(row.session);
       }
     })
-    // 鼠标右键弹上下文菜单（对齐原版右键：编辑/复制副本/删除/移动到；触屏长按同款）
+    // 鼠标右键弹上下文菜单（编辑/复制副本/删除/移动到；触屏长按同款）
     // 注意：运行时 button 编码与 SDK 声明不一致（实测星闪鼠标右键=2、触摸板双指=1，
     // SDK 声明 RIGHT=1），因此兼容 1/2 两种编码，并只在 Press 时触发
     .onMouse((event: MouseEvent): void => {
-      hilog.info(LOG_DOMAIN, 'meatcore', 'session mouse btn=%{public}d action=%{public}d',
+      hilog.info(LOG_DOMAIN, 'quickcore', 'session mouse btn=%{public}d action=%{public}d',
         event.button, event.action);
       const isRight = event.button === MouseButton.Right || event.button === 2;
       if (isRight && event.action === MouseAction.Press && row.session) {
@@ -668,7 +668,7 @@ export struct WelcomeView {
         this.menuOpenedAt = Date.now();
         this.ctxGroup = '';
         this.ctxSession = row.session;
-        hilog.info(LOG_DOMAIN, 'meatcore', 'welcome ctx open (session)');
+        hilog.info(LOG_DOMAIN, 'quickcore', 'welcome ctx open (session)');
       }
     })
     .gesture(LongPressGesture()

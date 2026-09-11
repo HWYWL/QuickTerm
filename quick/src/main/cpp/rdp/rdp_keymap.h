@@ -1,7 +1,7 @@
 /**
  * HarmonyOS keyCode -> Windows RDP Set 1 scancode mapping.
  *
- * The numeric keyCode values are kept in sync with RemoteDesktop.ets and
+ * The numeric keyCode values are kept in sync with QuickTermtop.ets and
  * rustdesk_ffi/src/connector.rs so physical keys, virtual edit-bar keys and
  * RDP input all speak the same local key namespace.
  */
@@ -106,7 +106,7 @@ inline uint32_t mapHarmonyKeyCodeToRdpScancode(uint32_t keyCode) {
         case 2008: return 0x09; // 8
         case 2009: return 0x0A; // 9
 
-        // Navigation/control keys from RemoteDesktop.ets.
+        // Navigation/control keys from QuickTermtop.ets.
         case 2012: return 0xE048; // Up
         case 2013: return 0xE050; // Down
         case 2014: return 0xE04B; // Left

@@ -2961,7 +2961,7 @@ OwnedDecodeOutcome DecodeNativeForOwnerOutcome(
     // waiting here would turn that transition into a network receive stall.
     // Keep its legacy immediate try-lock behavior.
     //
-    // Moonlight also enters through this helper, but supplies an exact decoder
+    // Some callers also enter through this helper, but supply an exact decoder
     // generation. Codec input/output callbacks briefly take pipelineMutex to
     // prove that generation. Dropping a HEVC access unit merely because it
     // arrived during that tiny callback window breaks the reference chain and
@@ -3698,7 +3698,7 @@ napi_value HardwareDecoderCapabilityValue(napi_env env, const char* mime) {
     return value;
 }
 
-/** Runtime truth for Moonlight's hardware-only video choices. */
+/** Runtime truth for hardware-only video choices. */
 napi_value NapiGetHardwareVideoDecoderCapabilities(
     napi_env env, napi_callback_info info) {
     (void)info;

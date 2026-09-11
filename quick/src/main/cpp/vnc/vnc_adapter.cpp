@@ -597,8 +597,8 @@ int VncAdapter::connect(const ConnectionConfig& cfg) {
         }
         return -16;
     }
-    const remotedesk::net::NetworkGenerationSnapshot networkSnapshot =
-        remotedesk::net::ProcessNetworkGenerationFence().snapshot();
+    const quickterm::net::NetworkGenerationSnapshot networkSnapshot =
+        quickterm::net::ProcessNetworkGenerationFence().snapshot();
     const int result =
         connectInternal(cfg, ownerToken, networkSnapshot.generation);
     if (result != 0) {

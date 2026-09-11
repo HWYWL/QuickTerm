@@ -155,7 +155,7 @@ export struct SysInfoDialog {
     this.sysInfoTableRow([c.user, c.system, c.nice, c.idle, c.other], [1, 1, 1, 1, 3], false)
   }
 
-  // CPU 占用分项（一次性 jiffies 快照，对齐 meatshell CPU usage 卡）
+  // CPU 占用分项（一次性 jiffies 快照）
   @Builder
   sysInfoCpuUsageCard() {
     Column() {
@@ -183,7 +183,7 @@ export struct SysInfoDialog {
     this.sysInfoTableRow([s.total, s.used, s.free, s.usage], [1, 1, 1, 1], false)
   }
 
-  // 内存 + 交换：双列并排（对齐 meatshell 两张并排 TableCard）
+  // 内存 + 交换：双列并排
   @Builder
   sysInfoMemSwapCard() {
     Row() {

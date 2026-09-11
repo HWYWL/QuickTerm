@@ -2,7 +2,7 @@
 
 #include <string_view>
 
-namespace remotedesk::extensions {
+namespace quickterm::extensions {
 
 struct ConnectionPortPolicyInput {
     std::string_view protocol;
@@ -50,4 +50,4 @@ inline bool HasInvalidActiveOptionalPort(
         input.hasVncGatewayPort && ConnectionPortIsInvalid(input.vncGatewayPort);
 }
 
-} // namespace remotedesk::extensions
+} // namespace quickterm::extensions

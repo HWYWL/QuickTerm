@@ -1,11 +1,11 @@
 #pragma once
 
-namespace remotedesk::net {
+namespace quickterm::net {
 
 #if defined(__GNUC__) || defined(__clang__)
-#define REMOTEDESK_NETWORK_OBSERVER_HIDDEN __attribute__((visibility("hidden")))
+#define QUICKTERM_NETWORK_OBSERVER_HIDDEN __attribute__((visibility("hidden")))
 #else
-#define REMOTEDESK_NETWORK_OBSERVER_HIDDEN
+#define QUICKTERM_NETWORK_OBSERVER_HIDDEN
 #endif
 
 /**
@@ -13,12 +13,12 @@ namespace remotedesk::net {
  * consumer that is not represented by ExtensionLoader's SessionContext.
  * Every successful acquire must be paired with one release.
  */
-REMOTEDESK_NETWORK_OBSERVER_HIDDEN
+QUICKTERM_NETWORK_OBSERVER_HIDDEN
 bool AcquireProcessNetworkObserverLease() noexcept;
 
-REMOTEDESK_NETWORK_OBSERVER_HIDDEN
+QUICKTERM_NETWORK_OBSERVER_HIDDEN
 void ReleaseProcessNetworkObserverLease() noexcept;
 
-#undef REMOTEDESK_NETWORK_OBSERVER_HIDDEN
+#undef QUICKTERM_NETWORK_OBSERVER_HIDDEN
 
-} // namespace remotedesk::net
+} // namespace quickterm::net

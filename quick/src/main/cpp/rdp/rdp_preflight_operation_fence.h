@@ -4,7 +4,7 @@
 #include <atomic>
 #include <cstdint>
 
-namespace remotedesk::rdp {
+namespace quickterm::rdp {
 
 /**
  * Process-wide generation fence for asynchronous RDP route preflights.
@@ -102,6 +102,6 @@ inline RdpPreflightOperationFence& ProcessRdpPreflightOperationFence() {
     return fence;
 }
 
-}  // namespace remotedesk::rdp
+}  // namespace quickterm::rdp
 
 #endif  // RDP_PREFLIGHT_OPERATION_FENCE_H

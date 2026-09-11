@@ -3,7 +3,7 @@ const NativeMock: Record<string, Object> = {
     return a + b;
   },
   'version': () => {
-    return 'meatcore-mock-0.1.0';
+    return 'quickcore-mock-0.1.0';
   },
   'strLen': (s: string) => {
     return s.length;

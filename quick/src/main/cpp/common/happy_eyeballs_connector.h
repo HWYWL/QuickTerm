@@ -9,7 +9,7 @@
 #include <netdb.h>
 #include <sys/socket.h>
 
-namespace remotedesk::net {
+namespace quickterm::net {
 
 struct ResolvedAddress final {
     sockaddr_storage storage{};
@@ -92,4 +92,4 @@ ResolveResult ResolveAndConnectTcp(
     ConnectResult& connection,
     int family = AF_UNSPEC);
 
-} // namespace remotedesk::net
+} // namespace quickterm::net

@@ -514,7 +514,7 @@ pub async fn stop_session(session_id: u64) {
 /// 启动（或重建）某个会话的隧道。`rules` 为 NUL 结尾 UTF-8，每行一条规则：
 /// `{kind}{SEP}{local_host}{SEP}{listen_port}{SEP}{target_host}{SEP}{target_port}[{SEP}{name}]`
 #[no_mangle]
-pub extern "C" fn meat_ssh_tunnel_start(session_id: u64, rules: *const c_char) -> i32 {
+pub extern "C" fn qcore_ssh_tunnel_start(session_id: u64, rules: *const c_char) -> i32 {
     if rules.is_null() {
         return -1;
     }
@@ -532,7 +532,7 @@ pub extern "C" fn meat_ssh_tunnel_start(session_id: u64, rules: *const c_char) -
 
 /// 停止某个会话的全部隧道。
 #[no_mangle]
-pub extern "C" fn meat_ssh_tunnel_stop(session_id: u64) -> i32 {
+pub extern "C" fn qcore_ssh_tunnel_stop(session_id: u64) -> i32 {
     ssh::runtime().spawn(async move {
         stop_session(session_id).await;
     });

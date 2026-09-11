@@ -1,12 +1,10 @@
 /*
  * QuickTerm — RDP-only NAPI 层
  * ---------------------------------------------------------------------------
- * 本文件是「RemoteDeskHarmonyOS 原生 RDP 管线」接入 QuickTerm 的出口声明。
+ * 本文件是原生 RDP 管线接入 QuickTerm 的出口声明。
  *
- * 背景：参考工程把所有协议（RDP/SSH/VNC/RustDesk/Moonlight）的 NAPI 导出塞在
- * 单个 11,831 行的 extensions/extension_loader_napi.cpp 里，并链接 ssh2/rustdesk/
- * moonlight 等 QuickTerm 并不具备的库。因此这里不搬运那个文件，而是重写一份
- * 只暴露 RDP 的 NAPI 层，驱动同一套原生内核：
+ * 设计取舍：RDP 的 NAPI 导出独立成文件，只暴露 RDP 接口，不与其他协议的
+ * 导出混在一起，也不引入 SSH/VNC 之外的额外依赖。驱动同一套原生内核：
  *
  *   rdp/freerdp_adapter.*     真实 FreeRDP 3.x 会话适配器
  *   render/gl_renderer.*      XComponent Surface + EGL/GLES 渲染

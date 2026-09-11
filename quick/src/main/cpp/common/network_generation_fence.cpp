@@ -1,6 +1,6 @@
 #include "common/network_generation_fence.h"
 
-namespace remotedesk::net {
+namespace quickterm::net {
 
 NetworkGenerationFence::NetworkGenerationFence(
     uint64_t initialGeneration, bool initiallyAvailable)
@@ -55,4 +55,4 @@ NetworkGenerationFence& ProcessNetworkGenerationFence() {
     return fence;
 }
 
-} // namespace remotedesk::net
+} // namespace quickterm::net

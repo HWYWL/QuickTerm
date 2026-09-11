@@ -3,7 +3,7 @@
 //! Phase 1：密码认证 SSH 连接 + shell 字节流双向传输。
 //! Phase 2：集成 vt100，把 SSH 输出解析成结构化屏幕快照，经 C 回调上行。
 //! Phase 3：改用 `channel.wait()` 读取数据（russh 0.49 标准方式，官方示例 /
-//!          meatshell 均如此），写命令经 mpsc 通道送入主循环，避免 Handler::data
+//!          本项目均如此），写命令经 mpsc 通道送入主循环，避免 Handler::data
 //!          回调与 channel 队列双消费导致的数据不一致。
 
 use std::collections::HashMap;
@@ -31,10 +31,10 @@ extern "C" {
 
 const HILOG_DOMAIN: u32 = 0x0000;
 
-fn meat_log(level: i32, msg: &str) {
+fn qcore_log(level: i32, msg: &str) {
     if let (Ok(cmsg), Ok(ctag)) = (
         std::ffi::CString::new(msg),
-        std::ffi::CString::new("meatcore"),
+        std::ffi::CString::new("quickcore"),
     ) {
         unsafe {
             OH_LOG_PrintMsg(0, level, HILOG_DOMAIN, ctag.as_ptr(), cmsg.as_ptr());
@@ -42,8 +42,8 @@ fn meat_log(level: i32, msg: &str) {
     }
 }
 
-fn meat_info(msg: &str) {
-    meat_log(4, msg);
+fn qcore_info(msg: &str) {
+    qcore_log(4, msg);
 }
 
 // ---------------------------------------------------------------------------
@@ -62,14 +62,14 @@ pub const EVT_SFTP_FILE: i32 = 10; // data = 文件原始字节（SFTP 下载，
 pub const EVT_SFTP_DL_START: i32 = 11; // data = UTF-8 JSON {"name":"..","total":n}（下载开始）
 pub const EVT_TERM_TEXT: i32 = 12; // data = UTF-8 全量终端文本（scrollback+屏，行 \n 分隔，供搜索）
 pub const EVT_TERM_LINES: i32 = 13; // data = 新增历史行的段编码（每行 lineLen+segCount+段序列，带颜色），供本地回看
-pub const EVT_SYSINFO: i32 = 14; // data = 一次性系统信息 KEY=VALUE 文本（SYS_CMD 输出，对齐 meatshell __SYS__ 节）
-pub const EVT_PROC: i32 = 15; // data = 进程列表文本（PROC_CMD 输出，__ME__ 用户名 + __PS__ ps 行，对齐 meatshell ProcessStats）
+pub const EVT_SYSINFO: i32 = 14; // data = 一次性系统信息 KEY=VALUE 文本（SYS_CMD 输出）
+pub const EVT_PROC: i32 = 15; // data = 进程列表文本（PROC_CMD 输出，__ME__ 用户名 + __PS__ ps 行）
 pub const EVT_CWD: i32 = 16; // data = UTF-8 远端 cwd 路径（shell 集成 OSC 7，SFTP 面板跟随终端目录）
 pub const EVT_PROBE: i32 = 18; // data = UTF-8 JSON {"host":"..","port":n,"ok":bool}（TCP 在线探测结果，逐条上报）
 pub const EVT_TUNNEL: i32 = 19; // data = UTF-8 JSON 隧道状态（-L/-R/-D 启动/错误/关闭，逐条上报）
 pub const EVT_MFA_PROMPT: i32 = 20; // data = UTF-8 JSON {"prompt":"..","echo":bool}（keyboard-interactive 的 MFA 提示，等待用户输入）
 
-/// 跨 FFI 的事件负载：Rust 分配，C++ 侧解析后必须调用 meat_free_event 释放。
+/// 跨 FFI 的事件负载：Rust 分配，C++ 侧解析后必须调用 qcore_free_event 释放。
 #[repr(C)]
 pub struct CEventData {
     pub session_id: u64,
@@ -90,7 +90,7 @@ static CALLBACK: LazyLock<Mutex<Option<CallbackSlot>>> =
 
 /// C++ 侧在创建 TSFN 后调用一次，注册事件上行通道。
 #[no_mangle]
-pub extern "C" fn meat_set_event_callback(cb: EventCallback, user_data: *mut c_void) {
+pub extern "C" fn qcore_set_event_callback(cb: EventCallback, user_data: *mut c_void) {
     *CALLBACK.lock().unwrap() = Some(CallbackSlot(cb, user_data));
     // panic 信息上行（EVT_ERROR, sid=0）：定位模拟器上的任务崩溃
     static HOOK: std::sync::Once = std::sync::Once::new();
@@ -105,7 +105,7 @@ pub extern "C" fn meat_set_event_callback(cb: EventCallback, user_data: *mut c_v
                     .or_else(|| info.payload().downcast_ref::<String>().cloned())
                     .unwrap_or_default(),
             );
-            eprintln!("[meatcore] {msg}");
+            eprintln!("[quickcore] {msg}");
             dispatch(0, EVT_ERROR, msg.into_bytes());
         }));
     });
@@ -113,7 +113,7 @@ pub extern "C" fn meat_set_event_callback(cb: EventCallback, user_data: *mut c_v
 
 /// 释放 Rust 侧分配的事件负载（C++ 的 TSFN callback 拷贝后调用）。
 #[no_mangle]
-pub extern "C" fn meat_free_event(ptr: *mut CEventData) {
+pub extern "C" fn qcore_free_event(ptr: *mut CEventData) {
     if ptr.is_null() {
         return;
     }
@@ -163,7 +163,7 @@ impl Handler for SshHandler {
     type Error = anyhow::Error;
 
     async fn check_server_key(&mut self, _server_public_key: &ssh_key::PublicKey) -> Result<bool> {
-        // Phase 1 先跳过 known_hosts 校验，直接信任；后续接入 meatshell 的校验逻辑。
+        // Phase 1 先跳过 known_hosts 校验，直接信任；后续接入完整的校验逻辑。
         Ok(true)
     }
 
@@ -209,7 +209,7 @@ pub(crate) enum SessionCmd {
     /// 辅助通道查询（monitor/sysinfo/proc）：必须由主循环 task 打开，
     /// 不能在 detached task 里 `channel_open_session()`——那会与主通道
     /// `channel.wait()` 的 poll 并发，让 russh/严格服务器（堡垒机）在主
-    /// monitor 启动时关闭主 PTY（对齐 meatshell #264）。
+    /// monitor 启动时关闭主 PTY。
     Query(QueryKind),
 }
 
@@ -233,7 +233,7 @@ static SESSIONS: LazyLock<Mutex<HashMap<u64, Arc<SessionCtx>>>> =
 
 /// keyboard-interactive 认证期间挂起的 MFA 应答通道：session_id → oneshot。
 /// Rust 认证协程在发出 EVT_MFA_PROMPT 后阻塞在此等待；ArkTS 弹窗让用户输入，
-/// 经 `meat_ssh_mfa_response` / `meat_ssh_mfa_cancel` 送回（对齐 meatshell #86-MFA）。
+/// 经 `qcore_ssh_mfa_response` / `qcore_ssh_mfa_cancel` 送回。
 static MFA_WAITERS: LazyLock<Mutex<HashMap<u64, tokio::sync::oneshot::Sender<Option<String>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -259,17 +259,17 @@ const INITIAL_ROWS: u16 = 24;
 const INITIAL_COLS: u16 = 80;
 
 /// 主循环：同时驱动「写命令」与「channel 数据读取」，把 shell 输出喂给 vt100，
-/// Shell 类型探测命令（对齐 meatshell PROMPT_SHELL_PROBE）：独立 exec 通道
-/// 执行，输出含 __MEATSHELL_SHELL__:bash/zsh 才注入钩子。堡垒机/受限 shell/
-/// 菜单式登录环境探测失败，跳过注入以免污染交互流程（#.meatshell 对齐）。
-const PROMPT_SHELL_PROBE: &[u8] = b"if [ -n \"$BASH_VERSION\" ]; then printf '__MEATSHELL_SHELL__:bash\\n'; \
-    elif [ -n \"$ZSH_VERSION\" ]; then printf '__MEATSHELL_SHELL__:zsh\\n'; \
-    else printf '__MEATSHELL_SHELL__:other\\n'; fi";
+/// Shell 类型探测命令：独立 exec 通道
+/// 执行，输出含 __QUICKTERM_SHELL__:bash/zsh 才注入钩子。堡垒机/受限 shell/
+/// 菜单式登录环境探测失败，跳过注入以免污染交互流程。
+const PROMPT_SHELL_PROBE: &[u8] = b"if [ -n \"$BASH_VERSION\" ]; then printf '__QUICKTERM_SHELL__:bash\\n'; \
+    elif [ -n \"$ZSH_VERSION\" ]; then printf '__QUICKTERM_SHELL__:zsh\\n'; \
+    else printf '__QUICKTERM_SHELL__:other\\n'; fi";
 
 /// 单次探测：exec 探测串并解析 shell 类型。返回 None = 通道/执行失败。
 /// 必须 drain 到 Close（含服务器 CHANNEL_CLOSE）再返回，不能看到标记就 break：
 /// 有些服务器激进复用 channel id，探测通道尚未拆除就打开下一个通道（交互 shell）
-/// 会误拆主通道（对齐 meatshell #264）。
+/// 会误拆主通道。
 async fn probe_prompt_setup_once(handle: &Handle<SshHandler>) -> Option<bool> {
     let mut channel = handle.channel_open_session().await.ok()?;
     channel.exec(true, PROMPT_SHELL_PROBE).await.ok()?;
@@ -281,11 +281,11 @@ async fn probe_prompt_setup_once(handle: &Handle<SshHandler>) -> Option<bool> {
             ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
                 if supported.is_none() {
                     output.extend_from_slice(&data);
-                    if find_subsequence(&output, b"__MEATSHELL_SHELL__:bash").is_some()
-                        || find_subsequence(&output, b"__MEATSHELL_SHELL__:zsh").is_some()
+                    if find_subsequence(&output, b"__QUICKTERM_SHELL__:bash").is_some()
+                        || find_subsequence(&output, b"__QUICKTERM_SHELL__:zsh").is_some()
                     {
                         supported = Some(true);
-                    } else if find_subsequence(&output, b"__MEATSHELL_SHELL__:other").is_some()
+                    } else if find_subsequence(&output, b"__QUICKTERM_SHELL__:other").is_some()
                         || output.len() > 256
                     {
                         supported = Some(false);
@@ -329,7 +329,7 @@ async fn flush_write_backlog(session_id: u64, channel: &Channel<Msg>, backlog: &
     }
     let w = channel.writable_packet_size().await;
     if w == 0 {
-        meat_info(&format!(
+        qcore_info(&format!(
             "[ssh:{}] write backlog {}b waiting (window 0)",
             session_id,
             backlog.len()
@@ -338,13 +338,13 @@ async fn flush_write_backlog(session_id: u64, channel: &Channel<Msg>, backlog: &
     }
     let n = w.min(backlog.len());
     let chunk: Vec<u8> = backlog.drain(..n).collect();
-    meat_info(&format!("[ssh:{}] flush {}b (window {})", session_id, n, w));
+    qcore_info(&format!("[ssh:{}] flush {}b (window {})", session_id, n, w));
     if let Err(e) = channel.data(&chunk[..]).await {
-        meat_info(&format!("[ssh:{}] write err: {e}", session_id));
+        qcore_info(&format!("[ssh:{}] write err: {e}", session_id));
     }
 }
 
-/// 在主循环 task 内打开辅助通道执行一次采集（对齐 meatshell #264：
+/// 在主循环 task 内打开辅助通道执行一次采集（
 /// 辅助通道必须在主循环 task 打开，不能在 detached task 里并发打开，
 /// 否则严格服务器会在主 PTY 上关闭连接）。整体带 timeout 保护，避免
 /// 堡垒机上通道打开/命令执行卡住时拖死主循环。
@@ -390,22 +390,22 @@ async fn run_auxiliary_query(session_id: u64, handle: &Handle<SshHandler>, kind:
                 // 通道能开但无数据）。若仍返回 true，aux_fail 会被清零、熔断永不
                 // 生效，监控查询每次都在主循环内白白占用整个超时窗口，用户输入
                 // 持续排队（"tab 补全卡住"的直接根因）。视为失败以触发熔断。
-                meat_info(&format!("[ssh:{session_id}] query {kind:?} empty"));
+                qcore_info(&format!("[ssh:{session_id}] query {kind:?} empty"));
                 false
             }
         }
         Ok(Err(e)) => {
-            meat_info(&format!("[ssh:{session_id}] query {kind:?} err: {e}"));
+            qcore_info(&format!("[ssh:{session_id}] query {kind:?} err: {e}"));
             false
         }
         Err(_) => {
-            meat_info(&format!("[ssh:{session_id}] query {kind:?} timeout"));
+            qcore_info(&format!("[ssh:{session_id}] query {kind:?} timeout"));
             false
         }
     }
 }
 
-/// Shell 集成注入串（对齐 meatshell PROMPT_BODY 的 cwd 部分，简化版）：
+/// Shell 集成注入串：
 /// bash 用 PROMPT_COMMAND 前插、zsh 用 precmd 钩子，每次提示符前输出
 /// OSC 7（file://HOST$PWD）回传 cwd。外壳让 fish 短路不执行；ready 标记
 /// （PROMPT_SETUP_DONE）先于首次 __ms7 输出，客户端据此丢弃注入回显，
@@ -415,7 +415,7 @@ const PROMPT_SETUP: &str = " test -z \"$FISH_VERSION\" && eval '__ms7(){ printf 
 /// 注入回显抑制的结束标记（钩子执行完时由 shell 输出）。
 const PROMPT_SETUP_DONE: &[u8] = b"\x1b]699;ready\x07";
 
-/// 投递屏幕快照到 C 回调。这是 meatshell / russh 官方示例的标准结构。
+/// 投递屏幕快照到 C 回调。这是 russh 官方示例的标准结构。
 async fn session_loop(
     session_id: u64,
     mut channel: Channel<Msg>,
@@ -425,7 +425,7 @@ async fn session_loop(
 ) {
     // ── shell 集成状态（cwd 跟随）──────────────────────────────────────────
     let mut to_inject = inject_hook; // 首个非空输出块后注入钩子（探测通过才注入）
-    // 注入回显抑制（对齐 meatshell suppress_echo + echo_buf）：
+    // 注入回显抑制：
     // 注入后、完成标记（OSC 699 ready，由执行的钩子输出）到达前的输出缓冲不显示
     //（该阶段只会是注入串回显，MOTD 已随首块上屏）；标记前整段丢弃、标记后放行。
     // 缓冲上限 64KB（保留尾部 64 字节防标记跨块），ready 丢失时兜底恢复直通
@@ -484,9 +484,9 @@ async fn session_loop(
                         if suppress_echo {
                             suppress_echo = false;
                             echo_buf.clear();
-                            meat_info(&format!("[ssh:{}] suppress off by input", session_id));
+                            qcore_info(&format!("[ssh:{}] suppress off by input", session_id));
                         }
-                        meat_info(&format!("[ssh:{}] write {}b", session_id, bytes.len()));
+                        qcore_info(&format!("[ssh:{}] write {}b", session_id, bytes.len()));
                         // 预测回显：单次 ≤16 字节且全为可打印 ASCII 时立即本地渲染。
                         // 控制/转义键（Enter/Tab/Ctrl 等）行为依赖服务器状态，不预测；
                         // 抑制期（注入回显阶段）也不预测，避免与抑制逻辑相互干扰。
@@ -520,7 +520,7 @@ async fn session_loop(
                         }
                     }
                     Some(SessionCmd::Resize(cols, rows)) => {
-                        meat_info(&format!(
+                        qcore_info(&format!(
                             "[ssh:{}] resize req {}x{} (pty rows x cols)",
                             session_id, rows, cols
                         ));
@@ -546,10 +546,10 @@ async fn session_loop(
                         }
                         match channel.window_change(cols, rows, 0, 0).await {
                             Ok(_) => {
-                                meat_info(&format!("[ssh:{}] window_change ok", session_id));
+                                qcore_info(&format!("[ssh:{}] window_change ok", session_id));
                             }
                             Err(e) => {
-                                meat_info(&format!(
+                                qcore_info(&format!(
                                     "[ssh:{}] window_change err: {}",
                                     session_id, e
                                 ));
@@ -557,7 +557,7 @@ async fn session_loop(
                         }
                     }
                     Some(SessionCmd::Query(kind)) => {
-                        // 辅助通道查询必须在主循环 task 内打开（对齐 meatshell #264）：
+                        // 辅助通道查询必须在主循环 task 内打开：
                         // detached task 并发打开辅助通道会让严格服务器（堡垒机）
                         // 在主 monitor/proc 启动时关闭主 PTY，表现为跳转后卡死。
                         if aux_disabled {
@@ -573,7 +573,7 @@ async fn session_loop(
                                 aux_fail += 1;
                                 if aux_fail >= 1 {
                                     aux_disabled = true;
-                                    meat_info(&format!(
+                                    qcore_info(&format!(
                                         "[ssh:{session_id}] aux queries disabled: server rejects extra channels ({} failure)",
                                         aux_fail
                                     ));
@@ -591,7 +591,7 @@ async fn session_loop(
             msg = channel.wait() => {
                 match msg {
                     Some(ChannelMsg::Data { data }) => {
-                        meat_info(&format!(
+                        qcore_info(&format!(
                             "[ssh:{}] data {}b suppress={}",
                             session_id,
                             data.len(),
@@ -611,7 +611,7 @@ async fn session_loop(
                                     dispatch(session_id, EVT_SCREEN, screen);
                                 }
                                 pred_buf.clear();
-                                meat_info(&format!(
+                                qcore_info(&format!(
                                     "[ssh:{}] predict rollback (no echo in 3s)",
                                     session_id
                                 ));
@@ -630,7 +630,7 @@ async fn session_loop(
                                 if pred_buf.is_empty() {
                                     pred_snapshot = None;
                                 } else if data.is_empty() {
-                                    meat_info(&format!(
+                                    qcore_info(&format!(
                                         "[ssh:{}] predict echo absorbed {k}b",
                                         session_id
                                     ));
@@ -640,7 +640,7 @@ async fn session_loop(
                                         parser.lock().unwrap().restore_screen(snap);
                                     }
                                     pred_buf.clear();
-                                    meat_info(&format!(
+                                    qcore_info(&format!(
                                         "[ssh:{}] predict rollback (mismatch at {k})",
                                         session_id
                                     ));
@@ -652,13 +652,13 @@ async fn session_loop(
                         if suppress_echo && std::time::Instant::now() >= suppress_deadline {
                             suppress_echo = false;
                             echo_buf.clear();
-                            meat_info(&format!("[ssh:{}] suppress off by timeout", session_id));
+                            qcore_info(&format!("[ssh:{}] suppress off by timeout", session_id));
                         }
-                        // 首屏输出先正常上屏（对齐 meatshell：首屏不等集成），
+                        // 首屏输出先正常上屏，
                         // 本块处理完后再注入钩子并进入回显抑制
                         let inject_now = to_inject;
                         to_inject = false;
-                        // 注入回显抑制（对齐 meatshell suppress_echo + take_after_prompt_setup_done）：
+                        // 注入回显抑制：
                         // 完成标记（OSC 699 ready）到达前缓冲不显示——该阶段只会是注入串回显；
                         // 标记到达后：标记前整段丢弃（回显），标记后放行（可能含首个 OSC 7）
                         if !inject_now && suppress_echo {
@@ -668,13 +668,13 @@ async fn session_loop(
                                 suppress_echo = false;
                                 echo_buf.clear();
                                 data = tail;
-                                meat_info(&format!("[ssh:{}] suppress off by ready, tail {}b", session_id, data.len()));
+                                qcore_info(&format!("[ssh:{}] suppress off by ready, tail {}b", session_id, data.len()));
                             } else {
                                 // 缓冲上限：超限说明钩子未执行（标记不会再来），清空并解除抑制
                                 if echo_buf.len() > 65536 {
                                     suppress_echo = false;
                                     echo_buf.clear();
-                                    meat_info(&format!("[ssh:{}] suppress off by 64k", session_id));
+                                    qcore_info(&format!("[ssh:{}] suppress off by 64k", session_id));
                                 }
                                 continue;
                             }
@@ -759,13 +759,13 @@ async fn session_loop(
                             echo_buf.clear();
                             suppress_deadline = std::time::Instant::now()
                                 + std::time::Duration::from_millis(3000);
-                            meat_info(&format!("[ssh:{}] inject -> suppress on", session_id));
+                            qcore_info(&format!("[ssh:{}] inject -> suppress on", session_id));
                             let _ = channel.data(PROMPT_SETUP.as_bytes()).await;
                         }
                     }
                     Some(ChannelMsg::WindowAdjusted { new_size }) => {
                         // 远端补充发送窗口 → flush 因窗口满而缓存的输入
-                        meat_info(&format!("[ssh:{}] window adjusted {new_size}", session_id));
+                        qcore_info(&format!("[ssh:{}] window adjusted {new_size}", session_id));
                         flush_write_backlog(session_id, &channel, &mut write_backlog).await;
                     }
                     Some(ChannelMsg::ExitStatus { .. }) | None => {
@@ -864,7 +864,7 @@ fn incomplete_osc7_start(data: &[u8]) -> Option<usize> {
 ///     text bytes
 /// ```
 /// `cursor_col` 是光标的网格列；UI 按 col × cell 宽绝对定位所有段与光标
-/// （与 meatshell 的 (row, col) × cell 布局一致，CJK 宽字符不错位）。
+/// （与后端的 (row, col) × cell 布局一致，CJK 宽字符不错位）。
 /// 回看中（view_offset > 0）cursor_row = u32::MAX，UI 隐藏实时光标。
 /// 测量当前实际保留的历史总行数（实时屏上方所有 scrollback 行）。
 /// screen().scrollback() 返回「视口 offset」而非总行数，必须 set_scrollback(MAX) 后测量。
@@ -1136,7 +1136,7 @@ fn serialize_screen(parser: &mut vt100::Parser) -> Vec<u8> {
 // C ABI：连接 / 输入 / 调整尺寸 / 断开
 // ---------------------------------------------------------------------------
 
-/// 为私钥统一配置签名算法：RSA 必须显式 SHA-2（对齐 meatshell），
+/// 为私钥统一配置签名算法：RSA 必须显式 SHA-2，
 /// 其余密钥类型自带算法，无需覆盖。
 fn with_hash_alg(
     key: russh_keys::PrivateKey,
@@ -1150,7 +1150,7 @@ fn with_hash_alg(
 /// 空字符串时按旧规则回退（key_data 内存私钥 > key_path 文件 > 密码）。
 /// 私钥加载失败以 EVT_ERROR 上报中文错误信息。
 #[no_mangle]
-pub extern "C" fn meat_ssh_connect(
+pub extern "C" fn qcore_ssh_connect(
     session_id: u64,
     host: *const c_char,
     port: u16,
@@ -1293,7 +1293,7 @@ pub extern "C" fn meat_ssh_connect(
                 };
                 match authed {
                     Ok(true) => {
-                        // shell 类型探测（对齐 meatshell，认证成功后才允许开通道）：
+                        // shell 类型探测：
                         // 堡垒机/受限 shell 跳过注入，避免注入串污染交互菜单、
                         // 且回显抑制吞掉菜单输出
                         let prompt_setup_supported =
@@ -1349,7 +1349,7 @@ pub extern "C" fn meat_ssh_connect(
     0
 }
 
-/// 判断 keyboard-interactive 的某条提示是否为 MFA / 验证码类（对齐 meatshell #86-MFA）。
+/// 判断 keyboard-interactive 的某条提示是否为 MFA / 验证码类。
 /// 覆盖 JumpServer、Google Authenticator (PAM)、Duo 等常见中英文措辞。
 fn looks_like_mfa(prompt: &str) -> bool {
     let t = prompt.to_lowercase();
@@ -1371,7 +1371,7 @@ fn looks_like_mfa(prompt: &str) -> bool {
         || t.contains("令牌")
 }
 
-/// keyboard-interactive 认证（对齐 meatshell #86-MFA）：第一条密码类提示用保存的
+/// keyboard-interactive 认证：第一条密码类提示用保存的
 /// 密码自动应答，其余提示（MFA 验证码）经 EVT_MFA_PROMPT 弹窗询问用户，认证协程
 /// 阻塞等待用户输入。
 async fn keyboard_interactive_auth(
@@ -1430,7 +1430,7 @@ async fn ask_mfa_prompt(session_id: u64, host: &str, prompt: &str, echo: bool) -
 
 /// 用户应答 keyboard-interactive 的 MFA 提示（ArkTS 弹窗「确定」）。
 #[no_mangle]
-pub extern "C" fn meat_ssh_mfa_response(session_id: u64, response: *const c_char) -> i32 {
+pub extern "C" fn qcore_ssh_mfa_response(session_id: u64, response: *const c_char) -> i32 {
     let response = unsafe { CStr::from_ptr(response) }.to_string_lossy().into_owned();
     match MFA_WAITERS.lock().unwrap().remove(&session_id) {
         Some(tx) => {
@@ -1443,7 +1443,7 @@ pub extern "C" fn meat_ssh_mfa_response(session_id: u64, response: *const c_char
 
 /// 用户取消 MFA 提示（ArkTS 弹窗「取消」）。
 #[no_mangle]
-pub extern "C" fn meat_ssh_mfa_cancel(session_id: u64) -> i32 {
+pub extern "C" fn qcore_ssh_mfa_cancel(session_id: u64) -> i32 {
     match MFA_WAITERS.lock().unwrap().remove(&session_id) {
         Some(tx) => {
             let _ = tx.send(None);
@@ -1455,7 +1455,7 @@ pub extern "C" fn meat_ssh_mfa_cancel(session_id: u64) -> i32 {
 
 /// 向会话写入终端输入字节。
 #[no_mangle]
-pub extern "C" fn meat_ssh_write(session_id: u64, data: *const u8, len: usize) -> i32 {
+pub extern "C" fn qcore_ssh_write(session_id: u64, data: *const u8, len: usize) -> i32 {
     if data.is_null() || len == 0 {
         return -1;
     }
@@ -1468,7 +1468,7 @@ pub extern "C" fn meat_ssh_write(session_id: u64, data: *const u8, len: usize) -
 
 /// 调整终端尺寸（PTY window change + vt100 resize）。
 #[no_mangle]
-pub extern "C" fn meat_ssh_resize(session_id: u64, cols: u32, rows: u32) -> i32 {
+pub extern "C" fn qcore_ssh_resize(session_id: u64, cols: u32, rows: u32) -> i32 {
     let Some(ctx) = SESSIONS.lock().unwrap().get(&session_id).cloned() else {
         return -2;
     };
@@ -1481,7 +1481,7 @@ pub extern "C" fn meat_ssh_resize(session_id: u64, cols: u32, rows: u32) -> i32 
 /// 设置回看视口（offset = 距实时屏底部的行数，0 = 实时屏），
 /// 立即序列化并回发一帧 EVT_SCREEN。新输出到达时 vt100 自动保持视口锚点。
 #[no_mangle]
-pub extern "C" fn meat_ssh_view(session_id: u64, offset: u32) -> i32 {
+pub extern "C" fn qcore_ssh_view(session_id: u64, offset: u32) -> i32 {
     let Some(ctx) = SESSIONS.lock().unwrap().get(&session_id).cloned() else {
         return -2;
     };
@@ -1501,7 +1501,7 @@ pub extern "C" fn meat_ssh_view(session_id: u64, offset: u32) -> i32 {
 /// 命中后：① dispatch EVT_TERM_TEXT（JSON {"sm":scroll_max,"hits":[全局行号...]}，0=最老）；
 /// ② 将视口直接定位到第一处命中并 dispatch EVT_SCREEN 回帧（定位与帧同源自洽）。
 #[no_mangle]
-pub extern "C" fn meat_ssh_term_search(session_id: u64, keyword: *const c_char) -> i32 {
+pub extern "C" fn qcore_ssh_term_search(session_id: u64, keyword: *const c_char) -> i32 {
     let Some(ctx) = SESSIONS.lock().unwrap().get(&session_id).cloned() else {
         return -2;
     };
@@ -1572,7 +1572,7 @@ pub extern "C" fn meat_ssh_term_search(session_id: u64, keyword: *const c_char) 
 
 /// 断开会话。
 #[no_mangle]
-pub extern "C" fn meat_ssh_disconnect(session_id: u64) -> i32 {
+pub extern "C" fn qcore_ssh_disconnect(session_id: u64) -> i32 {
     // 认证阶段（MFA 等待中）会话尚未入表：先取消挂起的 MFA 等待，避免认证协程永久阻塞
     if let Some(tx) = MFA_WAITERS.lock().unwrap().remove(&session_id) {
         let _ = tx.send(None);
@@ -1594,7 +1594,7 @@ pub extern "C" fn meat_ssh_disconnect(session_id: u64) -> i32 {
 
 /// 会话总数（诊断用）。
 #[no_mangle]
-pub extern "C" fn meat_ssh_active_count() -> i32 {
+pub extern "C" fn qcore_ssh_active_count() -> i32 {
     SESSIONS.lock().unwrap().len() as i32
 }
 
@@ -1603,7 +1603,7 @@ pub extern "C" fn meat_ssh_active_count() -> i32 {
 //
 // 不用 while 无限循环：exec 无 PTY 时远程 stdout 是块缓冲（~4KB），
 // 循环输出会被缓冲卡住不实时到达；一次性命令执行完退出时缓冲区自动 flush。
-// 采集命令仿照 meatshell：用 awk 过滤只输出需要的行，数据量小（每轮 ~500B），
+// 采集命令用 awk 过滤只输出需要的行，数据量小（每轮 ~500B），
 // 避免整文件输出（~4KB）带来的传输/解析不稳定。
 // ---------------------------------------------------------------------------
 
@@ -1623,10 +1623,10 @@ const MON_CMD_ONCE: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
     df -kP 2>/dev/null || df -k 2>/dev/null || df 2>/dev/null\n";
 
 /// 采集一轮系统监控：经主循环 task 打开临时 exec channel 执行 MON_CMD_ONCE，
-/// 收集全部输出后经 EVT_MONITOR 一次性上行（对齐 meatshell #264：辅助通道
+/// 收集全部输出后经 EVT_MONITOR 一次性上行（辅助通道
 /// 必须由主循环 task 打开，不能 detached task 并发打开）。
 #[no_mangle]
-pub extern "C" fn meat_ssh_monitor_query(session_id: u64) -> i32 {
+pub extern "C" fn qcore_ssh_monitor_query(session_id: u64) -> i32 {
     let Some(ctx) = SESSIONS.lock().unwrap().get(&session_id).cloned() else {
         return -2;
     };
@@ -1636,7 +1636,7 @@ pub extern "C" fn meat_ssh_monitor_query(session_id: u64) -> i32 {
         .unwrap_or(-3)
 }
 
-/// 一次性系统信息命令（对齐 meatshell SYS_CMD 全文）：__SYS__ 之前为轻量
+/// 一次性系统信息命令：__SYS__ 之前为轻量
 /// 样本节（/proc/stat cpu 行、meminfo、/proc/net/dev、df），供弹窗的
 /// CPU 占用/内存/交换/网卡/文件系统卡；之后为 KEY=VALUE 详情行。
 /// lspci/hostname 在个别主机上可能偏慢，故做成按需手动触发的一次性 exec，
@@ -1663,9 +1663,9 @@ const SYS_CMD: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
     lspci 2>/dev/null | awk -F': ' '/VGA|3D|Display/{print \"GPU=\" $2; exit}'\n";
 
 /// 采集一次详细系统信息：经主循环 task 打开临时 exec channel 执行 SYS_CMD，
-/// 收满全部输出后经 EVT_SYSINFO 上行（对齐 meatshell #264）。
+/// 收满全部输出后经 EVT_SYSINFO 上行。
 #[no_mangle]
-pub extern "C" fn meat_ssh_sysinfo_query(session_id: u64) -> i32 {
+pub extern "C" fn qcore_ssh_sysinfo_query(session_id: u64) -> i32 {
     let Some(ctx) = SESSIONS.lock().unwrap().get(&session_id).cloned() else {
         return -2;
     };
@@ -1675,9 +1675,9 @@ pub extern "C" fn meat_ssh_sysinfo_query(session_id: u64) -> i32 {
         .unwrap_or(-3)
 }
 
-/// 进程采样命令（对齐 meatshell PROC_CMD 的一次性版本，轮询由 ArkTS 驱动）：
+/// 进程采样命令：
 /// ps 取 5 列按 CPU% 降序，head 19 = 表头 + top-18，行截 200 字符防超长命令行。
-/// __ME__ 后为有效用户名（id -un），__PS__ 后为 ps 输出。原版用远端 while 循环
+/// __ME__ 后为有效用户名（id -un），__PS__ 后为 ps 输出。此处用远端 while 循环
 /// + 专用通道，这里与监控采集同构：每 3s 新开临时 exec，防 ps 卡死污染主通道。
 const PROC_CMD: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
     echo __ME__; id -un 2>/dev/null; \
@@ -1685,9 +1685,9 @@ const PROC_CMD: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
     ps -eo pid,user:32,pcpu,pmem,args --sort=-pcpu 2>/dev/null | head -n 19 | cut -c -200\n";
 
 /// 采样一次进程列表：经主循环 task 打开临时 exec channel 执行 PROC_CMD，
-/// 收满全部输出后经 EVT_PROC 上行（对齐 meatshell #264）。
+/// 收满全部输出后经 EVT_PROC 上行。
 #[no_mangle]
-pub extern "C" fn meat_ssh_proc_query(session_id: u64) -> i32 {
+pub extern "C" fn qcore_ssh_proc_query(session_id: u64) -> i32 {
     let Some(ctx) = SESSIONS.lock().unwrap().get(&session_id).cloned() else {
         return -2;
     };
@@ -1702,7 +1702,7 @@ pub extern "C" fn meat_ssh_proc_query(session_id: u64) -> i32 {
 // Input "host:port,host:port,...", reports each via EVT_PROBE.
 // ---------------------------------------------------------------------------
 #[no_mangle]
-pub extern "C" fn meat_ssh_probe_hosts(list: *const c_char) -> i32 {
+pub extern "C" fn qcore_ssh_probe_hosts(list: *const c_char) -> i32 {
     if list.is_null() {
         return -1;
     }
@@ -1727,7 +1727,7 @@ pub extern "C" fn meat_ssh_probe_hosts(list: *const c_char) -> i32 {
             )
             .await
             .is_ok();
-            meat_info(&format!("[probe] {} -> {}", addr, ok));
+            qcore_info(&format!("[probe] {} -> {}", addr, ok));
             let payload = format!(
                 "{{\"host\":\"{}\",\"port\":{},\"ok\":{}}}",
                 host.replace('"', ""), port, ok

@@ -1,4 +1,4 @@
-// 会话新建/编辑弹窗 —— 对齐 meatshell ui/session_dialog.slint（Phase 1 字段：SSH + 分组 + 备注 + 认证）
+// 会话新建/编辑弹窗（SSH + 分组 + 备注 + 认证）
 // Serial/Telnet/代理/隧道/跳板机在后续 Phase 接入 Rust 后补齐
 // 测试连接通过 onTest 返回 Promise<string>（结果文案），由 Index 驱动真实 SSH 连接
 import { Session, TunnelRule } from '../model/Session';
@@ -132,10 +132,10 @@ export struct SessionDialogView {
     this.loadSerialPorts();
   }
 
-  // 枚举本机串口设备（nyaListSerialPorts 返回 JSON 数组字符串）
+  // 枚举本机串口设备（quickListSerialPorts 返回 JSON 数组字符串）
   loadSerialPorts(): void {
     try {
-      const raw = testNapi.nyaListSerialPorts();
+      const raw = testNapi.quickListSerialPorts();
       const arr = JSON.parse(raw) as string[];
       this.serialPorts = Array.isArray(arr) ? arr : [];
     } catch (_e) {
@@ -680,7 +680,7 @@ export struct SessionDialogView {
           }
           .width('100%')
           .margin({ top: 4 })
-          // 选 SOCKS5/HTTP 后显示代理地址输入（对齐原版 Proxy address，host:port）
+          // 选 SOCKS5/HTTP 后显示代理地址输入（Proxy address，host:port）
           if (this.proxyType !== '') {
             Column() {
               this.advLabel('代理地址')

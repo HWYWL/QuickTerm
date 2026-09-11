@@ -8,7 +8,7 @@
 #include <string_view>
 #include <utility>
 
-namespace remotedesk::endpoint {
+namespace quickterm::endpoint {
 namespace {
 
 ParseResult Failed(AddressError error) {
@@ -610,4 +610,4 @@ IdentityResult IdentityV2(const Address& endpoint, const ServerIdentity& serverI
     return result;
 }
 
-} // namespace remotedesk::endpoint
+} // namespace quickterm::endpoint

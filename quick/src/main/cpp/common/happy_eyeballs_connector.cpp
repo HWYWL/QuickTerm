@@ -12,7 +12,7 @@
 #include <thread>
 #include <unistd.h>
 
-namespace remotedesk::net {
+namespace quickterm::net {
 namespace {
 
 constexpr int kMaxConcurrentResolvers = 8;
@@ -582,4 +582,4 @@ ResolveResult ResolveAndConnectTcp(
     return resolution;
 }
 
-} // namespace remotedesk::net
+} // namespace quickterm::net

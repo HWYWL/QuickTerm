@@ -45,8 +45,8 @@ export interface TermTheme {
 
 export const TERM_THEMES: TermTheme[] = [
   { key: 'github-dark', name: 'GitHub Dark', fg: '#c9d1d9', ansi16: ['#484f58', '#ff7b72', '#3fb950', '#d29922', '#58a6ff', '#bc8cff', '#39c5cf', '#b1bac4', '#8b949e', '#ffa198', '#3fb950', '#e3b341', '#79c0ff', '#d2a8ff', '#56d4dd', '#f0f6fc'] },
-  { key: 'nya-high-contrast', name: 'Nya High Contrast', fg: '#d7dee8', ansi16: ['#1b2430', '#ff6b6b', '#6ee7b7', '#facc15', '#60a5fa', '#c084fc', '#22d3ee', '#d7dee8', '#6f7d90', '#ff8a8a', '#8ff0cb', '#fde047', '#93c5fd', '#d8b4fe', '#67e8f9', '#ffffff'] },
-  { key: 'nya-high-contrast-white', name: 'Nya High Contrast White', fg: '#0b1220', ansi16: ['#111827', '#b91c1c', '#166534', '#854d0e', '#1d4ed8', '#7e22ce', '#0e7490', '#4b5563', '#374151', '#991b1b', '#14532d', '#713f12', '#1e40af', '#6b21a8', '#155e75', '#111827'] },
+  { key: 'quick-high-contrast', name: 'Quick High Contrast', fg: '#d7dee8', ansi16: ['#1b2430', '#ff6b6b', '#6ee7b7', '#facc15', '#60a5fa', '#c084fc', '#22d3ee', '#d7dee8', '#6f7d90', '#ff8a8a', '#8ff0cb', '#fde047', '#93c5fd', '#d8b4fe', '#67e8f9', '#ffffff'] },
+  { key: 'quick-high-contrast-white', name: 'Quick High Contrast White', fg: '#0b1220', ansi16: ['#111827', '#b91c1c', '#166534', '#854d0e', '#1d4ed8', '#7e22ce', '#0e7490', '#4b5563', '#374151', '#991b1b', '#14532d', '#713f12', '#1e40af', '#6b21a8', '#155e75', '#111827'] },
   { key: 'dracula', name: 'Dracula', fg: '#f8f8f2', ansi16: ['#21222c', '#ff5555', '#50fa7b', '#f1fa8c', '#bd93f9', '#ff79c6', '#8be9fd', '#f8f8f2', '#7f8fbd', '#ff6e6e', '#69ff94', '#ffffa5', '#d6acff', '#ff92df', '#a4ffff', '#ffffff'] },
   { key: 'nord', name: 'Nord', fg: '#d8dee9', ansi16: ['#3b4252', '#e78284', '#a3be8c', '#ebcb8b', '#81a1c1', '#b48ead', '#88c0d0', '#e5e9f0', '#8b94a8', '#f08a93', '#b1cc99', '#f1d59d', '#93b4d6', '#c59cbd', '#9bd3e4', '#eceff4'] },
   { key: 'monokai-pro', name: 'Monokai Pro', fg: '#fcfcfa', ansi16: ['#403e41', '#ff6188', '#a9dc76', '#ffd866', '#66d9ef', '#ab9df2', '#78dce8', '#fcfcfa', '#727072', '#ff7b9a', '#bdef83', '#ffe385', '#7ee0f5', '#bfaef7', '#8ce7f2', '#ffffff'] },
@@ -246,8 +246,8 @@ export interface UIPrefItem {
   label: string;
 }
 
-// ── nyaterm 事件负载（从 Index.ets 抽出，供连接/认证弹窗组件共用）────────
-export interface NyaHostKeyInfo {
+// ── quickterm 事件负载（从 Index.ets 抽出，供连接/认证弹窗组件共用）────────
+export interface QuickHostKeyInfo {
   request_id: string;
   host: string;
   port: number;
@@ -257,7 +257,7 @@ export interface NyaHostKeyInfo {
 }
 
 // SSH 认证请求（ssh-auth-request，snake_case）
-export interface NyaSshAuthPrompt {
+export interface QuickSshAuthPrompt {
   request_id: string;
   connection_name: string;
   host: string;
@@ -272,20 +272,20 @@ export interface NyaSshAuthPrompt {
 }
 
 // keyboard-interactive 提示项（otp-request，camelCase）
-export interface NyaOtpItem {
+export interface QuickOtpItem {
   prompt: string;
   echo: boolean;
 }
 
-export interface NyaOtpPrompt {
+export interface QuickOtpPrompt {
   requestId: string;
   connectionName: string;
   name: string | null;
   instructions: string | null;
-  prompts: NyaOtpItem[];
+  prompts: QuickOtpItem[];
 }
 
-// 传输记录条目（下载/上传历史，对齐 meatshell 传输记录面板）
+// 传输记录条目（下载/上传历史）
 export interface TransferItem {
   name: string;
   size: number;

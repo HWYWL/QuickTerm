@@ -1,4 +1,4 @@
-// 右侧"运行状态"监控边栏 —— 一比一复刻 meatshell ui/sidebar.slint（220px 垂直停靠）
+// 右侧"运行状态"监控边栏（220px 垂直停靠）
 // 结构：状态头（圆点+标题+折叠钮 / host 行可点击复制）│服务器资源（CPU/内存/交换）
 //      │网络（远端图表 + 本机图表）│磁盘（路径 + 可用/大小 + 用量底色）│版本号
 // 状态观察：@ObjectLink 直读 TermTab；StatRow/NetGraph 子组件内直读属性，
@@ -337,7 +337,7 @@ export struct MonitorPanel {
 
       Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
 
-      // ── 进程（ps top-18 by CPU，活动标签 3s 轮询，对齐 meatshell 进程窗口）──
+      // ── 进程（ps top-18 by CPU，活动标签 3s 轮询）──
       Row() {
         Text('进程')
           .fontSize(FS_SM)
@@ -397,7 +397,7 @@ export struct MonitorPanel {
 
       // 版本行 + 关于入口（exclamationmark_circle，颜色对齐上方系统信息图标的 accent）
       Row({ space: 5 }) {
-        Text('QuickShell v2.0.0')
+        Text('QuickTerm v2.0.0')
           .fontSize(FS_XS)
           .fontColor(T_TEXT_MUTED)
         SymbolGlyph($r('sys.symbol.exclamationmark_circle'))

@@ -16,7 +16,7 @@ export struct AboutContent {
       .justifyContent(FlexAlign.Center)
       Column() {
         Row() {
-          Text('QuickShell')
+          Text('QuickTerm')
             .fontSize(22)
             .fontWeight(FontWeight.Bold)
             .fontColor(T_TEXT_PRIMARY)
@@ -26,7 +26,7 @@ export struct AboutContent {
             .margin({ left: 8 })
         }
         .alignItems(VerticalAlign.Center)
-        Text('📱 把 SSH 终端装进平板里！\n✨ Rust 内核轻量到飞起，连接稳如老狗\n🖥️ 多标签终端 / SFTP 文件管理 / 实时监控\n⚡ 密码秒连，摸鱼运维两不误～\n🧡 灵感来自于 FinalShell 和开源项目 meatshell，鸿蒙原味开发')
+        Text('📱 把 SSH 终端装进平板里！\n✨ Rust 内核轻量到飞起，连接稳如老狗\n🖥️ 多标签终端 / SFTP 文件管理 / 实时监控\n⚡ 密码秒连，摸鱼运维两不误～\n🧡 鸿蒙原生开发，为平板远程运维而生')
           .fontSize(FS_SM)
           .fontColor(T_TEXT_SECONDARY)
           .margin({ top: 8 })

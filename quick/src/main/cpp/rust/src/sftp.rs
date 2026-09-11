@@ -58,9 +58,9 @@ fn list_to_json(entries: Vec<russh_sftp::client::fs::DirEntry>) -> String {
     format!("[{}]", items.join(","))
 }
 
-/// 列目录：`meat_sftp_list(session_id, path)` → EVT_SFTP_LIST(JSON)
+/// 列目录：`qcore_sftp_list(session_id, path)` → EVT_SFTP_LIST(JSON)
 #[no_mangle]
-pub extern "C" fn meat_sftp_list(session_id: u64, path: *const c_char) -> i32 {
+pub extern "C" fn qcore_sftp_list(session_id: u64, path: *const c_char) -> i32 {
     let Some(ctx) = ssh::get_session(session_id) else {
         return -2;
     };
@@ -91,9 +91,9 @@ pub extern "C" fn meat_sftp_list(session_id: u64, path: *const c_char) -> i32 {
     0
 }
 
-/// 创建目录：`meat_sftp_mkdir(session_id, path)` → EVT_SFTP_DONE
+/// 创建目录：`qcore_sftp_mkdir(session_id, path)` → EVT_SFTP_DONE
 #[no_mangle]
-pub extern "C" fn meat_sftp_mkdir(session_id: u64, path: *const c_char) -> i32 {
+pub extern "C" fn qcore_sftp_mkdir(session_id: u64, path: *const c_char) -> i32 {
     let Some(ctx) = ssh::get_session(session_id) else {
         return -2;
     };
@@ -111,9 +111,9 @@ pub extern "C" fn meat_sftp_mkdir(session_id: u64, path: *const c_char) -> i32 {
     0
 }
 
-/// 删除文件/目录：`meat_sftp_rm(session_id, path, is_dir)` → EVT_SFTP_DONE
+/// 删除文件/目录：`qcore_sftp_rm(session_id, path, is_dir)` → EVT_SFTP_DONE
 #[no_mangle]
-pub extern "C" fn meat_sftp_rm(session_id: u64, path: *const c_char, is_dir: i32) -> i32 {
+pub extern "C" fn qcore_sftp_rm(session_id: u64, path: *const c_char, is_dir: i32) -> i32 {
     let Some(ctx) = ssh::get_session(session_id) else {
         return -2;
     };
@@ -138,9 +138,9 @@ pub extern "C" fn meat_sftp_rm(session_id: u64, path: *const c_char, is_dir: i32
     0
 }
 
-/// 重命名：`meat_sftp_rename(session_id, from, to)` → EVT_SFTP_DONE
+/// 重命名：`qcore_sftp_rename(session_id, from, to)` → EVT_SFTP_DONE
 #[no_mangle]
-pub extern "C" fn meat_sftp_rename(session_id: u64, from: *const c_char, to: *const c_char) -> i32 {
+pub extern "C" fn qcore_sftp_rename(session_id: u64, from: *const c_char, to: *const c_char) -> i32 {
     let Some(ctx) = ssh::get_session(session_id) else {
         return -2;
     };
@@ -159,9 +159,9 @@ pub extern "C" fn meat_sftp_rename(session_id: u64, from: *const c_char, to: *co
     0
 }
 
-/// 读取文本文件：`meat_sftp_read_text(session_id, path)` → EVT_SFTP_TEXT
+/// 读取文本文件：`qcore_sftp_read_text(session_id, path)` → EVT_SFTP_TEXT
 #[no_mangle]
-pub extern "C" fn meat_sftp_read_text(session_id: u64, path: *const c_char) -> i32 {
+pub extern "C" fn qcore_sftp_read_text(session_id: u64, path: *const c_char) -> i32 {
     let Some(ctx) = ssh::get_session(session_id) else {
         return -2;
     };
@@ -190,11 +190,11 @@ pub extern "C" fn meat_sftp_read_text(session_id: u64, path: *const c_char) -> i
     0
 }
 
-/// 下载文件（流式分块）：`meat_sftp_download(session_id, path)`
+/// 下载文件（流式分块）：`qcore_sftp_download(session_id, path)`
 /// → EVT_SFTP_DL_START(JSON{name,total}) → N × EVT_SFTP_FILE(64KB 块) → EVT_SFTP_DONE；
 /// 取消/失败 → EVT_ERROR。ArkTS 侧逐块落盘并计算进度。
 #[no_mangle]
-pub extern "C" fn meat_sftp_download(session_id: u64, path: *const c_char) -> i32 {
+pub extern "C" fn qcore_sftp_download(session_id: u64, path: *const c_char) -> i32 {
     let Some(ctx) = ssh::get_session(session_id) else {
         return -2;
     };
@@ -244,10 +244,10 @@ pub extern "C" fn meat_sftp_download(session_id: u64, path: *const c_char) -> i3
     0
 }
 
-/// 取消下载：`meat_sftp_download_cancel(session_id)` — 置位取消标志，
+/// 取消下载：`qcore_sftp_download_cancel(session_id)` — 置位取消标志，
 /// worker 读循环中止后发 EVT_ERROR("download canceled")。
 #[no_mangle]
-pub extern "C" fn meat_sftp_download_cancel(session_id: u64) -> i32 {
+pub extern "C" fn qcore_sftp_download_cancel(session_id: u64) -> i32 {
     match DOWNLOADS.lock().unwrap().get(&session_id) {
         Some(f) => {
             f.store(true, Ordering::Relaxed);
@@ -257,9 +257,9 @@ pub extern "C" fn meat_sftp_download_cancel(session_id: u64) -> i32 {
     }
 }
 
-/// 写入文本文件：`meat_sftp_write_text(session_id, path, data, len)` → EVT_SFTP_DONE
+/// 写入文本文件：`qcore_sftp_write_text(session_id, path, data, len)` → EVT_SFTP_DONE
 #[no_mangle]
-pub extern "C" fn meat_sftp_write_text(
+pub extern "C" fn qcore_sftp_write_text(
     session_id: u64,
     path: *const c_char,
     data: *const u8,
@@ -307,7 +307,7 @@ pub extern "C" fn meat_sftp_write_text(
 //   chunk  → 无界通道投递数据块，worker 顺序 write_all（累计已写字节）
 //   end    → flush + 关闭 → EVT_SFTP_DONE(JSON {"name":..,"size":..})
 //   cancel → 关闭并删除远端半成品 → EVT_ERROR
-// 写失败/中断同样删除远端半成品（同 meatshell 行为，不留垃圾文件）。
+// 写失败/中断同样删除远端半成品（同既有行为，不留垃圾文件）。
 
 enum UploadCmd {
     Chunk(Vec<u8>),
@@ -400,16 +400,16 @@ async fn upload_loop(session_id: u64, remote_path: String, mut rx: UnboundedRece
         let json = format!("{{\"name\":\"{}\",\"size\":{}}}", name_esc, written);
         ssh::dispatch(session_id, ssh::EVT_SFTP_DONE, json.into_bytes());
     } else {
-        // rx 关闭（如会话断开时 meat_sftp_close 移除注册）：视为中断，清理半成品
+        // rx 关闭（如会话断开时 qcore_sftp_close 移除注册）：视为中断，清理半成品
         let _ = sftp.remove_file(&remote_path).await;
         ssh::dispatch(session_id, ssh::EVT_ERROR, b"upload interrupted".to_vec());
     }
 }
 
-/// 开始上传：`meat_sftp_upload_begin(session_id, remote_path)` → 0
+/// 开始上传：`qcore_sftp_upload_begin(session_id, remote_path)` → 0
 /// 返回 -2 会话不存在；-4 已有进行中的上传。
 #[no_mangle]
-pub extern "C" fn meat_sftp_upload_begin(session_id: u64, remote_path: *const c_char) -> i32 {
+pub extern "C" fn qcore_sftp_upload_begin(session_id: u64, remote_path: *const c_char) -> i32 {
     if UPLOADS.lock().unwrap().contains_key(&session_id) {
         return -4;
     }
@@ -423,10 +423,10 @@ pub extern "C" fn meat_sftp_upload_begin(session_id: u64, remote_path: *const c_
     0
 }
 
-/// 追加一块数据：`meat_sftp_upload_chunk(session_id, data, len)` → 0
+/// 追加一块数据：`qcore_sftp_upload_chunk(session_id, data, len)` → 0
 /// 返回 -2 无进行中的上传；-3 worker 已退出。
 #[no_mangle]
-pub extern "C" fn meat_sftp_upload_chunk(session_id: u64, data: *const u8, len: usize) -> i32 {
+pub extern "C" fn qcore_sftp_upload_chunk(session_id: u64, data: *const u8, len: usize) -> i32 {
     let guard = UPLOADS.lock().unwrap();
     let Some(u) = guard.get(&session_id) else {
         return -2;
@@ -438,9 +438,9 @@ pub extern "C" fn meat_sftp_upload_chunk(session_id: u64, data: *const u8, len: 
     0
 }
 
-/// 结束上传：`meat_sftp_upload_end(session_id)` → 0
+/// 结束上传：`qcore_sftp_upload_end(session_id)` → 0
 #[no_mangle]
-pub extern "C" fn meat_sftp_upload_end(session_id: u64) -> i32 {
+pub extern "C" fn qcore_sftp_upload_end(session_id: u64) -> i32 {
     let guard = UPLOADS.lock().unwrap();
     let Some(u) = guard.get(&session_id) else {
         return -2;
@@ -451,9 +451,9 @@ pub extern "C" fn meat_sftp_upload_end(session_id: u64) -> i32 {
     0
 }
 
-/// 取消上传：`meat_sftp_upload_cancel(session_id)` → 0（删除远端半成品）
+/// 取消上传：`qcore_sftp_upload_cancel(session_id)` → 0（删除远端半成品）
 #[no_mangle]
-pub extern "C" fn meat_sftp_upload_cancel(session_id: u64) -> i32 {
+pub extern "C" fn qcore_sftp_upload_cancel(session_id: u64) -> i32 {
     let guard = UPLOADS.lock().unwrap();
     let Some(u) = guard.get(&session_id) else {
         return -2;
@@ -466,7 +466,7 @@ pub extern "C" fn meat_sftp_upload_cancel(session_id: u64) -> i32 {
 
 /// 关闭 SFTP 会话（断开连接时调用）。同时终止进行中的上传（worker 收尾清理）。
 #[no_mangle]
-pub extern "C" fn meat_sftp_close(session_id: u64) -> i32 {
+pub extern "C" fn qcore_sftp_close(session_id: u64) -> i32 {
     UPLOADS.lock().unwrap().remove(&session_id);
     0
 }

@@ -1,5 +1,5 @@
-#ifndef REMOTEDESK_KEY_SEQUENCE_DISPATCH_H
-#define REMOTEDESK_KEY_SEQUENCE_DISPATCH_H
+#ifndef QUICKTERM_KEY_SEQUENCE_DISPATCH_H
+#define QUICKTERM_KEY_SEQUENCE_DISPATCH_H
 
 #include <cstdint>
 #include <vector>
@@ -15,4 +15,4 @@ void DispatchKeySequence(const std::vector<uint32_t>& keyCodes, Dispatch&& dispa
     }
 }
 
-#endif // REMOTEDESK_KEY_SEQUENCE_DISPATCH_H
+#endif // QUICKTERM_KEY_SEQUENCE_DISPATCH_H

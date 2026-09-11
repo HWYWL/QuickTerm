@@ -4,7 +4,7 @@ import { ScreenFrame, SftpEntry, DiskInfo, NetCounter, ScreenSegment } from './T
 import { Session } from './Session';
 import { VtTerminal } from './VtTerminal';
 
-// 详细系统信息各区块行模型（EVT_SYSINFO 解析结果，对齐 meatshell SystemDetails）
+// 详细系统信息各区块行模型（EVT_SYSINFO 解析结果）
 export interface SysCpuUsage {
   user: string;   // 用户
   nice: string;   // Nice
@@ -44,7 +44,7 @@ export interface SysFsRow {
   mount: string;
 }
 
-// 进程行（ps top-18 by CPU，对齐 meatshell ProcInfo）
+// 进程行（ps top-18 by CPU）
 export interface ProcRow {
   pid: string;
   user: string;
@@ -83,14 +83,14 @@ export class TermTab {
   id: string;
   kind: string; // 'welcome' | 'terminal' | 'none'
   title: string;
-  sessionId: string = ''; // nyaterm 会话 id（UUID，session-created 事件回填）
+  sessionId: string = ''; // quickterm 会话 id（UUID，session-created 事件回填）
   connected: boolean = false;
   status: string = '未连接';
   session: Session | null = null;
   // 批量执行：连接成功后自动执行的命令（session-created 时消费）
   pendingCmd: string = '';
 
-  // 前端终端模拟器（nyaterm 流式渲染；替代后端 vt100 屏幕快照）
+  // 前端终端模拟器（quickterm 流式渲染；替代后端 vt100 屏幕快照）
   vt: VtTerminal | null = null;
 
   // 终端屏幕（切换标签时由 Canvas 重绘；来自 vt.getFrame()）
@@ -123,7 +123,7 @@ export class TermTab {
   localDown: string = '0 KB/s';
   localHistory: number[] = [];
   diskList: DiskInfo[] = [];
-  // 详细系统信息（EVT_SYSINFO 的 KEY=VALUE，手动触发一次性采集，对齐 meatshell sys）
+  // 详细系统信息（EVT_SYSINFO 的 KEY=VALUE，手动触发一次性采集）
   sysKv: Record<string, string> = {};
   sysCpu: SysCpuUsage | null = null;
   sysMem: SysMemRow | null = null;
@@ -131,7 +131,7 @@ export class TermTab {
   sysNets: SysNetRow[] = [];
   sysFss: SysFsRow[] = [];
 
-  // 进程监控（活动标签每 3s 轮询 EVT_PROC，对齐 meatshell 进程窗口数据）
+  // 进程监控（活动标签每 3s 轮询 EVT_PROC）
   procs: ProcRow[] = [];
   procUser: string = '';
   procQuerying: boolean = false;

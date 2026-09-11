@@ -1,5 +1,5 @@
-#ifndef REMOTEDESK_SESSION_REGISTRY_H
-#define REMOTEDESK_SESSION_REGISTRY_H
+#ifndef QUICKTERM_SESSION_REGISTRY_H
+#define QUICKTERM_SESSION_REGISTRY_H
 
 #include <map>
 #include <memory>
@@ -97,4 +97,4 @@ private:
     std::map<int, SessionPtr> sessions_;
 };
 
-#endif // REMOTEDESK_SESSION_REGISTRY_H
+#endif // QUICKTERM_SESSION_REGISTRY_H

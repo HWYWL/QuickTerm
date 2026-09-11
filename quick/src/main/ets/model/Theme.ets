@@ -1,7 +1,7 @@
-// nyaterm 设计系统 —— 默认主题 GitHub Dark 的 UI surface 色（--df-* token）
-// 颜色值一比一来自 nyaterm src/lib/themes.ts 的 github-dark 主题。
-// 保留原有常量名，现有 UI 无需改动引用即可获得 nyaterm 默认外观。
-// 运行时主题切换见 NyaTheme.ets（UI surface + 终端 16 色一体）。
+// 设计系统 —— 默认主题 GitHub Dark 的 UI surface 色（--df-* token）
+// 配色取自 GitHub Dark 主题。
+// 保留原有常量名，现有 UI 无需改动引用即可获得默认外观。
+// 运行时主题切换：UI surface + 终端 16 色一体切换。
 
 export const T_BG_ROOT: string = '#0d1117';            // --df-bg
 export const T_BG_PANEL: string = '#161b22';           // --df-bg-panel
@@ -28,7 +28,7 @@ export const T_DELETE_RED: string = '#f85149';
 export const T_TERM_BG: string = '#0d1117';           // --df-bg-terminal
 export const T_TERM_FG: string = '#c9d1d9';           // terminal.foreground
 
-// 字号（nyaterm 基准，移动端略放大保证可读性）
+// 字号（基准值，移动端略放大保证可读性）
 export const FS_XS: number = 11;
 export const FS_SM: number = 12;
 export const FS_MD: number = 13;

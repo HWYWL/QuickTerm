@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-namespace remotedesk::net {
+namespace quickterm::net {
 
 /**
  * Thread-safe ownership and dispatch-order state for the native default-
@@ -204,4 +204,4 @@ private:
     std::map<int32_t, Target> targets_;
 };
 
-} // namespace remotedesk::net
+} // namespace quickterm::net

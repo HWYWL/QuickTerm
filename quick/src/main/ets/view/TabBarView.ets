@@ -1,4 +1,4 @@
-// 标签栏 —— 一比一复刻 meatshell ui/tabs.slint
+// 标签栏
 // 标签：状态灯（welcome=muted / connected=success / 否则 warning）+ 标题 + 关闭按钮
 // 交互：单击选中；长按上下文菜单（由 Index 渲染覆盖层，onContextMenu 回调）；
 //       水平拖拽重排序（welcome 固定首位）
@@ -177,7 +177,7 @@ export struct TabBarView {
           this.onSnippets();
         })
 
-      // 设置按钮（对齐原版顶部工具栏齿轮；菜单由 Index 按本按钮窗口坐标自绘定位）
+      // 设置按钮（顶部工具栏齿轮；菜单由 Index 按本按钮窗口坐标自绘定位）
       SymbolGlyph($r('sys.symbol.gearshape'))
         .id('settings_gear')
         .fontSize(18)

@@ -221,7 +221,7 @@ VncRfbEngine::VncRfbEngine(const ConnectionConfig& config, VideoFrameCallback fr
       stateCallback_(std::move(stateCallback)),
       cursorCallback_(std::move(cursorCallback)),
       networkGeneration_(networkGeneration == 0
-          ? remotedesk::net::ProcessNetworkGenerationFence().snapshot().generation
+          ? quickterm::net::ProcessNetworkGenerationFence().snapshot().generation
           : networkGeneration) {}
 
 VncRfbEngine::~VncRfbEngine() {
@@ -539,8 +539,8 @@ void VncRfbEngine::run() {
 
 bool VncRfbEngine::networkGenerationInvalidated() const {
     return networkGeneration_ == 0 ||
-        remotedesk::net::ProcessNetworkGenerationFence().shouldCancel(
-            remotedesk::net::NetworkGenerationSnapshot {
+        quickterm::net::ProcessNetworkGenerationFence().shouldCancel(
+            quickterm::net::NetworkGenerationSnapshot {
                 networkGeneration_, true});
 }
 
@@ -1723,7 +1723,7 @@ void VncRfbEngine::setStopObserverForTesting(std::function<void()> observer) {
 #endif
 
 uint32_t VncRfbEngine::keySymForHarmonyCode(uint32_t keyCode) {
-    // HarmonyOS KeyCode values used by RemoteDesktop.ets. The mapper lives in
+    // HarmonyOS KeyCode values used by QuickTermtop.ets. The mapper lives in
     // native VNC code so RDP scancodes and RustDesk private codes never leak
     // into the VNC protocol.
     if (keyCode >= 2000 && keyCode <= 2009) return '0' + (keyCode - 2000);

@@ -2,15 +2,15 @@
 // 这类弹窗由原生事件驱动，数据由父组件传入、动作走回调。
 import { T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT, T_BORDER_STRONG,
   T_BG_ELEVATED, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_LG, T_DANGER } from '../model/Theme';
-import { NyaHostKeyInfo, NyaSshAuthPrompt, NyaOtpPrompt, NyaOtpItem } from '../model/Types';
+import { QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpPrompt, QuickOtpItem } from '../model/Types';
 
 const COL_FG: string = '#c9d1d9';
 const COL_PANEL: string = T_BG_ELEVATED;
 
 @Component
-export struct NyaHostKeyDialog {
+export struct QuickHostKeyDialog {
   // 主机密钥信息（首次连接 / 密钥变更）
-  info: NyaHostKeyInfo = {
+  info: QuickHostKeyInfo = {
     request_id: '', host: '', port: 22, key_type: '', fingerprint: '', is_key_changed: false,
   };
   @Link dialogOpacity: number;
@@ -86,13 +86,13 @@ export struct NyaHostKeyDialog {
     .height('100%')
   }
 
-  // nyaterm SSH 认证弹窗（密码 / 密钥口令）
+  // quickterm SSH 认证弹窗（密码 / 密钥口令）
 }
 
 
 @Component
-export struct NyaAuthDialog {
-  prompt: NyaSshAuthPrompt = { request_id: '', connection_name: '', host: '', username: '', reason: '', prompt_kind: 'password', available_methods: [], current_auth_mode: 'password', attempt: 0, can_save: false, password_id: null };
+export struct QuickAuthDialog {
+  prompt: QuickSshAuthPrompt = { request_id: '', connection_name: '', host: '', username: '', reason: '', prompt_kind: 'password', available_methods: [], current_auth_mode: 'password', attempt: 0, can_save: false, password_id: null };
   @Link input: string;
   @Link dialogOpacity: number;
   onSubmit: () => void = (): void => {};
@@ -185,8 +185,8 @@ export struct NyaAuthDialog {
 
 
 @Component
-export struct NyaOtpDialog {
-  prompt: NyaOtpPrompt = { requestId: '', connectionName: '', name: null, instructions: null, prompts: [] };
+export struct QuickOtpDialog {
+  prompt: QuickOtpPrompt = { requestId: '', connectionName: '', name: null, instructions: null, prompts: [] };
   @Link input: string;
   @Link dialogOpacity: number;
   onSubmit: () => void = (): void => {};
@@ -278,7 +278,7 @@ export struct NyaOtpDialog {
 }
 
 
-// keyboard-interactive MFA 验证码弹窗（对齐 meatshell MfaPrompt 弹窗）
+// keyboard-interactive MFA 验证码弹窗
 @Component
 export struct MfaDialog {
   @Prop mfaHost: string = '';
@@ -375,7 +375,7 @@ export struct MfaDialog {
 }
 
 
-// 连接中 / 连接失败弹窗（对齐 meatshell ConnectingDialog）
+// 连接中 / 连接失败弹窗
 @Component
 export struct ConnectingDialog {
   @Prop connecting: boolean = false;

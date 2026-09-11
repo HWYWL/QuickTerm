@@ -23,7 +23,7 @@ import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCount
   setTermThemeByKey, termFgColor, TERM_THEMES, TermTheme, HighlightRule, HlSpan,
   defaultHighlightRules, computeHighlights,
   ShortcutRowData, ShortcutGroup, UIPrefItem,
-  NyaHostKeyInfo, NyaSshAuthPrompt, NyaOtpItem, NyaOtpPrompt, TransferItem, Snippet } from '../model/Types';
+  QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpItem, QuickOtpPrompt, TransferItem, Snippet } from '../model/Types';
 import { VtTerminal } from '../model/VtTerminal';
 import { SyntaxHighlighter, HlToken } from '../model/SyntaxHighlighter';
 import { FormatUtil } from '../model/FormatUtil';
@@ -43,7 +43,7 @@ import { FilePropsDialog } from '../view/FilePropsDialog';
 import { SysInfoDialog } from '../view/SysInfoDialog';
 import { SysInfoState } from '../model/SysInfoState';
 import { TermCtxMenu, TabCtxMenu } from '../view/CtxMenus';
-import { NyaHostKeyDialog, NyaAuthDialog, NyaOtpDialog, MfaDialog, ConnectingDialog } from '../view/ConnDialogs';
+import { QuickHostKeyDialog, QuickAuthDialog, QuickOtpDialog, MfaDialog, ConnectingDialog } from '../view/ConnDialogs';
 import { TransferHistoryBody, TransferRow } from '../view/TransferHistory';
 import { TransferManagerDialog } from '../view/TransferManagerDialog';
 import { PasteConfirmDialog } from '../view/PasteConfirmDialog';
@@ -99,27 +99,27 @@ interface MfaPromptInfo {
   echo: boolean;
 }
 
-// nyaterm 认证信息（NyaTerm SshAuth JSON，内部 tag=type）
-interface NyaAuth {
+// quickterm 认证信息（QuickTerm SshAuth JSON，内部 tag=type）
+interface QuickAuth {
   type: string;            // 'password' | 'key' | 'none' | 'agent'
   password?: string;
   key_data?: string;       // 私钥内容（PEM 明文）
   passphrase?: string;
 }
 
-// nyaterm SSH 配置（NyaTerm SshConfig JSON，snake_case 字段）
-interface NyaSshConfig {
+// quickterm SSH 配置（QuickTerm SshConfig JSON，snake_case 字段）
+interface QuickSshConfig {
   name: string;
   host: string;
   port: number;
   username: string;
-  auth: NyaAuth;
+  auth: QuickAuth;
   encoding: string;
   connection_id?: string;  // 用于 session-created 回传匹配前端标签
 }
 
-// nyaterm Telnet 配置（NyaTerm TelnetSessionConfig JSON，snake_case 字段）
-interface NyaTelnetConfig {
+// quickterm Telnet 配置（QuickTerm TelnetSessionConfig JSON，snake_case 字段）
+interface QuickTelnetConfig {
   name: string;
   host: string;
   port: number;
@@ -129,8 +129,8 @@ interface NyaTelnetConfig {
   connection_id?: string;
 }
 
-// nyaterm Serial 配置（NyaTerm SerialSessionConfig JSON，snake_case 字段）
-interface NyaSerialConfig {
+// quickterm Serial 配置（QuickTerm SerialSessionConfig JSON，snake_case 字段）
+interface QuickSerialConfig {
   name: string;
   port_path: string;
   baud_rate: number;
@@ -278,18 +278,18 @@ const RDP_MOUSE_MOVE: number = -1; // rdpSendMouse 传 -1：仅移动指针
 const RDP_WHEEL_DELTA: number = 120;
 const RDP_WHEEL_ACCUM_PX: number = 40; // 触摸板累计多少像素位移折算一格滚轮
 
-// nyaterm 主机密钥确认请求（host-key-verify，snake_case 负载）
-// NyaHostKeyInfo / NyaSshAuthPrompt / NyaOtpItem / NyaOtpPrompt 已移至 model/Types.ets
+// quickterm 主机密钥确认请求（host-key-verify，snake_case 负载）
+// QuickHostKeyInfo / QuickSshAuthPrompt / QuickOtpItem / QuickOtpPrompt 已移至 model/Types.ets
 
-// nyaterm 终端输出负载（terminal-output-{sid}，camelCase：data/bytes/droppedBytes）
-interface NyaTerminalOutput {
+// quickterm 终端输出负载（terminal-output-{sid}，camelCase：data/bytes/droppedBytes）
+interface QuickTerminalOutput {
   data: string;
   bytes: number;
   droppedBytes: number;
 }
 
-// nyaterm 文件传输进度（transfer-event 负载，snake_case）
-interface NyaTransferEvent {
+// quickterm 文件传输进度（transfer-event 负载，snake_case）
+interface QuickTransferEvent {
   id: string;
   session_id: string;
   file_name: string;
@@ -307,16 +307,16 @@ interface NyaTransferEvent {
   error_msg?: string | null;
 }
 
-// nyaterm 隧道运行时状态（tunnel-runtime-state-changed 负载，后端 camelCase 序列化）
-interface NyaTunnelState {
+// quickterm 隧道运行时状态（tunnel-runtime-state-changed 负载，后端 camelCase 序列化）
+interface QuickTunnelState {
   tunnelId: string;
   status: string;   // running | stopped | error | starting | ...
   error?: string | null;
   updatedAt?: number | null;
 }
 
-// nyaterm 隧道配置（nyaTunnelStart 的 tunnel 部分，snake_case）
-interface NyaTunnelConfig {
+// quickterm 隧道配置（quickTunnelStart 的 tunnel 部分，snake_case）
+interface QuickTunnelConfig {
   id: string;
   name: string;
   tunnel_type: string;      // 'local' | 'remote' | 'dynamic'
@@ -340,10 +340,10 @@ interface TermSearchResult {
   sample?: string;
 }
 
-// 快捷键弹窗行/分组（对齐 meatshell ShortcutRow）
+// 快捷键弹窗行/分组
 // ShortcutRowData / ShortcutGroup / UIPrefItem 已移至 model/Types.ets（设置弹窗组件共用）
 
-// meatshell 深色主题别名（沿用旧渲染代码中的命名）
+// 深色主题别名（沿用旧渲染代码中的命名）
 const COL_BG = T_TERM_BG;
 const COL_SIDEBAR = T_BG_PANEL_ALT;
 const COL_PANEL = T_BG_ELEVATED;
@@ -424,9 +424,9 @@ struct Index {
   @State ctxTabId: string = '';
   // 终端长按菜单（粘贴 / 复制选区）
   @State showTermMenu: boolean = false;
-  // 关于弹窗（对齐原版 About：logo + 名称/版本 + 介绍 + 开源链接 + 许可证）
+  // 关于弹窗（logo + 名称/版本 + 介绍 + 开源链接 + 许可证）
   @State showAbout: boolean = false;
-  // 界面设置弹窗（对齐原版设置：左侧分类列表 + 右侧内容区，内容开发中）
+  // 界面设置弹窗（左侧分类列表 + 右侧内容区，内容开发中）
   @State showUIPrefs: boolean = false;
   @State uiPrefSel: number = 0;
   @State prefsOffX: number = 0;   // 弹窗拖动偏移（标题栏拖拽）
@@ -509,7 +509,7 @@ struct Index {
   private lastCtrlTime: number = 0;
   private lastShiftTime: number = 0;
   private lastAltTime: number = 0;
-  // ── 划选状态（可视屏网格坐标；对齐 meatshell select-start/update/end）──
+  // ── 划选状态（可视屏网格坐标）──
   private selStartRow: number = -1;
   private selStartCol: number = -1;
   private selEndRow: number = -1;
@@ -524,7 +524,7 @@ struct Index {
   // VNC(RFB) 剪贴板字节编码：规范定义是 ISO-8859-1，中文服务端（Windows cp936）实际用
   // GB18030。默认按 GB18030 处理，一旦收到能严格解码为 UTF-8 的非 ASCII 负载就自动切换。
   private vncClipboardEncoding: string = 'gb18030';
-  // ── 滚轮回看（对齐 meatshell terminal-scroll / scrollbar）──────────────
+  // ── 滚轮回看（terminal-scroll / scrollbar）──────────────
   private scrollbarDragging: boolean = false; // 滚动条拖动中（Down 命中 track 后 Move 直接映射 offset）
   private scrollPanLast: number = 0; // 双指滑动上次 offsetY
   // 终端边界回弹（自绘弹性动画）：overscrollY 为视觉偏移（负=顶部回弹方向）
@@ -539,7 +539,7 @@ struct Index {
   private statTimer: number = -1;
   private statPrev: number[] = [0, 0];
   private statPrevTick: number = 0;
-  // 远端运行状态轮询（nyaterm：监控 2s / 进程 3s）
+  // 远端运行状态轮询（quickterm：监控 2s / 进程 3s）
   private monitorTimer: number = -1;
   private testSid: string = ''; // '' 空闲；'pending' 测试中；否则为实际 session id
   private testResolve: ((msg: string) => void) | null = null;
@@ -730,7 +730,7 @@ struct Index {
       // 壁纸恢复完成后再刷新蒙层/弹窗派生色（否则启动时蒙层为不透明根色，壁纸被盖住）
       this.syncWallpaperTint();
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'loadTermPrefs err: %{public}s', JSON.stringify(e));
+      hilog.error(DOMAIN, 'quickcore', 'loadTermPrefs err: %{public}s', JSON.stringify(e));
     }
   }
 
@@ -759,7 +759,7 @@ struct Index {
       this.syncWallpaperTint();
       this.uiPrefStore.flush();
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'saveTermPrefs err: %{public}s', JSON.stringify(e));
+      hilog.error(DOMAIN, 'quickcore', 'saveTermPrefs err: %{public}s', JSON.stringify(e));
     }
   }
 
@@ -782,9 +782,9 @@ struct Index {
     testNapi.setEventCallback((sid: number, type: number, data: Uint8Array): void => {
       this.onEvent(sid, type, data);
     });
-    // nyaterm 后端事件回调（真机验证）：(event, payload) 字符串对
-    testNapi.nyaSetEventCallback((event: string, payload: string): void => {
-      this.onNyaEvent(event, payload);
+    // quickterm 后端事件回调（真机验证）：(event, payload) 字符串对
+    testNapi.quickSetEventCallback((event: string, payload: string): void => {
+      this.onQuickEvent(event, payload);
     });
     // RDP（FreeRDP 原生后端）连接状态回调：sessionId / state / message。
     // 逐帧数据不经 ArkTS，直接由原生回调投递到 XComponent 上的 GL 渲染器。
@@ -795,10 +795,10 @@ struct Index {
     if (ctx) {
       // 初始化凭据加密主密钥（filesDir/.credkey），load 前必须就绪以便解密
       testNapi.credentialInit(ctx.filesDir);
-      // nyaterm 后端初始化：配置目录 + 日志目录
-      testNapi.nyaInit(ctx.filesDir, ctx.filesDir + '/logs');
-      // ── nyaterm 真机验证：填入真实主机信息后取消注释即可测试 SSH 闭环 ──
-      // this.nyaTest('192.168.1.10', 22, 'root', 'your-password');
+      // quickterm 后端初始化：配置目录 + 日志目录
+      testNapi.quickInit(ctx.filesDir, ctx.filesDir + '/logs');
+      // ── quickterm 真机验证：填入真实主机信息后取消注释即可测试 SSH 闭环 ──
+      // this.quickTest('192.168.1.10', 22, 'root', 'your-password');
       this.sessions = SessionStore.load(ctx);
       this.extraGroups = SessionStore.loadExtraGroups(ctx);
       this.collapsedGroups = SessionStore.loadCollapsed(ctx);
@@ -842,10 +842,10 @@ struct Index {
           id: 9001,
           content: {
             contentType: notification.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
-            normal: { title: title, text: text, additionalText: 'QuickShell' }
+            normal: { title: title, text: text, additionalText: 'QuickTerm' }
             }
         }).catch((e: BusinessError): void => {
-          hilog.error(DOMAIN, 'meatcore', 'notify publish err %{public}d', e.code);
+          hilog.error(DOMAIN, 'quickcore', 'notify publish err %{public}d', e.code);
         });
       }
     }, 1000);
@@ -883,7 +883,7 @@ struct Index {
       if (this.isTerminalActive()) {
         this.getUIContext().getFocusController().requestFocus('terminal_area');
       }
-      hilog.info(DOMAIN, 'meatcore', 'aboutToAppear ready');
+      hilog.info(DOMAIN, 'quickcore', 'aboutToAppear ready');
     }, 500);
     // 本机流量采样：设备自身收发字节（statistics API），5s 周期计算速率入历史
     this.statTimer = setInterval((): void => {
@@ -921,11 +921,11 @@ struct Index {
       const now = Date.now();
       if (now - t.lastMonitorQuery >= 2000) {
         t.lastMonitorQuery = now;
-        testNapi.nyaMonitorQuery(t.sessionId);
+        testNapi.quickMonitorQuery(t.sessionId);
       }
       if (now - t.lastProcQuery >= 3000) {
         t.lastProcQuery = now;
-        testNapi.nyaProcQuery(t.sessionId);
+        testNapi.quickProcQuery(t.sessionId);
       }
     }, 1000);
   }
@@ -954,10 +954,10 @@ struct Index {
           win.setWindowSystemBarEnable(['status', 'navigation']);
         }
       }).catch((e: BusinessError): void => {
-        hilog.error(DOMAIN, 'meatcore', 'applyRdpSystemBars failed: %{public}s', JSON.stringify(e));
+        hilog.error(DOMAIN, 'quickcore', 'applyRdpSystemBars failed: %{public}s', JSON.stringify(e));
       });
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'applyRdpSystemBars failed: %{public}s', JSON.stringify(e));
+      hilog.error(DOMAIN, 'quickcore', 'applyRdpSystemBars failed: %{public}s', JSON.stringify(e));
     }
   }
 
@@ -1060,7 +1060,7 @@ struct Index {
   }
 
   // ── 连接管理 ───────────────────────────────────────────────────────────
-  // 每次点击会话都新建标签（对齐原版，不复用已连接标签）；
+  // 每次点击会话都新建标签（不复用已连接标签）；
   // 新标签追加到标签栏末尾：最早的标签在模块最左（"已连接"行上方），
   // 后续新建的一个一个往后排
   connectSession(s: Session, pendingCmd?: string): TermTab {
@@ -1095,7 +1095,7 @@ struct Index {
       this.startRdpConnect(s);
       return;
     }
-    tab.sessionId = ''; // nyaterm session id 由 session-created 事件回填
+    tab.sessionId = ''; // quickterm session id 由 session-created 事件回填
     tab.vt = new VtTerminal(80, 24);
     tab.frame = new ScreenFrame();
     tab.connected = false;
@@ -1121,13 +1121,13 @@ struct Index {
         }
         return;
       }
-      hilog.info(DOMAIN, 'meatcore', 'connect auth=%{public}s host=%{public}s user=%{public}s',
+      hilog.info(DOMAIN, 'quickcore', 'connect auth=%{public}s host=%{public}s user=%{public}s',
         s.auth, s.host, s.user);
       try {
-        testNapi.nyaCreateSession(JSON.stringify(cfg));
+        testNapi.quickCreateSession(JSON.stringify(cfg));
       } catch (e) {
         // NAPI 层可能抛 TypeError 等异常（此前未捕获会导致 jscrash 闪退）
-        hilog.error(DOMAIN, 'meatcore', 'nyaCreateSession threw: %{public}s', JSON.stringify(e));
+        hilog.error(DOMAIN, 'quickcore', 'quickCreateSession threw: %{public}s', JSON.stringify(e));
         tab.status = '连接失败';
         if (tab.id === this.activeTabId) {
           this.status = tab.status;
@@ -1139,12 +1139,12 @@ struct Index {
     } else if (proto === 'telnet') {
       // Telnet 连接
       const cfg = this.buildTelnetConfig(s, tab.id);
-      hilog.info(DOMAIN, 'meatcore', 'connect telnet host=%{public}s port=%{public}s',
+      hilog.info(DOMAIN, 'quickcore', 'connect telnet host=%{public}s port=%{public}s',
         s.host, s.port);
       try {
-        testNapi.nyaCreateTelnetSession(JSON.stringify(cfg));
+        testNapi.quickCreateTelnetSession(JSON.stringify(cfg));
       } catch (e) {
-        hilog.error(DOMAIN, 'meatcore', 'nyaCreateTelnetSession threw: %{public}s', JSON.stringify(e));
+        hilog.error(DOMAIN, 'quickcore', 'quickCreateTelnetSession threw: %{public}s', JSON.stringify(e));
         tab.status = '连接失败';
         if (tab.id === this.activeTabId) {
           this.status = tab.status;
@@ -1156,12 +1156,12 @@ struct Index {
     } else {
       // 串口连接
       const cfg = this.buildSerialConfig(s, tab.id);
-      hilog.info(DOMAIN, 'meatcore', 'connect serial port=%{public}s baud=%{public}d',
+      hilog.info(DOMAIN, 'quickcore', 'connect serial port=%{public}s baud=%{public}d',
         s.portPath, s.baudRate);
       try {
-        testNapi.nyaCreateSerialSession(JSON.stringify(cfg));
+        testNapi.quickCreateSerialSession(JSON.stringify(cfg));
       } catch (e) {
-        hilog.error(DOMAIN, 'meatcore', 'nyaCreateSerialSession threw: %{public}s', JSON.stringify(e));
+        hilog.error(DOMAIN, 'quickcore', 'quickCreateSerialSession threw: %{public}s', JSON.stringify(e));
         tab.status = '连接失败';
         if (tab.id === this.activeTabId) {
           this.status = tab.status;
@@ -1191,14 +1191,14 @@ struct Index {
       }
       return raw;
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'load key failed: %{public}s', JSON.stringify(e));
+      hilog.error(DOMAIN, 'quickcore', 'load key failed: %{public}s', JSON.stringify(e));
       return '';
     }
   }
 
-  // 构造 nyaterm SshConfig（含认证信息）；key 认证读私钥失败返回 null（调用方负责提示）
-  buildSshConfig(s: Session, connectionId: string): NyaSshConfig | null {
-    let auth: NyaAuth;
+  // 构造 quickterm SshConfig（含认证信息）；key 认证读私钥失败返回 null（调用方负责提示）
+  buildSshConfig(s: Session, connectionId: string): QuickSshConfig | null {
+    let auth: QuickAuth;
     if (s.auth === 'key') {
       const keyData = this.loadKeyData(s.keyPath);
       if (keyData.length === 0) {
@@ -1208,7 +1208,7 @@ struct Index {
     } else {
       auth = { type: 'password', password: s.password };
     }
-    const cfg: NyaSshConfig = {
+    const cfg: QuickSshConfig = {
       name: s.displayName(),
       host: s.host,
       port: parseInt(s.port || '22'),
@@ -1220,9 +1220,9 @@ struct Index {
     return cfg;
   }
 
-  // 构造 nyaterm Telnet 配置（snake_case）
-  buildTelnetConfig(s: Session, connectionId: string): NyaTelnetConfig {
-    const cfg: NyaTelnetConfig = {
+  // 构造 quickterm Telnet 配置（snake_case）
+  buildTelnetConfig(s: Session, connectionId: string): QuickTelnetConfig {
+    const cfg: QuickTelnetConfig = {
       name: s.displayName(),
       host: s.host,
       port: parseInt(s.port || '23'),
@@ -1234,8 +1234,8 @@ struct Index {
     return cfg;
   }
 
-  buildSerialConfig(s: Session, connectionId: string): NyaSerialConfig {
-    const cfg: NyaSerialConfig = {
+  buildSerialConfig(s: Session, connectionId: string): QuickSerialConfig {
+    const cfg: QuickSerialConfig = {
       name: s.displayName(),
       port_path: s.portPath,
       baud_rate: s.baudRate > 0 ? s.baudRate : 115200,
@@ -1288,7 +1288,7 @@ struct Index {
     try {
       probe = testNapi.rdpProbeCertificate(s.host, cfg.port, s.host) as RdpCertProbe;
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'rdpProbeCertificate threw: %{public}s', JSON.stringify(e));
+      hilog.error(DOMAIN, 'quickcore', 'rdpProbeCertificate threw: %{public}s', JSON.stringify(e));
     }
     if (probe !== null && probe.fingerprintSha256.length > 0) {
       cfg.expectedRdpCertificateFingerprintSha256 = probe.fingerprintSha256;
@@ -1312,7 +1312,7 @@ struct Index {
         // 只做 TCP + TLS 握手，不发任何 RFB 字节；服务器未启用 TLS 时探测失败也不阻断后续连接。
         probe = testNapi.vncProbeCertificate(s.host, cfg.port, s.host, 8000) as VncCertProbe;
       } catch (e) {
-        hilog.error(DOMAIN, 'meatcore', 'vncProbeCertificate threw: %{public}s', JSON.stringify(e));
+        hilog.error(DOMAIN, 'quickcore', 'vncProbeCertificate threw: %{public}s', JSON.stringify(e));
       }
       if (probe !== null && probe.ok && probe.fingerprintSha256.length > 0) {
         const pinned = s.vncCertFingerprint.length > 0;
@@ -1387,7 +1387,7 @@ struct Index {
       // Surface 可能已经存在（重连 / 弹窗已挂载）→ 直接绑定渲染器并请求关键帧
       this.tryBindRdpRenderer();
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'remote connect threw: %{public}s', JSON.stringify(e));
+      hilog.error(DOMAIN, 'quickcore', 'remote connect threw: %{public}s', JSON.stringify(e));
       this.rdpStatus = '连接失败';
       this.showConnecting = false;
       this.connectFailMsg = '连接失败: ' + JSON.stringify(e).substring(0, 100);
@@ -1499,7 +1499,7 @@ struct Index {
       return;
     }
     if (this.isTerminalActive() && this.activeTab.connected && this.activeTab.sessionId !== '') {
-      testNapi.nyaDisconnect(this.activeTab.sessionId);
+      testNapi.quickDisconnect(this.activeTab.sessionId);
     }
   }
 
@@ -1509,7 +1509,7 @@ struct Index {
       return;
     }
     if (tab.connected || tab.sessionId !== '') {
-      testNapi.nyaDisconnect(tab.sessionId);
+      testNapi.quickDisconnect(tab.sessionId);
     }
     const arr = this.tabs.filter((t: TermTab): boolean => t.id !== id);
     this.tabs = arr;
@@ -1529,7 +1529,7 @@ struct Index {
   // 释放标签的连接与 SFTP 资源（批量关闭共用）
   releaseTab(tab: TermTab): void {
     if (tab.connected || tab.sessionId !== '') {
-      testNapi.nyaDisconnect(tab.sessionId);
+      testNapi.quickDisconnect(tab.sessionId);
     }
   }
 
@@ -1583,9 +1583,9 @@ struct Index {
     return true;
   }
 
-  // ── nyaterm 事件回调（正式接入）──────────────────────────────────────────
+  // ── quickterm 事件回调（正式接入）──────────────────────────────────────────
   // 事件回调来自 native 线程（TSFN），整体兜底捕获避免 jscrash
-  onNyaEvent(event: string, payload: string): void {
+  onQuickEvent(event: string, payload: string): void {
     try {
       // 1. 会话创建成功
       if (event === 'session-created') {
@@ -1600,7 +1600,7 @@ struct Index {
         }
         const tab = this.tabs.find((t: TermTab): boolean => t.id === connId);
         if (!tab || tab.kind !== 'terminal') {
-          testNapi.nyaDisconnect(sid);
+          testNapi.quickDisconnect(sid);
           return;
         }
         tab.sessionId = sid;
@@ -1611,7 +1611,7 @@ struct Index {
         // 连接后自动采集一次详细系统信息：填充运行状态栏的硬件架构/操作系统
         setTimeout((): void => {
           if (tab.connected && tab.sessionId !== '') {
-            testNapi.nyaSysinfoQuery(tab.sessionId);
+            testNapi.quickSysinfoQuery(tab.sessionId);
           }
         }, 1500);
         // 批量执行：连接成功即自动执行挂起命令
@@ -1620,7 +1620,7 @@ struct Index {
           tab.pendingCmd = '';
           setTimeout((): void => {
             if (tab.connected) {
-              testNapi.nyaWrite(tab.sessionId, this.strBytes(cmd + '\r'));
+              testNapi.quickWrite(tab.sessionId, this.strBytes(cmd + '\r'));
             }
           }, 500);
           this.updateBatchResult(tab.id, tab.sessionId, 'ok');
@@ -1651,7 +1651,7 @@ struct Index {
             try {
               inputMethod.getController().hideTextInput();
             } catch (e) {
-              hilog.info(DOMAIN, 'meatcore', 'hideTextInput err');
+              hilog.info(DOMAIN, 'quickcore', 'hideTextInput err');
             }
             if (this.activeTabId === tab.id) {
               this.getUIContext().getFocusController().requestFocus('terminal_area');
@@ -1698,7 +1698,7 @@ struct Index {
         return;
       }
       // 2.5 RDP 远程桌面：状态/证书/剪贴板均由原生 rdpSetEventCallback 直接回调，
-      //     逐帧画面直接投递到 XComponent 上的 GL 渲染器，不再经由 nyaterm 事件通道。
+      //     逐帧画面直接投递到 XComponent 上的 GL 渲染器，不再经由 quickterm 事件通道。
       // 3. 终端流式输出（前端 VtTerminal 模拟器渲染）
       if (event.startsWith('terminal-output-')) {
         const sid = event.substring('terminal-output-'.length);
@@ -1706,11 +1706,11 @@ struct Index {
         if (!tab || tab.vt === null) {
           return;
         }
-        const out = JSON.parse(payload) as NyaTerminalOutput;
+        const out = JSON.parse(payload) as QuickTerminalOutput;
         tab.vt.write(out.data);
         // 回执已消费字节数：驱动后端输出合并器流控水位回落，
         // 否则 unacked_bytes 累积到 1MB 触发 PauseOutput、64MB 触发 Close。
-        testNapi.nyaAckOutput(sid, out.bytes);
+        testNapi.quickAckOutput(sid, out.bytes);
         this.lastTermOutputTick = Date.now();
         if (AppStorage.get<boolean>('appInBackground') === true) {
           this.bgHadOutput = true;
@@ -1766,47 +1766,47 @@ struct Index {
       }
       // 5. 认证交互（复用既有弹窗）
       if (event === 'host-key-verify') {
-        this.nyaHostKey = JSON.parse(payload) as NyaHostKeyInfo;
-        this.showNyaHostKey = true;
+        this.quickHostKey = JSON.parse(payload) as QuickHostKeyInfo;
+        this.showQuickHostKey = true;
         return;
       }
       if (event === 'ssh-auth-request') {
-        this.nyaAuth = JSON.parse(payload) as NyaSshAuthPrompt;
-        this.nyaAuthInput = '';
-        this.showNyaAuth = true;
+        this.quickAuth = JSON.parse(payload) as QuickSshAuthPrompt;
+        this.quickAuthInput = '';
+        this.showQuickAuth = true;
         return;
       }
       if (event === 'otp-request') {
-        this.nyaOtp = JSON.parse(payload) as NyaOtpPrompt;
-        this.nyaOtpInput = '';
-        this.showNyaOtp = true;
+        this.quickOtp = JSON.parse(payload) as QuickOtpPrompt;
+        this.quickOtpInput = '';
+        this.showQuickOtp = true;
         return;
       }
       // 6. SFTP 结果事件（payload 含 session_id + requestId + ok + data）
-      if (event === 'nya-sftp-list') {
-        this.onNyaSftpList(payload);
+      if (event === 'quick-sftp-list') {
+        this.onQuickSftpList(payload);
         return;
       }
-      if (event === 'nya-sftp-text') {
-        this.onNyaSftpText(payload);
+      if (event === 'quick-sftp-text') {
+        this.onQuickSftpText(payload);
         return;
       }
-      if (event === 'nya-sftp-done') {
-        this.onNyaSftpDone(payload);
+      if (event === 'quick-sftp-done') {
+        this.onQuickSftpDone(payload);
         return;
       }
-      if (event === 'nya-sftp-home') {
+      if (event === 'quick-sftp-home') {
         // home 目录回传：当前列表从根开始，无需切换，忽略
         return;
       }
       // 7. 文件传输进度
       if (event === 'transfer-event') {
-        this.onNyaTransfer(JSON.parse(payload) as NyaTransferEvent);
+        this.onQuickTransfer(JSON.parse(payload) as QuickTransferEvent);
         return;
       }
       // 8. 隧道运行时状态
       if (event === 'tunnel-runtime-state-changed') {
-        this.onNyaTunnelState(JSON.parse(payload) as NyaTunnelState);
+        this.onQuickTunnelState(JSON.parse(payload) as QuickTunnelState);
         return;
       }
       if (event === 'tunnel-error') {
@@ -1814,20 +1814,20 @@ struct Index {
         return;
       }
       // 9. 系统监控 / 系统信息 / 进程采样结果（payload 含 session_id + ok + data）
-      if (event === 'nya-monitor') {
-        this.onNyaMonitor(payload);
+      if (event === 'quick-monitor') {
+        this.onQuickMonitor(payload);
         return;
       }
-      if (event === 'nya-sysinfo') {
-        this.onNyaSysinfo(payload);
+      if (event === 'quick-sysinfo') {
+        this.onQuickSysinfo(payload);
         return;
       }
-      if (event === 'nya-proc') {
-        this.onNyaProc(payload);
+      if (event === 'quick-proc') {
+        this.onQuickProc(payload);
         return;
       }
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'nya evt err: %{public}s', JSON.stringify(e));
+      hilog.error(DOMAIN, 'quickcore', 'quick evt err: %{public}s', JSON.stringify(e));
     }
   }
 
@@ -1931,7 +1931,7 @@ struct Index {
         this.scheduleRdpBindRetry();
       }
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'setupRdpSurface err: %{public}s', JSON.stringify(e));
+      hilog.error(DOMAIN, 'quickcore', 'setupRdpSurface err: %{public}s', JSON.stringify(e));
       this.scheduleRdpBindRetry();
     }
     this.tryBindRdpRenderer();
@@ -1950,7 +1950,7 @@ struct Index {
         this.scheduleRdpBindRetry();
       }
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'rdpBindRenderer err: %{public}s', JSON.stringify(e));
+      hilog.error(DOMAIN, 'quickcore', 'rdpBindRenderer err: %{public}s', JSON.stringify(e));
     }
   }
 
@@ -2085,7 +2085,7 @@ struct Index {
       this.rdpSendMouseMove(sid, p[0], p[1]);
     } else if (e.action === MouseAction.Press) {
       this.rdpSideOpen = false; // 按下画面即收起工具条（本次事件仍照常转发远端）
-      hilog.info(DOMAIN, 'meatcore', 'rdp mouse press map=%{public}d,%{public}d view=%{public}dx%{public}d',
+      hilog.info(DOMAIN, 'quickcore', 'rdp mouse press map=%{public}d,%{public}d view=%{public}dx%{public}d',
         p[0], p[1], this.rdpViewW, this.rdpViewH);
       this.rdpSendMouseButton(sid, this.rdpMouseButton(e.button), true, p[0], p[1]);
     } else if (e.action === MouseAction.Release) {
@@ -2243,7 +2243,7 @@ struct Index {
         this.pushClipboardToRemote(sid, text);
       } else {
         // 无权限时自定义控件的读取会被管控为「无数据」，提示去开启「剪切板」权限
-        hilog.warn(DOMAIN, 'meatcore',
+        hilog.warn(DOMAIN, 'quickcore',
           'rdp paste: local clipboard unreadable (READ_PASTEBOARD?)');
         if (!this.rdpClipReadWarned) {
           this.rdpClipReadWarned = true;
@@ -2251,7 +2251,7 @@ struct Index {
         }
       }
     }).catch((e: BusinessError): void => {
-      hilog.warn(DOMAIN, 'meatcore', 'rdp paste getData err %{public}d %{public}s', e.code, e.message);
+      hilog.warn(DOMAIN, 'quickcore', 'rdp paste getData err %{public}d %{public}s', e.code, e.message);
     });
   }
 
@@ -2264,7 +2264,7 @@ struct Index {
         .requestPermissionsFromUser(ctx, ['ohos.permission.READ_PASTEBOARD'])
         .then((res: PermissionRequestResult): void => {
           const ok = res.authResults.length > 0 && res.authResults[0] === 0;
-          hilog.info(DOMAIN, 'meatcore', 'READ_PASTEBOARD results=%{public}s',
+          hilog.info(DOMAIN, 'quickcore', 'READ_PASTEBOARD results=%{public}s',
             JSON.stringify(res.authResults));
           if (ok) {
             this.rdpClipReadWarned = false; // 放行剪贴板读取告警，本轮同步立即生效
@@ -2273,11 +2273,11 @@ struct Index {
           }
         })
         .catch((e: BusinessError): void => {
-          hilog.warn(DOMAIN, 'meatcore', 'request READ_PASTEBOARD err %{public}d %{public}s',
+          hilog.warn(DOMAIN, 'quickcore', 'request READ_PASTEBOARD err %{public}d %{public}s',
             e.code, e.message);
         });
     } catch (e) {
-      hilog.warn(DOMAIN, 'meatcore', 'request READ_PASTEBOARD threw: %{public}s', JSON.stringify(e));
+      hilog.warn(DOMAIN, 'quickcore', 'request READ_PASTEBOARD threw: %{public}s', JSON.stringify(e));
     }
   }
 
@@ -2301,13 +2301,13 @@ struct Index {
           // 自定义控件读取剪贴板受 READ_PASTEBOARD 管控：未授权时取不到外部内容；
           // 远端 → 本地不受影响（写入无需权限），本地 → 远端需在设置中授权「剪切板」。
           this.rdpClipReadWarned = true;
-          hilog.info(DOMAIN, 'meatcore',
+          hilog.info(DOMAIN, 'quickcore',
             'rdp clip sync: local clipboard unreadable without READ_PASTEBOARD');
         }
       }).catch((e: BusinessError): void => {
         if (!this.rdpClipReadWarned) {
           this.rdpClipReadWarned = true;
-          hilog.warn(DOMAIN, 'meatcore', 'rdp clip sync getData err %{public}d %{public}s',
+          hilog.warn(DOMAIN, 'quickcore', 'rdp clip sync getData err %{public}d %{public}s',
             e.code, e.message);
         }
       });
@@ -2389,13 +2389,13 @@ struct Index {
     if (w === this.rdpReqW && h === this.rdpReqH) {
       return;
     }
-    hilog.info(DOMAIN, 'meatcore', 'rdp resize req %{public}dx%{public}d (cur %{public}dx%{public}d)',
+    hilog.info(DOMAIN, 'quickcore', 'rdp resize req %{public}dx%{public}d (cur %{public}dx%{public}d)',
       w, h, this.rdpReqW, this.rdpReqH);
     this.rdpReqW = w;
     this.rdpReqH = h;
     const r = testNapi.rdpRequestDisplayLayout(this.rdpState.sessionId, w, h);
     if (!r.accepted) {
-      hilog.info(DOMAIN, 'meatcore', 'rdp display layout reject: %{public}s', r.code);
+      hilog.info(DOMAIN, 'quickcore', 'rdp display layout reject: %{public}s', r.code);
       return;
     }
     // resize 会让原生关闭指针输入栅栏，必须回执新几何才能恢复指针输入
@@ -2468,7 +2468,7 @@ struct Index {
       return;
     }
     if (testNapi.rdpAckInputGeometry(sid, epoch, w, h)) {
-      hilog.info(DOMAIN, 'meatcore',
+      hilog.info(DOMAIN, 'quickcore',
         'rdp input geometry acked epoch=%{public}d %{public}dx%{public}d', epoch, w, h);
     }
   }
@@ -2674,8 +2674,8 @@ struct Index {
     return this.vncIsFullDesktop();
   }
 
-  // ── nyaterm 监控/系统信息/进程事件处理 ──────────────────────────────────
-  private onNyaMonitor(payload: string): void {
+  // ── quickterm 监控/系统信息/进程事件处理 ──────────────────────────────────
+  private onQuickMonitor(payload: string): void {
     try {
       const p = JSON.parse(payload) as Record<string, Object>;
       const sid = p['session_id'] as string;
@@ -2687,11 +2687,11 @@ struct Index {
         this.parseMonitor(tab, p['data'] as string);
       }
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'nya monitor parse err');
+      hilog.error(DOMAIN, 'quickcore', 'quick monitor parse err');
     }
   }
 
-  private onNyaSysinfo(payload: string): void {
+  private onQuickSysinfo(payload: string): void {
     try {
       const p = JSON.parse(payload) as Record<string, Object>;
       const sid = p['session_id'] as string;
@@ -2706,11 +2706,11 @@ struct Index {
         }
       }
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'nya sysinfo parse err');
+      hilog.error(DOMAIN, 'quickcore', 'quick sysinfo parse err');
     }
   }
 
-  private onNyaProc(payload: string): void {
+  private onQuickProc(payload: string): void {
     try {
       const p = JSON.parse(payload) as Record<string, Object>;
       const sid = p['session_id'] as string;
@@ -2723,12 +2723,12 @@ struct Index {
         tab.procQuerying = false;
       }
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'nya proc parse err');
+      hilog.error(DOMAIN, 'quickcore', 'quick proc parse err');
     }
   }
 
-  // ── nyaterm SFTP 事件处理 ────────────────────────────────────────────────
-  private onNyaSftpList(payload: string): void {
+  // ── quickterm SFTP 事件处理 ────────────────────────────────────────────────
+  private onQuickSftpList(payload: string): void {
     try {
       const p = JSON.parse(payload) as Record<string, Object>;
       const sid = p['session_id'] as string;
@@ -2739,7 +2739,7 @@ struct Index {
       this.resumeSftpQueue();
       const dirPath = this.cdReqPath !== '' ? this.cdReqPath : tab.sftpPath;
       if (p['ok'] !== true) {
-        hilog.info(DOMAIN, 'meatcore', 'sftp list err: %{public}s', String(p['error'] ?? ''));
+        hilog.info(DOMAIN, 'quickcore', 'sftp list err: %{public}s', String(p['error'] ?? ''));
         tab.sftpEntries = [];
         if (tab.id === this.activeTabId) {
           this.sftpEntries = [];
@@ -2797,11 +2797,11 @@ struct Index {
         this.rebuildTree();
       }
     } catch (e) {
-      hilog.info(DOMAIN, 'meatcore', 'onNyaSftpList err: %{public}s', JSON.stringify(e));
+      hilog.info(DOMAIN, 'quickcore', 'onQuickSftpList err: %{public}s', JSON.stringify(e));
     }
   }
 
-  private onNyaSftpText(payload: string): void {
+  private onQuickSftpText(payload: string): void {
     try {
       const p = JSON.parse(payload) as Record<string, Object>;
       const sid = p['session_id'] as string;
@@ -2826,11 +2826,11 @@ struct Index {
       this.sftpEditorTitle = this.sftpTextPath;
       this.showSftpTextEditor = true;
     } catch (e) {
-      hilog.info(DOMAIN, 'meatcore', 'onNyaSftpText err: %{public}s', JSON.stringify(e));
+      hilog.info(DOMAIN, 'quickcore', 'onQuickSftpText err: %{public}s', JSON.stringify(e));
     }
   }
 
-  private onNyaSftpDone(payload: string): void {
+  private onQuickSftpDone(payload: string): void {
     try {
       const p = JSON.parse(payload) as Record<string, Object>;
       const sid = p['session_id'] as string;
@@ -2909,12 +2909,12 @@ struct Index {
         promptAction.showToast({ message: '操作失败: ' + String(p['error'] ?? '') });
       }
     } catch (e) {
-      hilog.info(DOMAIN, 'meatcore', 'onNyaSftpDone err: %{public}s', JSON.stringify(e));
+      hilog.info(DOMAIN, 'quickcore', 'onQuickSftpDone err: %{public}s', JSON.stringify(e));
     }
   }
 
   // 文件传输进度（整文件传输，进度由 transfer-event 持续回报）
-  private onNyaTransfer(ev: NyaTransferEvent): void {
+  private onQuickTransfer(ev: QuickTransferEvent): void {
     if (ev.direction === 'download' && this.downloading) {
       this.downloadAcc = ev.bytes_transferred;
       this.downloadTotal = ev.total_size;
@@ -2938,8 +2938,8 @@ struct Index {
   // 隧道运行时状态（tunnel_id 关联）
   // 隧道运行时状态 → TunnelInfo：按 tunnelId（=TunnelInfo.key）定位所属标签，
   // 更新 state / msg；closed 时移除。事件是全局的（隧道按 connection_id 归属标签）。
-  private onNyaTunnelState(s: NyaTunnelState): void {
-    hilog.info(DOMAIN, 'meatcore', 'tunnel state id=%{public}s status=%{public}s', s.tunnelId, s.status);
+  private onQuickTunnelState(s: QuickTunnelState): void {
+    hilog.info(DOMAIN, 'quickcore', 'tunnel state id=%{public}s status=%{public}s', s.tunnelId, s.status);
     const state = this.mapTunnelState(s.status);
     for (const tab of this.tabs) {
       const idx = tab.tunnels.findIndex((t: TunnelInfo): boolean => t.key === s.tunnelId);
@@ -2993,19 +2993,19 @@ struct Index {
     try {
       this.handleEvent(sid, type, data);
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'onEvent err type=%{public}d: %{public}s', type, JSON.stringify(e));
+      hilog.error(DOMAIN, 'quickcore', 'onEvent err type=%{public}d: %{public}s', type, JSON.stringify(e));
     }
   }
 
   private handleEvent(sid: number, type: number, data: Uint8Array): void {
     if (type >= EVT_PROBE) {
-      hilog.info(DOMAIN, 'meatcore', 'evt sid=%{public}d type=%{public}d len=%{public}d',
+      hilog.info(DOMAIN, 'quickcore', 'evt sid=%{public}d type=%{public}d len=%{public}d',
         sid, type, data.byteLength);
     }
     // 主机在线探测（全局事件，与标签无关）：侧栏红绿点
     if (type === EVT_PROBE) {
       const probeStr = this.decoder.decodeToString(data);
-      hilog.info(DOMAIN, 'meatcore', 'probe raw: %{public}s sessions=%{public}d',
+      hilog.info(DOMAIN, 'quickcore', 'probe raw: %{public}s sessions=%{public}d',
         probeStr, this.sessions.length);
       try {
         const r = JSON.parse(probeStr) as ProbeResult;
@@ -3016,17 +3016,17 @@ struct Index {
             changed = true;
             }
         });
-        hilog.info(DOMAIN, 'meatcore', 'probe done changed=%{public}s', String(changed));
+        hilog.info(DOMAIN, 'quickcore', 'probe done changed=%{public}s', String(changed));
         if (changed) {
           this.sessions = this.sessions.slice();
           this.saveAll();
           }
       } catch (e) {
-        hilog.error(DOMAIN, 'meatcore', 'probe parse err: %{public}s', JSON.stringify(e));
+        hilog.error(DOMAIN, 'quickcore', 'probe parse err: %{public}s', JSON.stringify(e));
       }
       return;
     }
-    // keyboard-interactive MFA 提示：弹窗让用户输入验证码/动态口令（对齐 meatshell #86-MFA）
+    // keyboard-interactive MFA 提示：弹窗让用户输入验证码/动态口令
     // 无论普通标签还是测试连接（sid===testSid）都需处理，故放在 testSid 分支之前
     if (type === EVT_MFA_PROMPT) {
       const raw = this.decoder.decodeToString(data);
@@ -3039,7 +3039,7 @@ struct Index {
         this.mfaInput = '';
         this.showMfaPrompt = true;
       } catch (e) {
-        hilog.error(DOMAIN, 'meatcore', 'mfa prompt parse err: %{public}s', JSON.stringify(e));
+        hilog.error(DOMAIN, 'quickcore', 'mfa prompt parse err: %{public}s', JSON.stringify(e));
         testNapi.mfaCancel(sid);
       }
       return;
@@ -3049,7 +3049,7 @@ struct Index {
       // sid=0 的 EVT_ERROR 来自 Rust panic hook
       if (sid === 0 && type === EVT_ERROR) {
         const pmsg = this.decoder.decodeToString(data);
-        hilog.error(DOMAIN, 'meatcore', 'rust panic: %{public}s', pmsg);
+        hilog.error(DOMAIN, 'quickcore', 'rust panic: %{public}s', pmsg);
         promptAction.showToast({ message: 'PANIC: ' + pmsg.substring(0, 120), duration: 8000 });
       }
       return;
@@ -3060,7 +3060,7 @@ struct Index {
       const active = this.tabs.find((t: TermTab): boolean => t.sessionId === String(sid));
       if (active) {
         const newSegs = this.parseSegLines(data);
-        hilog.info(DOMAIN, 'meatcore', 'term lines +{public}d total={public}d', newSegs.length, active.histSegs.length + newSegs.length);
+        hilog.info(DOMAIN, 'quickcore', 'term lines +{public}d total={public}d', newSegs.length, active.histSegs.length + newSegs.length);
         const added = newSegs.length;
         active.histSegs.push(...newSegs);
         if (active.histSegs.length > 22000) {
@@ -3096,7 +3096,7 @@ struct Index {
       if (!this.firstScreenLogged.has(sid)) {
         this.firstScreenLogged.add(sid);
         const s = newFrame.lines.join(' | ').substring(0, 400);
-        hilog.info(DOMAIN, 'meatcore', 'first screen sid=%{public}d rows=%{public}d: %{public}s', sid, newFrame.rows, s);
+        hilog.info(DOMAIN, 'quickcore', 'first screen sid=%{public}d rows=%{public}d: %{public}s', sid, newFrame.rows, s);
       }
       if (prevOffset > 0) {
         newFrame.viewOffset = Math.min(prevOffset, tab.histSegs.length);
@@ -3115,7 +3115,7 @@ struct Index {
       // 连接后自动采集一次详细系统信息：填充运行状态栏的硬件架构/操作系统
       setTimeout((): void => {
         if (tab.connected && tab.sessionId !== '') {
-          testNapi.nyaSysinfoQuery(tab.sessionId);
+          testNapi.quickSysinfoQuery(tab.sessionId);
         }
       }, 1500);
       // 批量执行：连接成功即自动执行挂起命令，并更新批量结果状态
@@ -3124,7 +3124,7 @@ struct Index {
         tab.pendingCmd = '';
         setTimeout((): void => {
           // 等待 shell 提示符稳定后再发送
-          testNapi.nyaWrite(tab.sessionId, this.strBytes(cmd + '\r'));
+          testNapi.quickWrite(tab.sessionId, this.strBytes(cmd + '\r'));
         }, 500);
         this.updateBatchResult(tab.id, tab.sessionId, 'ok');
       }
@@ -3135,7 +3135,7 @@ struct Index {
       tab.sftpPath = '/';
       tab.treeDirs.clear();
       tab.treeExpanded.clear();
-      tab.treeExpanded.add('/'); // 登录后目录树默认展开根（对齐 meatshell）
+      tab.treeExpanded.add('/'); // 登录后目录树默认展开根
       tab.selectedNames = [];
       // 初始化本地终端历史缓冲（仅内存，关标签随对象释放）
       tab.histSegs = [];
@@ -3154,7 +3154,7 @@ struct Index {
           try {
             inputMethod.getController().hideTextInput();
           } catch (e) {
-            hilog.info(DOMAIN, 'meatcore', 'hideTextInput err');
+            hilog.info(DOMAIN, 'quickcore', 'hideTextInput err');
             }
           if (this.activeTabId === tab.id) {
             this.getUIContext().getFocusController().requestFocus('terminal_area');
@@ -3177,7 +3177,7 @@ struct Index {
         this.resumeSftpQueue();
       }
       const msg = this.decoder.decodeToString(data);
-      hilog.info(DOMAIN, 'meatcore', 'error sid=%{public}d: %{public}s', sid, msg);
+      hilog.info(DOMAIN, 'quickcore', 'error sid=%{public}d: %{public}s', sid, msg);
       if (isActive) {
         this.status = tab.status;
       }
@@ -3193,7 +3193,7 @@ struct Index {
         promptAction.showToast({ message: '连接错误: ' + msg.substring(0, 80) });
       }
     } else if (type === EVT_DISCONNECTED) {
-      hilog.info(DOMAIN, 'meatcore', 'disconnected sid=%{public}d', sid);
+      hilog.info(DOMAIN, 'quickcore', 'disconnected sid=%{public}d', sid);
       tab.connected = false;
       tab.status = '已断开';
       tab.monitoring = false;
@@ -3239,7 +3239,7 @@ struct Index {
       // 终端 cwd 跟随（shell 集成 OSC 7）：cd 后文件面板自动切到远端当前目录。
       // 同路径 Rust 端已去重；活动标签直接走 sftpTreeGoto（带 loading 队列守卫）
       const cwd = this.decoder.decodeToString(data);
-      hilog.info(DOMAIN, 'meatcore', 'cwd evt: %{public}s panel=%{public}s active=%{public}s loading=%{public}s',
+      hilog.info(DOMAIN, 'quickcore', 'cwd evt: %{public}s panel=%{public}s active=%{public}s loading=%{public}s',
         cwd, tab.sftpPath, String(isActive), String(this.sftpLoading));
       if (cwd.startsWith('/') && cwd !== tab.sftpPath) {
         if (isActive) {
@@ -3353,7 +3353,7 @@ struct Index {
     return { host: host, port: port };
   }
 
-  // 提交隧道：复用当前会话凭据构造 SshConfig + TunnelConfig，调用 nyaTunnelStart
+  // 提交隧道：复用当前会话凭据构造 SshConfig + TunnelConfig，调用 quickTunnelStart
   submitTunnel(): void {
     const t = this.activeTab;
     if (t.kind !== 'terminal' || !t.connected) {
@@ -3379,7 +3379,7 @@ struct Index {
       return;
     }
     const tunnelId = util.generateRandomUUID(true);
-    const tunnelCfg: NyaTunnelConfig = {
+    const tunnelCfg: QuickTunnelConfig = {
       id: tunnelId,
       name: this.tunnelName.trim(),
       tunnel_type: this.tunnelKind === 'L' ? 'local' : (this.tunnelKind === 'R' ? 'remote' : 'dynamic'),
@@ -3407,9 +3407,9 @@ struct Index {
       this.tunnels = t.tunnels;
     }
     try {
-      testNapi.nyaTunnelStart(JSON.stringify({ ssh: cfg, tunnel: tunnelCfg }));
+      testNapi.quickTunnelStart(JSON.stringify({ ssh: cfg, tunnel: tunnelCfg }));
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'nyaTunnelStart threw: %{public}s', JSON.stringify(e));
+      hilog.error(DOMAIN, 'quickcore', 'quickTunnelStart threw: %{public}s', JSON.stringify(e));
       promptAction.showToast({ message: '隧道启动失败' });
     }
     this.showTunnelDialog = false;
@@ -3423,9 +3423,9 @@ struct Index {
     }
     for (const tun of t.tunnels) {
       try {
-        testNapi.nyaTunnelStop(tun.key);
+        testNapi.quickTunnelStop(tun.key);
       } catch (e) {
-        hilog.error(DOMAIN, 'meatcore', 'nyaTunnelStop threw: %{public}s', JSON.stringify(e));
+        hilog.error(DOMAIN, 'quickcore', 'quickTunnelStop threw: %{public}s', JSON.stringify(e));
       }
     }
   }
@@ -3474,7 +3474,7 @@ struct Index {
         this.finishTest('连接超时', true);
       }, 15000);
       if (proto === 'ssh') {
-        const cfg: NyaSshConfig = {
+        const cfg: QuickSshConfig = {
           name: s.displayName(),
           host: s.host,
           port: parseInt(s.port || '22'),
@@ -3483,9 +3483,9 @@ struct Index {
           encoding: 'UTF-8',
           connection_id: 'test:' + Date.now(),
         };
-        testNapi.nyaCreateSession(JSON.stringify(cfg));
+        testNapi.quickCreateSession(JSON.stringify(cfg));
       } else if (proto === 'telnet') {
-        const cfg: NyaTelnetConfig = {
+        const cfg: QuickTelnetConfig = {
           name: s.displayName(),
           host: s.host,
           port: parseInt(s.port || '23'),
@@ -3494,9 +3494,9 @@ struct Index {
           encoding: 'UTF-8',
           connection_id: 'test:' + Date.now(),
         };
-        testNapi.nyaCreateTelnetSession(JSON.stringify(cfg));
+        testNapi.quickCreateTelnetSession(JSON.stringify(cfg));
       } else {
-        const cfg: NyaSerialConfig = {
+        const cfg: QuickSerialConfig = {
           name: s.displayName(),
           port_path: s.portPath,
           baud_rate: s.baudRate > 0 ? s.baudRate : 115200,
@@ -3507,7 +3507,7 @@ struct Index {
           encoding: 'UTF-8',
           connection_id: 'test:' + Date.now(),
         };
-        testNapi.nyaCreateSerialSession(JSON.stringify(cfg));
+        testNapi.quickCreateSerialSession(JSON.stringify(cfg));
       }
     });
   }
@@ -3522,7 +3522,7 @@ struct Index {
     const sid = this.testSid;
     this.testSid = '';
     if (doDisconnect && sid !== '' && sid !== 'pending') {
-      testNapi.nyaDisconnect(sid);
+      testNapi.quickDisconnect(sid);
     }
     if (r) {
       r(msg);
@@ -3672,7 +3672,7 @@ struct Index {
       this.sftpRenameEntry(this.sftpMenuTarget as SftpEntry, v);
       this.sftpMenuTarget = null;
     } else if (mode === 'new_sftp_dir') {
-      testNapi.nyaSftpMkdir(this.activeTab.sessionId, this.joinPath(this.sftpPath, v));
+      testNapi.quickSftpMkdir(this.activeTab.sessionId, this.joinPath(this.sftpPath, v));
     } else if (mode === 'new_sftp_file') {
       this.sftpNewFile(v);
     } else if (mode === 'move_sftp') {
@@ -3808,7 +3808,7 @@ struct Index {
     tab.diskList = disks.slice(0, 8);
   }
 
-  // 解析 EVT_PROC（对齐 meatshell parse_process_block）：__ME__ 后为有效用户名，
+  // 解析 EVT_PROC：__ME__ 后为有效用户名，
   // __PS__ 后为 ps 行；首列非数字（表头 PID）自动跳过，命令列合并内部空格。
   private parseProcs(tab: TermTab, text: string): void {
     const meIdx = text.indexOf('__ME__');
@@ -3917,7 +3917,7 @@ struct Index {
         this.rebuildTree();
       }
     } catch (e) {
-      hilog.info(DOMAIN, 'meatcore', 'parseSftpList err: %{public}s', txt.substring(0, 100));
+      hilog.info(DOMAIN, 'quickcore', 'parseSftpList err: %{public}s', txt.substring(0, 100));
       tab.sftpEntries = [];
       if (tab.id === this.activeTabId) {
         this.sftpEntries = [];
@@ -3986,7 +3986,7 @@ struct Index {
 
   sftpTreeClick(node: SftpTreeNode): void {
     const t = this.activeTab;
-    // 单击目录：展开（懒加载）并在右侧显示该目录内容（对齐 meatshell）
+    // 单击目录：展开（懒加载）并在右侧显示该目录内容
     if (!t.treeExpanded.has(node.path)) {
       t.treeExpanded.add(node.path);
       if (!t.treeDirs.has(node.path)) {
@@ -4016,7 +4016,7 @@ struct Index {
     }
     if (this.sftpLoading) {
       // 记录最新意图，当前响应回来后补发
-      hilog.info(DOMAIN, 'meatcore', 'sftpList queued: %{public}s forCd=%{public}s', path, String(forCd));
+      hilog.info(DOMAIN, 'quickcore', 'sftpList queued: %{public}s forCd=%{public}s', path, String(forCd));
       this.pendingListPath = path;
       this.pendingForCd = forCd;
       return;
@@ -4029,7 +4029,7 @@ struct Index {
       t.sftpPath = path;
     }
     this.sftpLoading = true;
-    testNapi.nyaSftpList(t.sessionId, path);
+    testNapi.quickSftpList(t.sessionId, path);
   }
 
   // SFTP 操作完成后复位 loading 并补发排队请求
@@ -4062,7 +4062,7 @@ struct Index {
     if (e.isDir) {
       this.sftpEnterDir(e.name);
     } else {
-      // 双击文件 = 下载（对齐 meatshell）
+      // 双击文件 = 下载
       this.downloadEntry(e);
     }
   }
@@ -4098,7 +4098,7 @@ struct Index {
   private downloadTmpPath: string = '';  // 后端直写临时路径，完成后复制到用户所选 uri
   private downloadSaveUri: string = '';
   private downloadCanceled: boolean = false;
-  private downloadReqId: number = -1;    // nyaSftpDownload 返回的 requestId，用于匹配完成事件
+  private downloadReqId: number = -1;    // quickSftpDownload 返回的 requestId，用于匹配完成事件
 
   // ── 传输管理弹窗（下载/上传时自动弹出：当前任务进度 + 网速 + 记录）──────
   @State showTransferManager: boolean = false;
@@ -4125,17 +4125,17 @@ struct Index {
   @State showConnectFail: boolean = false;
   @State connectFailMsg: string = '';
 
-  // ── nyaterm 真机验证状态 ───────────────────────────────────────────────
-  @State nyaSid: string = '';
-  @State nyaStatus: string = '未连接';
-  @State nyaLastOutput: string = '';
-  // nyaterm 流式输出 → VT100/ANSI 解析（验证用终端模拟器）
-  nyaTerm: VtTerminal | null = null;
-  @State nyaScreenText: string = '';
+  // ── quickterm 真机验证状态 ───────────────────────────────────────────────
+  @State quickSid: string = '';
+  @State quickStatus: string = '未连接';
+  @State quickLastOutput: string = '';
+  // quickterm 流式输出 → VT100/ANSI 解析（验证用终端模拟器）
+  quickTerm: VtTerminal | null = null;
+  @State quickScreenText: string = '';
 
-  // ── nyaterm 认证弹窗状态（真机验证）──────────────────────────────────────
-  @State showNyaHostKey: boolean = false;
-  @State nyaHostKey: NyaHostKeyInfo = {
+  // ── quickterm 认证弹窗状态（真机验证）──────────────────────────────────────
+  @State showQuickHostKey: boolean = false;
+  @State quickHostKey: QuickHostKeyInfo = {
     request_id: '',
     host: '',
     port: 22,
@@ -4143,8 +4143,8 @@ struct Index {
     fingerprint: '',
     is_key_changed: false,
   };
-  @State showNyaAuth: boolean = false;
-  @State nyaAuth: NyaSshAuthPrompt = {
+  @State showQuickAuth: boolean = false;
+  @State quickAuth: QuickSshAuthPrompt = {
     request_id: '',
     connection_name: '',
     host: '',
@@ -4157,16 +4157,16 @@ struct Index {
     can_save: false,
     password_id: null,
   };
-  @State nyaAuthInput: string = '';
-  @State showNyaOtp: boolean = false;
-  @State nyaOtp: NyaOtpPrompt = {
+  @State quickAuthInput: string = '';
+  @State showQuickOtp: boolean = false;
+  @State quickOtp: QuickOtpPrompt = {
     requestId: '',
     connectionName: '',
     name: null,
     instructions: null,
     prompts: [],
   };
-  @State nyaOtpInput: string = '';
+  @State quickOtpInput: string = '';
 
   // ── keyboard-interactive MFA 弹窗（Rust EVT_MFA_PROMPT 驱动）────────────
   @State showMfaPrompt: boolean = false;
@@ -4198,11 +4198,11 @@ struct Index {
   // 每行高亮区间缓存（parseScreen 时计算，draw 直接消费）
   private hlCache: HlSpan[][] = [];
 
-  // ── 传输记录（对齐 meatshell 传输记录面板，preferences 持久化）──────────
+  // ── 传输记录（preferences 持久化）──────────
   @State transfers: TransferItem[] = [];
   private prefStore: dataPreferences.Preferences | null = null;
 
-  // ── 详细系统信息（对齐 meatshell 系统信息窗口，手动触发一次性采集）──────
+  // ── 详细系统信息（手动触发一次性采集）──────
   @State showSysInfo: boolean = false;
   // 系统信息状态集合：kv 是 Record 类型，@Link 无法可靠观察，故整体封装为
   // @Observed 类，以 @ObjectLink 传给 SysInfoDialog。
@@ -4238,7 +4238,7 @@ struct Index {
       promptAction.showToast({ message: '保存位置选择不可用' });
       return;
     }
-    // nyaterm 整文件下载：后端直写缓存临时文件，完成后复制到用户所选 uri
+    // quickterm 整文件下载：后端直写缓存临时文件，完成后复制到用户所选 uri
     const ctx2 = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const tmpPath = ctx2.cacheDir + '/dl_' + Date.now() + '_' + e.name;
     this.downloadTmpPath = tmpPath;
@@ -4252,8 +4252,8 @@ struct Index {
     this.sftpLoading = true;
     this.resetTransferSpeed();
     this.showTransferManager = true; // 自动弹出传输管理
-    // 进度经 transfer-event 持续回报，结果经 nya-sftp-done 回报
-    const rc = testNapi.nyaSftpDownload(t.sessionId, this.joinPath(this.sftpPath, e.name), tmpPath);
+    // 进度经 transfer-event 持续回报，结果经 quick-sftp-done 回报
+    const rc = testNapi.quickSftpDownload(t.sessionId, this.joinPath(this.sftpPath, e.name), tmpPath);
     if (rc < 0) {
       this.downloading = false;
       this.sftpLoading = false;
@@ -4290,7 +4290,7 @@ struct Index {
         fs.closeSync(dst.fd);
         saved = true;
       } catch (e) {
-        hilog.error(DOMAIN, 'meatcore', 'download save err: %{public}s', JSON.stringify(e));
+        hilog.error(DOMAIN, 'quickcore', 'download save err: %{public}s', JSON.stringify(e));
       }
     }
     this.cleanupDownloadTmp();
@@ -4408,7 +4408,7 @@ struct Index {
         this.snippets = JSON.parse(raw) as Snippet[];
       }
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'loadSnippets err');
+      hilog.error(DOMAIN, 'quickcore', 'loadSnippets err');
     }
   }
 
@@ -4420,7 +4420,7 @@ struct Index {
       this.uiPrefStore.putSync('snippetList', JSON.stringify(this.snippets));
       this.uiPrefStore.flush();
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'saveSnippets err');
+      hilog.error(DOMAIN, 'quickcore', 'saveSnippets err');
     }
   }
 
@@ -4470,7 +4470,7 @@ struct Index {
       if (existTab && existTab.connected) {
         // 已连接：直接发送
         setTimeout((): void => {
-          testNapi.nyaWrite(existTab.sessionId, this.strBytes(cmd + '\r'));
+          testNapi.quickWrite(existTab.sessionId, this.strBytes(cmd + '\r'));
         }, 200);
         this.batchResults = this.batchResults.concat(
           { tabId: existTab.id, sid: existTab.sessionId, name: s.displayName(), state: 'ok' });
@@ -4626,7 +4626,7 @@ struct Index {
 
   // 取消当前下载：Rust 置位取消标志 → EVT_ERROR → failDownload 删除半成品
   cancelDownload(): void {
-    // nyaterm 未暴露传输取消接口：前端标记取消 + 清理临时文件，后续事件按 requestId 忽略
+    // quickterm 未暴露传输取消接口：前端标记取消 + 清理临时文件，后续事件按 requestId 忽略
     this.downloadCanceled = true;
     this.downloading = false;
     this.sftpLoading = false;
@@ -4647,7 +4647,7 @@ struct Index {
   @State uploadTotal: number = 0;
   @State uploadAcc: number = 0;
   private uploadQueue: string[] = [];
-  private uploadReqId: number = -1;   // 当前文件 nyaSftpUpload 的 requestId
+  private uploadReqId: number = -1;   // 当前文件 quickSftpUpload 的 requestId
   private uploadTmpPath: string = ''; // 当前文件复制到缓存的临时路径（上传完删除）
 
   uploadAction(): void {
@@ -4673,7 +4673,7 @@ struct Index {
         this.showTransferManager = true; // 自动弹出传输管理
         this.uploadStartNext();
       }).catch((e: BusinessError): void => {
-        hilog.info(DOMAIN, 'meatcore', 'picker select err %{public}d', e.code);
+        hilog.info(DOMAIN, 'quickcore', 'picker select err %{public}d', e.code);
       });
     } catch (e) {
       promptAction.showToast({ message: '文件选择器不可用' });
@@ -4710,7 +4710,7 @@ struct Index {
       fs.closeSync(src.fd);
       fs.closeSync(dst.fd);
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'upload prepare err: %{public}s', JSON.stringify(e));
+      hilog.error(DOMAIN, 'quickcore', 'upload prepare err: %{public}s', JSON.stringify(e));
       this.addTransfer(name.length > 0 ? name : uri, 0, '失败', '上传');
       this.uploadStartNext();
       return;
@@ -4720,8 +4720,8 @@ struct Index {
     this.uploadDone = 0;
     this.uploadAcc = 0;
     this.uploadTotal = size;
-    // 整文件上传：后端直读 tmpPath，进度经 transfer-event，结果经 nya-sftp-done
-    const rc = testNapi.nyaSftpUpload(this.activeTab.sessionId, tmpPath,
+    // 整文件上传：后端直读 tmpPath，进度经 transfer-event，结果经 quick-sftp-done
+    const rc = testNapi.quickSftpUpload(this.activeTab.sessionId, tmpPath,
       this.joinPath(this.sftpPath, name));
     if (rc < 0) {
       this.cleanupUploadTmp();
@@ -4761,7 +4761,7 @@ struct Index {
     this.editorTargetName = e.name;
     this.sftpTextReadonly = readonly;
     this.sftpLoading = true;
-    testNapi.nyaSftpReadText(this.activeTab.sessionId, this.joinPath(this.sftpPath, e.name));
+    testNapi.quickSftpReadText(this.activeTab.sessionId, this.joinPath(this.sftpPath, e.name));
   }
 
   // 右键/长按菜单目标（null = 关闭）
@@ -4782,7 +4782,7 @@ struct Index {
   // 文件/目录属性弹窗
   @State showFileProps: boolean = false;
   @State propsEntry: SftpEntry | null = null;
-  // 目录树宽度（可拖动分隔条调整，160~420px，对齐 meatshell 自由拖放）
+  // 目录树宽度（可拖动分隔条调整，160~420px）
   @State sftpTreeWidth: number = 240;
   @State treeDragHover: boolean = false;
   private treeWidthStart: number = 240;
@@ -4919,7 +4919,7 @@ struct Index {
       promptAction.showToast({ message: '目标目录与当前相同' });
       return;
     }
-    testNapi.nyaSftpRename(this.activeTab.sessionId,
+    testNapi.quickSftpRename(this.activeTab.sessionId,
       this.joinPath(this.sftpPath, e.name), this.joinPath(dest, e.name));
   }
 
@@ -4940,7 +4940,7 @@ struct Index {
         this.favorites = JSON.parse(raw) as string[];
       }
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'loadFavorites err');
+      hilog.error(DOMAIN, 'quickcore', 'loadFavorites err');
     }
   }
 
@@ -4952,7 +4952,7 @@ struct Index {
       this.uiPrefStore.putSync('sftpFavorites', JSON.stringify(this.favorites));
       this.uiPrefStore.flush();
     } catch (e) {
-      hilog.error(DOMAIN, 'meatcore', 'saveFavorites err');
+      hilog.error(DOMAIN, 'quickcore', 'saveFavorites err');
     }
   }
 
@@ -4960,12 +4960,12 @@ struct Index {
     if (newName.length === 0 || newName === e.name) {
       return;
     }
-    testNapi.nyaSftpRename(this.activeTab.sessionId,
+    testNapi.quickSftpRename(this.activeTab.sessionId,
       this.joinPath(this.sftpPath, e.name), this.joinPath(this.sftpPath, newName));
   }
 
   sftpNewFile(name: string): void {
-    testNapi.nyaSftpWriteText(this.activeTab.sessionId, this.joinPath(this.sftpPath, name), '');
+    testNapi.quickSftpWriteText(this.activeTab.sessionId, this.joinPath(this.sftpPath, name), '');
   }
 
   private editorTargetName: string = '';
@@ -4975,11 +4975,11 @@ struct Index {
   }
 
   sftpDelete(e: SftpEntry): void {
-    testNapi.nyaSftpRm(this.activeTab.sessionId, this.joinPath(this.sftpPath, e.name));
+    testNapi.quickSftpRm(this.activeTab.sessionId, this.joinPath(this.sftpPath, e.name));
   }
 
   sftpMkdirAction(): void {
-    testNapi.nyaSftpMkdir(this.activeTab.sessionId, this.joinPath(this.sftpPath, '新建文件夹'));
+    testNapi.quickSftpMkdir(this.activeTab.sessionId, this.joinPath(this.sftpPath, '新建文件夹'));
   }
 
   sftpSaveText(): void {
@@ -4987,7 +4987,7 @@ struct Index {
       return;
     }
     this.sftpTextSaving = true;
-    this.sftpSaveReqId = testNapi.nyaSftpWriteText(this.activeTab.sessionId,
+    this.sftpSaveReqId = testNapi.quickSftpWriteText(this.activeTab.sessionId,
       this.sftpTextPath, this.sftpTextContent);
   }
 
@@ -4997,7 +4997,7 @@ struct Index {
       return;
     }
     this.sftpLoading = true;
-    testNapi.nyaSftpReadText(this.activeTab.sessionId, this.sftpTextPath);
+    testNapi.quickSftpReadText(this.activeTab.sessionId, this.sftpTextPath);
   }
 
   // 关闭编辑器：有未保存修改时二次确认
@@ -5141,7 +5141,7 @@ struct Index {
     for (const n of this.selectedNames) {
       const e = this.sftpEntries.find((x: SftpEntry): boolean => x.name === n);
       if (e) {
-        testNapi.nyaSftpRm(this.activeTab.sessionId, this.joinPath(this.sftpPath, n));
+        testNapi.quickSftpRm(this.activeTab.sessionId, this.joinPath(this.sftpPath, n));
       }
     }
     this.selectedNames = [];
@@ -5341,7 +5341,7 @@ struct Index {
     }, interval);
   }
 
-  // 终端绘制 —— 一比一对齐 meatshell terminal_view.slint：
+  // 终端绘制：
   // 所有 span 按 (row, col) × cell 网格绝对定位（CJK 宽字符不错位）；
   // 空白 cell 由 Rust 侧按 " " 归并下发（htop/btop 彩色面板背景完整）；
   // inverse 反显交换 fg/bg；默认前景 term-fg(#d4d4d4)；左 10px / 顶 8px 内边距
@@ -5374,7 +5374,7 @@ struct Index {
           }
       }
     }
-    // 划选高亮（画在背景之上、文字之下；accent 40%，对齐 meatshell）
+    // 划选高亮（画在背景之上、文字之下；accent 40%）
     if (this.hasActiveSelection()) {
       const box = this.selNormalized();
       for (let r = box[0]; r <= box[2] && r < this.frame.rows; r++) {
@@ -5394,7 +5394,7 @@ struct Index {
       const rowHl = this.hlCache[r] ?? [];
       for (const seg of segs) {
         const x = TERM_PAD_L + seg.col * this.cellW;
-        // inverse：交换前景/背景。默认色互换规则对齐 meatshell vt_span_colors：
+        // inverse：交换前景/背景。默认色互换规则：
         // 文字 = 原bg（默认→term-bg 深色），底色 = 原fg（默认→term-fg 亮色）
         const effFg = seg.inverse ? (seg.bg.length > 0 ? seg.bg : COL_BG)
           : (seg.fg.length > 0 ? seg.fg : termFgColor());
@@ -5472,7 +5472,7 @@ struct Index {
       }
     }
 
-    // 滚动条（对齐 meatshell：右缘细条，有历史时显示；回看中高亮）
+    // 滚动条（右缘细条，有历史时显示；回看中高亮）
     if (this.isTerminalActive() && this.frame.scrollMax > 0) {
       const trackX = this.canvasW - 9;
       const trackTop = TERM_PAD_T + 4;
@@ -5490,12 +5490,12 @@ struct Index {
     ctx.restore();
     const drawMs = Date.now() - drawT0;
     if (drawMs > 16) {
-      hilog.info(DOMAIN, 'meatcore', 'draw slow %{public}dms rows=%{public}d cols=%{public}d segs=%{public}d',
+      hilog.info(DOMAIN, 'quickcore', 'draw slow %{public}dms rows=%{public}d cols=%{public}d segs=%{public}d',
         drawMs, this.frame.rows, this.frame.cols, this.frame.segs.length);
     }
   }
 
-  // ── 划选复制（对齐 meatshell：拖拽高亮 → 松手复制；双击选词；按键清除）──
+  // ── 划选复制（拖拽高亮 → 松手复制；双击选词；按键清除）──
   private selNormalized(): number[] {
     let r1 = this.selStartRow;
     let c1 = this.selStartCol;
@@ -5547,15 +5547,15 @@ struct Index {
     const data = pasteboard.createPlainTextData(text);
     this.lastCopied = text;
     pasteboard.getSystemPasteboard().setData(data).then((): void => {
-      hilog.info(DOMAIN, 'meatcore', 'copy ok len=%{public}d', text.length);
+      hilog.info(DOMAIN, 'quickcore', 'copy ok len=%{public}d', text.length);
       promptAction.showToast({ message: '已复制到剪贴板' });
     }).catch((e: BusinessError): void => {
-      hilog.error(DOMAIN, 'meatcore', 'copy err %{public}d %{public}s', e.code, e.message);
+      hilog.error(DOMAIN, 'quickcore', 'copy err %{public}d %{public}s', e.code, e.message);
       promptAction.showToast({ message: '复制失败' });
     });
   }
 
-  // 双击选词：从命中格向两侧扩展单词字符（对齐 meatshell select-word）
+  // 双击选词：从命中格向两侧扩展单词字符
   selectWord(row: number, col: number): void {
     if (row < 0 || row >= this.frame.lines.length) {
       return;
@@ -5586,7 +5586,7 @@ struct Index {
     this.copySelection();
   }
 
-  // ── 终端粘贴（对齐 meatshell paste-from-clipboard）──────────────────────
+  // ── 终端粘贴（paste-from-clipboard）──────────────────────
   pasteToTerminal(): void {
     if (!this.isTerminalActive() || !this.activeTab.connected) {
       promptAction.showToast({ message: '未连接，无法粘贴' });
@@ -5594,7 +5594,7 @@ struct Index {
     }
     pasteboard.getSystemPasteboard().getData((err: BusinessError, data: pasteboard.PasteData) => {
       if (err) {
-        hilog.error(DOMAIN, 'meatcore', 'paste getData err %{public}d %{public}s', err.code, err.message);
+        hilog.error(DOMAIN, 'quickcore', 'paste getData err %{public}d %{public}s', err.code, err.message);
         promptAction.showToast({ message: '读取剪贴板失败' });
         return;
       }
@@ -5613,7 +5613,7 @@ struct Index {
   }
 
   private writePaste(text: string): void {
-    // 终端粘贴约定：换行统一为 \r（readline 视为回车），与 meatshell 一致
+    // 终端粘贴约定：换行统一为 \r（readline 视为回车）
     const payload = text.replace(/\r\n/g, '\r').replace(/\n/g, '\r');
     // 确认多行粘贴（设置-输入）：含换行时先弹确认窗口
     if (this.pasteConfirmMulti && payload.indexOf('\r') >= 0) {
@@ -5647,7 +5647,7 @@ struct Index {
           }
         if (b === 27) {
           this.closeCdPopup();
-          testNapi.nyaWrite(this.activeTab.sessionId, bytes);
+          testNapi.quickWrite(this.activeTab.sessionId, bytes);
           return;
           }
       }
@@ -5673,7 +5673,7 @@ struct Index {
       }
     }
     this.trackCdInput(bytes);
-    testNapi.nyaWrite(this.activeTab.sessionId, bytes);
+    testNapi.quickWrite(this.activeTab.sessionId, bytes);
   }
 
   private moveCdSel(d: number): void {
@@ -5703,12 +5703,12 @@ struct Index {
       this.cdBuf += tail;
       this.cdSelIndex = -1;
       this.cdPrefix = '';
-      testNapi.nyaWrite(this.activeTab.sessionId, this.strBytes(tail));
+      testNapi.quickWrite(this.activeTab.sessionId, this.strBytes(tail));
       this.maybeCdComplete(); // 自动列出下一级
     } else {
       this.closeCdPopup();
       this.cdBuf = '';
-      testNapi.nyaWrite(this.activeTab.sessionId, Uint8Array.of(13));
+      testNapi.quickWrite(this.activeTab.sessionId, Uint8Array.of(13));
     }
   }
 
@@ -5812,7 +5812,7 @@ struct Index {
   }
 
   // 沙箱图片 → PixelMap（绕开 Image file:// 首帧加载时序问题），
-  // 并采样提取壁纸平均主色（沉浸式蒙层基色，对齐原版"适配壁纸颜色"）
+  // 并采样提取壁纸平均主色（沉浸式蒙层基色："适配壁纸颜色"）
   loadWallpaperPixelMap(): void {
     if (this.customWallpaperPath === '') {
       this.wallpaperPixelMap = null;
@@ -5994,7 +5994,7 @@ struct Index {
     promptAction.showToast({ message: '已清屏' });
   }
 
-  // 全部清除：本地清空屏幕 + 回看历史（scrollback），不通知远端 shell（对齐原版 terminal.reset()）
+  // 全部清除：本地清空屏幕 + 回看历史（scrollback），不通知远端 shell
   clearAllTerminal(): void {
     if (!this.isTerminalActive() || !this.activeTab.connected) {
       return;
@@ -6239,7 +6239,7 @@ struct Index {
       return;
     }
     const sm = this.frame.scrollMax;
-    hilog.info(DOMAIN, 'meatcore', 'scrollByPixel dy=%{public}f sm=%{public}d vo=%{public}d',
+    hilog.info(DOMAIN, 'quickcore', 'scrollByPixel dy=%{public}f sm=%{public}d vo=%{public}d',
       dyPx, sm, this.frame.viewOffset);
     if (sm <= 0) {
       return;
@@ -6400,7 +6400,7 @@ struct Index {
 
   onKey(e: KeyEvent): void {
     if (e.type === KeyType.Down && this.hasActiveSelection()) {
-      // 任意按键清除划选（对齐 meatshell）
+      // 任意按键清除划选
       this.clearSelection();
     }
     if (e.keyCode === KeyCode.KEYCODE_CTRL_LEFT || e.keyCode === KeyCode.KEYCODE_CTRL_RIGHT) {
@@ -6478,13 +6478,13 @@ struct Index {
     // 快速连接时 session-created 可能早于 Canvas onAreaChange/onReady，
     // 若此时按 canvasW=800 计算，cols 会偏小约一半，导致内容「到中间就换行」。
     if (this.canvasW === 800 && this.cellW === 9.6) {
-      hilog.info(DOMAIN, 'meatcore', 'resize skip: canvas not ready cw=%{public}d cellW=%{public}f',
+      hilog.info(DOMAIN, 'quickcore', 'resize skip: canvas not ready cw=%{public}d cellW=%{public}f',
         Math.round(this.canvasW), this.cellW);
       return;
     }
     const cols = Math.max(20, Math.floor((this.canvasW - TERM_PAD_L * 2) / this.cellW));
     const rows = Math.max(8, Math.floor((this.canvasH - TERM_PAD_T) / this.cellH));
-    hilog.info(DOMAIN, 'meatcore', 'resize cw=%{public}d ch=%{public}d cellW=%{public}f cellH=%{public}f cols=%{public}d rows=%{public}d last=%{public}d,%{public}d',
+    hilog.info(DOMAIN, 'quickcore', 'resize cw=%{public}d ch=%{public}d cellW=%{public}f cellH=%{public}f cols=%{public}d rows=%{public}d last=%{public}d,%{public}d',
       Math.round(this.canvasW), Math.round(this.canvasH), this.cellW, this.cellH, cols, rows, this.lastSentCols, this.lastSentRows);
     // 尺寸与已发送值相同：跳过（折叠/展开各触发两次 onAreaChange，
     // 若仅靠 300ms 时间节流，真正的高度变化帧会被第一次抢跑吞掉）
@@ -6506,7 +6506,7 @@ struct Index {
     this.lastResize = now;
     this.lastSentCols = cols;
     this.lastSentRows = rows;
-    testNapi.nyaResize(this.activeTab.sessionId, cols, rows);
+    testNapi.quickResize(this.activeTab.sessionId, cols, rows);
     // 同步前端模拟器网格尺寸：否则 VtTerminal 恒为初始 80x24，
     // 后端 PTY 已是 canvas 实际列数，超 80 列内容被模拟器在 80 列处
     // 硬换行，视觉上「只显示左半边、右侧空白」。
@@ -7003,7 +7003,7 @@ struct Index {
           .onAreaChange((_o: Area, n: Area): void => {
             this.canvasW = n.width as number;
             this.canvasH = n.height as number;
-            hilog.info(DOMAIN, 'meatcore', 'canvas area w=%{public}d h=%{public}d collapsed=%{public}s',
+            hilog.info(DOMAIN, 'quickcore', 'canvas area w=%{public}d h=%{public}d collapsed=%{public}s',
               Math.round(this.canvasW), Math.round(this.canvasH), String(this.sftpCollapsed));
             this.draw();
             this.onTerminalResize();
@@ -7019,7 +7019,7 @@ struct Index {
             this.termTouch(e);
           })
           .onMouse((e: MouseEvent): void => {
-            // 鼠标右键 → 终端上下文菜单（复制选区/粘贴，对齐 meatshell 右键菜单）
+            // 鼠标右键 → 终端上下文菜单（复制选区/粘贴）
             if (e.button === MouseButton.Right && e.action === MouseAction.Press) {
               this.menuOpenedAt = Date.now();
               this.menuMode = 'term';
@@ -7038,7 +7038,7 @@ struct Index {
               if (this.scrollbarDragging) {
                 return;
                 }
-              // 长按终端 → 上下文菜单（对齐 meatshell 右键菜单：复制/粘贴）
+              // 长按终端 → 上下文菜单（复制/粘贴）
               this.menuOpenedAt = Date.now();
               const p = this.gestureWindowPos(g);
               this.menuMode = 'term';
@@ -7259,7 +7259,7 @@ struct Index {
         .hoverEffect(HoverEffect.None)
         .onClick((): void => {
           this.sftpCollapsed = true;
-          hilog.info(DOMAIN, 'meatcore', 'sftp panel collapse clicked');
+          hilog.info(DOMAIN, 'quickcore', 'sftp panel collapse clicked');
         })
     }
     .width('100%')
@@ -7856,7 +7856,7 @@ struct Index {
           this.pathToolbar()
           Row() {
           this.treePanel()
-          // 可拖动分隔条：横向拖动调整目录树宽度（对齐 meatshell 自由拖放）
+          // 可拖动分隔条：横向拖动调整目录树宽度
           Row()
             .width(6)
             .height('100%')
@@ -8087,7 +8087,7 @@ struct Index {
     }
   }
 
-  // 文件/目录右键菜单（对齐 meatshell：下载/查看/编辑/重命名/复制路径/删除 + 新建/刷新）
+  // 文件/目录右键菜单（下载/查看/编辑/重命名/复制路径/删除 + 新建/刷新）
   @Builder
   MenuRow(label: string, color: ResourceColor, action: () => void) {
     Row() {
@@ -8250,44 +8250,44 @@ struct Index {
     this.showMfaPrompt = false;
   }
 
-  // ── nyaterm 认证应答（真机验证）────────────────────────────────────────
-  submitNyaHostKey(accepted: boolean): void {
-    testNapi.nyaRespondHostKey(this.nyaHostKey.request_id, accepted ? 1 : 0);
-    this.showNyaHostKey = false;
+  // ── quickterm 认证应答（真机验证）────────────────────────────────────────
+  submitQuickHostKey(accepted: boolean): void {
+    testNapi.quickRespondHostKey(this.quickHostKey.request_id, accepted ? 1 : 0);
+    this.showQuickHostKey = false;
   }
 
-  submitNyaAuth(): void {
-    const kind = this.nyaAuth.prompt_kind;
+  submitQuickAuth(): void {
+    const kind = this.quickAuth.prompt_kind;
     let resp: string;
     if (kind === 'passphrase' || kind === 'publickey') {
-      resp = JSON.stringify({ method: 'key', secret: this.nyaAuthInput });
+      resp = JSON.stringify({ method: 'key', secret: this.quickAuthInput });
     } else {
-      resp = JSON.stringify({ method: 'password', secret: this.nyaAuthInput });
+      resp = JSON.stringify({ method: 'password', secret: this.quickAuthInput });
     }
-    testNapi.nyaRespondSshAuth(this.nyaAuth.request_id, resp);
-    this.showNyaAuth = false;
+    testNapi.quickRespondSshAuth(this.quickAuth.request_id, resp);
+    this.showQuickAuth = false;
   }
 
-  cancelNyaAuth(): void {
-    testNapi.nyaRespondSshAuth(this.nyaAuth.request_id, 'null');
-    this.showNyaAuth = false;
+  cancelQuickAuth(): void {
+    testNapi.quickRespondSshAuth(this.quickAuth.request_id, 'null');
+    this.showQuickAuth = false;
   }
 
-  submitNyaOtp(): void {
-    testNapi.nyaRespondOtp(this.nyaOtp.requestId, JSON.stringify([this.nyaOtpInput]));
-    this.showNyaOtp = false;
+  submitQuickOtp(): void {
+    testNapi.quickRespondOtp(this.quickOtp.requestId, JSON.stringify([this.quickOtpInput]));
+    this.showQuickOtp = false;
   }
 
-  cancelNyaOtp(): void {
-    testNapi.nyaRespondOtp(this.nyaOtp.requestId, 'null');
-    this.showNyaOtp = false;
+  cancelQuickOtp(): void {
+    testNapi.quickRespondOtp(this.quickOtp.requestId, 'null');
+    this.showQuickOtp = false;
   }
 
-  // nyaterm 主机密钥确认弹窗（首次连接 / 密钥变更）
+  // quickterm 主机密钥确认弹窗（首次连接 / 密钥变更）
 
-  // nyaterm keyboard-interactive OTP 弹窗（2FA）
+  // quickterm keyboard-interactive OTP 弹窗（2FA）
 
-  // 传输管理弹窗（对齐原版：下载/上传时自动弹出，当前任务进度 + 网速 + 记录）
+  // 传输管理弹窗（下载/上传时自动弹出，当前任务进度 + 网速 + 记录）
 
   // 传输记录内容（标题 + 清空 + 记录列表）：文件模块传输面板与设置-下载分类共用
   @Builder
@@ -8300,9 +8300,9 @@ struct Index {
     })
   }
 
-  // ── 详细系统信息（对齐 meatshell 系统信息窗口：Overview/CPU/GPU 三卡）────
+  // ── 详细系统信息（Overview/CPU/GPU 三卡）────
 
-  // 由 KEY=VALUE 构建弹窗表格数据（缺失/空一律 "-"，对齐 meatshell sys_value）
+  // 由 KEY=VALUE 构建弹窗表格数据（缺失/空一律 "-"）
   private buildSysInfoViews(kv: Record<string, string>): void {
     const v = (k: string): string => {
       const x = kv[k];
@@ -8323,7 +8323,7 @@ struct Index {
       : [];
   }
 
-  // 打开弹窗：优先用已缓存详情，否则触发一次性采集（对齐 meatshell 延迟 probe）
+  // 打开弹窗：优先用已缓存详情，否则触发一次性采集
   openSysInfo(): void {
     const t = this.activeTab;
     if (t.kind !== 'terminal' || !t.connected) {
@@ -8335,9 +8335,9 @@ struct Index {
       return;
     }
     this.sysInfo.reset();
-    // 一次性远端采集：结果经 nya-sysinfo 事件回传 → onNyaSysinfo → syncSysInfo
+    // 一次性远端采集：结果经 quick-sysinfo 事件回传 → onQuickSysinfo → syncSysInfo
     if (t.sessionId !== '') {
-      testNapi.nyaSysinfoQuery(t.sessionId);
+      testNapi.quickSysinfoQuery(t.sessionId);
     }
   }
 
@@ -8353,7 +8353,7 @@ struct Index {
     this.sysInfo.loading = false;
   }
 
-  // 解析 EVT_SYSINFO 全量输出（对齐 meatshell parse_monitor_block 分节）：
+  // 解析 EVT_SYSINFO 全量输出（分节）：
   // __SYS__ 之前为轻量样本（cpu/meminfo/net/dev/df），之后为 KEY=VALUE 详情。
   private parseSysInfo(tab: TermTab, text: string): void {
     const sysIdx = text.indexOf('__SYS__');
@@ -8414,7 +8414,7 @@ struct Index {
       }
     }
 
-    // CPU 占用：一次性 jiffies 快照各分项占比（对齐 meatshell cpu_usage_rows）
+    // CPU 占用：一次性 jiffies 快照各分项占比
     if (cpu.length >= 5) {
       const total = cpu.reduce((a: number, b: number): number => a + b, 0);
       const pct = (i: number): string =>
@@ -8452,7 +8452,7 @@ struct Index {
     tab.sysNets = nets;
     tab.sysFss = fss;
 
-    // KEY=VALUE 详情（同 KEY 后值覆盖前值，对齐 meatshell sys_kv HashMap）
+    // KEY=VALUE 详情（同 KEY 后值覆盖前值）
     const kv: Record<string, string> = {};
     sysText.split('\n').forEach((line: string): void => {
       const l = line.trim();
@@ -8633,7 +8633,7 @@ struct Index {
     .backgroundColor('#000000E6')
   }
 
-  // 终端长按菜单（对齐原版右键菜单：粘贴 / 查找 / 清屏 / 全部清除，有选区时另显复制选区）
+  // 终端长按菜单（粘贴 / 查找 / 清屏 / 全部清除，有选区时另显复制选区）
 
 
   // 高亮内容渲染（查看/编辑共用）：按行 Text + Span 着色，顶部对齐。
@@ -9343,7 +9343,7 @@ struct Index {
           failMsg: this.connectFailMsg,
           dialogOpacity: $dialogOpacity,
           onCancelConnect: (): void => {
-            testNapi.nyaDisconnect(this.activeTab.sessionId);
+            testNapi.quickDisconnect(this.activeTab.sessionId);
             this.showConnecting = false;
             if (this.activeTab.kind === 'terminal') {
               this.activeTab.status = '已取消';
@@ -9372,38 +9372,38 @@ struct Index {
           },
         })
       }
-      if (this.showNyaHostKey) {
-        NyaHostKeyDialog({
-          info: this.nyaHostKey,
+      if (this.showQuickHostKey) {
+        QuickHostKeyDialog({
+          info: this.quickHostKey,
           dialogOpacity: $dialogOpacity,
           onSubmit: (trust: boolean): void => {
-            this.submitNyaHostKey(trust);
+            this.submitQuickHostKey(trust);
           },
         })
       }
-      if (this.showNyaAuth) {
-        NyaAuthDialog({
-          prompt: this.nyaAuth,
-          input: $nyaAuthInput,
+      if (this.showQuickAuth) {
+        QuickAuthDialog({
+          prompt: this.quickAuth,
+          input: $quickAuthInput,
           dialogOpacity: $dialogOpacity,
           onSubmit: (): void => {
-            this.submitNyaAuth();
+            this.submitQuickAuth();
           },
           onCancel: (): void => {
-            this.cancelNyaAuth();
+            this.cancelQuickAuth();
           },
         })
       }
-      if (this.showNyaOtp) {
-        NyaOtpDialog({
-          prompt: this.nyaOtp,
-          input: $nyaOtpInput,
+      if (this.showQuickOtp) {
+        QuickOtpDialog({
+          prompt: this.quickOtp,
+          input: $quickOtpInput,
           dialogOpacity: $dialogOpacity,
           onSubmit: (): void => {
-            this.submitNyaOtp();
+            this.submitQuickOtp();
           },
           onCancel: (): void => {
-            this.cancelNyaOtp();
+            this.cancelQuickOtp();
           },
         })
       }
