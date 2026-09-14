@@ -1,7 +1,9 @@
 use super::client::{
-    SshDiagnosticContext, SshDiagnosticStage, SshHandle, SshPostLoginConfig, SshStartupCommand,
+    SshConfig, SshDiagnosticContext, SshDiagnosticStage, SshHandle, SshPostLoginConfig,
+    SshStartupCommand,
 };
-use crate::config::SftpCwdFollowMode;
+use crate::bridge::{AppHandle, Emitter, Manager};
+use crate::config::{SftpCwdFollowMode, effective_cwd_follow_mode_for_runtime};
 use crate::core::capture::OutputCaptureProcessor;
 use crate::core::input::remap_del_to_bs;
 use crate::core::ssh::osc::{self, OscStripper, ShellKind};
@@ -20,7 +22,6 @@ use crate::core::{
 use crate::error::{AppError, AppResult};
 use russh::{ChannelMsg, client};
 use std::{pin::Pin, sync::Arc, time::Instant};
-use crate::bridge::{AppHandle, Emitter, Manager};
 use tokio::time::{Duration, Sleep, timeout};
 
 const INJECT_TIMEOUT_SECS: u64 = 8;
@@ -28,6 +29,39 @@ const INITIAL_INJECT_DELAY_MS: u64 = 500;
 const SUPPRESSED_VISIBLE_FALLBACK_MAX_BYTES: usize = 64 * 1024;
 const SUPPRESSION_DIAGNOSTIC_INITIAL_MS: u64 = 1_000;
 const SUPPRESSION_DIAGNOSTIC_INTERVAL_MS: u64 = 2_000;
+/// 传输中断后每次重连尝试之间的基础退避（乘以尝试次数，最多 6 倍）。
+const RECONNECT_BACKOFF_BASE_MS: u64 = 500;
+/// 连接稳定超过该时长后重置重连计数，避免长连接被历史失败耗尽配额。
+const RECONNECT_STABLE_SECS: u64 = 60;
+/// tmux 自动附着命令的发送延迟（等待 shell 集成就绪）。
+const TMUX_ATTACH_DELAY_MS: u64 = 300;
+
+/// SSH 断线 / 重连诊断日志。
+///
+/// HarmonyOS 上 `tracing` 没有装订 subscriber，`tracing::*` 宏是 no-op，
+/// 因此断线原因既进不了 hilog 也没有其它出口。这里把关键事件直接追加写入
+/// `log_dir/ssh-diag.log`，便于事后取回分析（与 `rdp6dump` 采用同一目录约定）。
+pub(super) fn ssh_diag(app: &AppHandle, line: impl std::fmt::Display) {
+    let Ok(dir) = crate::runtime::log_dir(app) else {
+        return;
+    };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("ssh-diag.log"))
+    else {
+        return;
+    };
+    use std::io::Write;
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or(0);
+    let _ = writeln!(file, "[{millis}] {line}");
+}
 
 #[derive(Debug)]
 enum ShellDetectionResult {
@@ -722,6 +756,105 @@ fn should_send_initial_injection(phase: &IoPhase, has_pending_script: bool) -> b
     *phase == IoPhase::WaitInitial && has_pending_script
 }
 
+/// 依据连接配置构造初始连接与重连后共用的延迟命令队列。
+///
+/// `tmux_attach` 存在时优先附着 tmux 会话，并丢弃一次性启动命令——
+/// tmux 会话本身已承载用户环境，重放启动命令只会重复执行。
+fn build_pending_commands(
+    post_login: Option<SshPostLoginConfig>,
+    startup_command: Option<SshStartupCommand>,
+    tmux_attach: Option<Vec<u8>>,
+) -> (Option<PendingStartupCommand>, Option<PendingStartupCommand>) {
+    let mut pending_post_login = post_login.and_then(|config| {
+        build_post_login_command_input(&config.command).map(|input| PendingStartupCommand {
+            input,
+            delay_ms: config.delay_ms,
+        })
+    });
+    let mut pending_startup_command = startup_command.and_then(|config| {
+        build_startup_command_input(&config.command).map(|input| PendingStartupCommand {
+            input,
+            delay_ms: config.delay_ms,
+        })
+    });
+    if pending_post_login.is_none() {
+        pending_post_login = pending_startup_command.take();
+    }
+    if let Some(input) = tmux_attach {
+        pending_startup_command = None;
+        pending_post_login = Some(PendingStartupCommand {
+            input,
+            delay_ms: TMUX_ATTACH_DELAY_MS,
+        });
+    }
+    (pending_post_login, pending_startup_command)
+}
+
+fn tmux_session_name(config: &SshConfig) -> String {
+    config
+        .reconnect_tmux_session
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if config.name.trim().is_empty() {
+                config.host.clone()
+            } else {
+                config.name.clone()
+            }
+        })
+}
+
+/// tmux 会话名只保留 tmux 不会改写的字符，避免重连时找不到原会话。
+fn sanitize_tmux_session_name(raw: &str) -> String {
+    raw.chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('_')
+        .to_string()
+}
+
+/// `-A` 表示会话存在则附着、不存在则新建，保证首连与重连行为一致。
+fn build_tmux_attach_input(config: &SshConfig) -> Option<Vec<u8>> {
+    if !config.reconnect_tmux {
+        return None;
+    }
+    let session_name = sanitize_tmux_session_name(&tmux_session_name(config));
+    if session_name.is_empty() {
+        return None;
+    }
+    let mut input = format!(
+        "command -v tmux >/dev/null 2>&1 && tmux new-session -A -s {session_name} \
+         || echo '[QuickTerm] tmux unavailable; falling back to plain shell'"
+    )
+    .into_bytes();
+    input.push(b'\r');
+    Some(input)
+}
+
+/// 重连退避期间继续消费会话命令；返回 `true` 表示用户已关闭会话，应放弃重连。
+async fn wait_reconnect_backoff(cmd_rx: &mut SessionCommandReceiver, delay: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + delay;
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => return false,
+            cmd = cmd_rx.recv() => {
+                match cmd {
+                    Some(SessionCommand::Close) | None => return true,
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+}
+
 fn cancel_pending_injection_for_input(
     phase: &mut IoPhase,
     pending_script: &mut Option<String>,
@@ -1119,14 +1252,17 @@ pub(super) async fn ssh_io_loop(
     cwd: SharedCwd,
     connection_id: Option<String>,
     injection_script: Option<String>,
-    ready_marker: String,
-    shell_kind: Option<ShellKind>,
+    mut ready_marker: String,
+    mut shell_kind: Option<ShellKind>,
     post_login: Option<SshPostLoginConfig>,
     startup_command: Option<SshStartupCommand>,
     backspace_mode: String,
     initial_notice: Option<String>,
     encoding: String,
     diagnostics: Option<SshDiagnosticContext>,
+    // `None` 表示该会话不允许自动重连（例如复用来源连接的多路复用会话）。
+    reconnect_config: Option<SshConfig>,
+    x11_fake_cookie_hex: Option<String>,
 ) {
     let backspace_as_bs = backspace_mode == "ctrl_h";
     let output_event = format!("terminal-output-{}", session_id);
@@ -1150,6 +1286,15 @@ pub(super) async fn ssh_io_loop(
     let mut capture_processor = OutputCaptureProcessor::new();
 
     let has_injection_script = injection_script.is_some();
+    let reconnect_enabled = reconnect_config
+        .as_ref()
+        .is_some_and(|config| config.reconnect_enabled);
+    let reconnect_max_attempts = reconnect_config
+        .as_ref()
+        .map(|config| config.reconnect_max_attempts.max(1))
+        .unwrap_or(0);
+    let reconnect_tmux_input = reconnect_config.as_ref().and_then(build_tmux_attach_input);
+    let mut reconnect_attempts: u32 = 0;
     let mut phase = if has_injection_script {
         IoPhase::WaitInitial
     } else {
@@ -1170,21 +1315,10 @@ pub(super) async fn ssh_io_loop(
     let mut initial_remote_data_logged = false;
     let mut injection_sent_at: Option<Instant> = None;
     let mut suppression_diagnostics = SuppressionDiagnostics::default();
-    let mut pending_post_login = post_login.and_then(|config| {
-        build_post_login_command_input(&config.command).map(|input| PendingStartupCommand {
-            input,
-            delay_ms: config.delay_ms,
-        })
-    });
-    let mut pending_startup_command = startup_command.and_then(|config| {
-        build_startup_command_input(&config.command).map(|input| PendingStartupCommand {
-            input,
-            delay_ms: config.delay_ms,
-        })
-    });
-    if pending_post_login.is_none() {
-        pending_post_login = pending_startup_command.take();
-    }
+    let post_login_backup = post_login.clone();
+    let startup_command_backup = startup_command.clone();
+    let (mut pending_post_login, mut pending_startup_command) =
+        build_pending_commands(post_login, startup_command, reconnect_tmux_input.clone());
     let mut post_login_deadline: Option<Pin<Box<Sleep>>> = None;
     arm_post_login_timer(&phase, &pending_post_login, &mut post_login_deadline);
     let mut remote_exit_status: Option<u32> = None;
@@ -1197,35 +1331,28 @@ pub(super) async fn ssh_io_loop(
     let mut zmodem_download_oo_drain = ZmodemDownloadOoDrain::new();
     let zmodem_event_name = format!("zmodem-event-{session_id}");
 
-    let initial_inject_deadline =
-        tokio::time::sleep(std::time::Duration::from_millis(INITIAL_INJECT_DELAY_MS));
-    tokio::pin!(initial_inject_deadline);
+    let mut close_reason: &'static str;
 
-    let inject_deadline = tokio::time::sleep(std::time::Duration::from_secs(INJECT_TIMEOUT_SECS));
-    tokio::pin!(inject_deadline);
+    'session: loop {
+        let initial_inject_deadline =
+            tokio::time::sleep(std::time::Duration::from_millis(INITIAL_INJECT_DELAY_MS));
+        tokio::pin!(initial_inject_deadline);
 
-    let close_reason = loop {
-        if injection_has_timed_out(&phase, injection_sent_at.as_ref()) {
-            fallback_shell_integration_timeout(
-                &mut phase,
-                &mut stripper,
-                &mut suppressed_visible_fallback,
-                &session_id,
-                shell_kind,
-                injection_sent_at.as_ref(),
-                &suppression_diagnostics,
-                InjectionTimeoutSource::WallClock,
-                &pending_post_login,
-                &mut post_login_deadline,
-            );
-        }
+        let inject_deadline =
+            tokio::time::sleep(std::time::Duration::from_secs(INJECT_TIMEOUT_SECS));
+        tokio::pin!(inject_deadline);
 
-        tokio::select! {
-            biased;
+        let attempt_started_at = Instant::now();
 
-            _ = &mut inject_deadline,
-                if phase == IoPhase::Suppressing && injection_sent_at.is_some() =>
-            {
+        // Dropbear（OpenWrt 等嵌入式设备默认的 SSH 服务器）在远端 shell / 命令结束时，
+        // 是「先发 CHANNEL_EOF、再发 exit-status」，而 CHANNEL_CLOSE 更晚。
+        // 因此收到 EOF / CLOSE 后不能立刻结束读取，必须继续把通道排空，
+        // 否则会丢掉紧随其后的退出状态，把一次正常的 shell 退出误判为传输层中断，
+        // 进而触发无意义的重连（在 OpenWrt 上表现为反复断线重连）。
+        let mut channel_closing: Option<&'static str> = None;
+
+        close_reason = loop {
+            if injection_has_timed_out(&phase, injection_sent_at.as_ref()) {
                 fallback_shell_integration_timeout(
                     &mut phase,
                     &mut stripper,
@@ -1234,379 +1361,631 @@ pub(super) async fn ssh_io_loop(
                     shell_kind,
                     injection_sent_at.as_ref(),
                     &suppression_diagnostics,
-                    InjectionTimeoutSource::Deadline,
+                    InjectionTimeoutSource::WallClock,
                     &pending_post_login,
                     &mut post_login_deadline,
                 );
             }
-            cmd = cmd_rx.recv() => {
-                match cmd {
-                    Some(SessionCommand::AttachConfirmed { ack }) => {
-                        output.attach_confirmed(ack);
-                    }
-                    Some(SessionCommand::DetachRenderer) => {
-                        output.detach();
-                    }
-                    Some(SessionCommand::Write { mut data, origin, .. }) => {
-                        if zmodem_transfer.is_some()
-                            || zmodem_upload_drain.should_suppress(std::time::Instant::now())
-                        {
-                            continue;
+
+            tokio::select! {
+                biased;
+
+                _ = &mut inject_deadline,
+                    if phase == IoPhase::Suppressing && injection_sent_at.is_some() =>
+                {
+                    fallback_shell_integration_timeout(
+                        &mut phase,
+                        &mut stripper,
+                        &mut suppressed_visible_fallback,
+                        &session_id,
+                        shell_kind,
+                        injection_sent_at.as_ref(),
+                        &suppression_diagnostics,
+                        InjectionTimeoutSource::Deadline,
+                        &pending_post_login,
+                        &mut post_login_deadline,
+                    );
+                }
+                cmd = cmd_rx.recv() => {
+                    match cmd {
+                        Some(SessionCommand::AttachConfirmed { ack }) => {
+                            output.attach_confirmed(ack);
                         }
-                        handle_input_before_initial_injection(
-                            &mut phase,
-                            &mut pending_script,
-                            origin,
-                            &manager,
-                            &session_id,
-                            &pending_post_login,
-                            &mut post_login_deadline,
-                        )
-                        .await;
-                        if backspace_as_bs {
-                            remap_del_to_bs(&mut data);
+                        Some(SessionCommand::DetachRenderer) => {
+                            output.detach();
                         }
-                        let send_data = encode_terminal_input(&data, &encoding);
-                        if phase == IoPhase::Suppressing {
-                            suppression_diagnostics.record_pre_ready_write(send_data.len());
+                        Some(SessionCommand::Write { mut data, origin, .. }) => {
+                            if zmodem_transfer.is_some()
+                                || zmodem_upload_drain.should_suppress(std::time::Instant::now())
+                            {
+                                continue;
+                            }
+                            handle_input_before_initial_injection(
+                                &mut phase,
+                                &mut pending_script,
+                                origin,
+                                &manager,
+                                &session_id,
+                                &pending_post_login,
+                                &mut post_login_deadline,
+                            )
+                            .await;
+                            if backspace_as_bs {
+                                remap_del_to_bs(&mut data);
+                            }
+                            let send_data = encode_terminal_input(&data, &encoding);
+                            if phase == IoPhase::Suppressing {
+                                suppression_diagnostics.record_pre_ready_write(send_data.len());
+                            }
+                            let _ = channel.data(&send_data[..]).await;
                         }
-                        let _ = channel.data(&send_data[..]).await;
-                    }
-                    Some(SessionCommand::Resize { cols, rows }) => {
-                        let _ = channel.window_change(cols, rows, 0, 0).await;
-                    }
-                    Some(SessionCommand::PauseOutput) => {
-                        output_paused = true;
-                    }
-                    Some(SessionCommand::ResumeOutput) => {
-                        output_paused = false;
-                    }
-                    Some(SessionCommand::AckOutput { bytes }) => {
-                        output.ack(bytes);
-                    }
-                    Some(SessionCommand::CaptureExec { marker_id, wrapped_command, result_tx }) => {
-                        handle_input_before_initial_injection(
-                            &mut phase,
-                            &mut pending_script,
-                            InputOrigin::AiAgent,
-                            &manager,
-                            &session_id,
-                            &pending_post_login,
-                            &mut post_login_deadline,
-                        )
-                        .await;
-                        capture_processor.register(marker_id, result_tx);
-                        let send_command = encode_terminal_input(&wrapped_command, &encoding);
-                        let _ = channel.data(&send_command[..]).await;
-                    }
-                    Some(SessionCommand::CancelCapture { marker_id }) => {
-                        capture_processor.cancel(&marker_id);
-                    }
-                    Some(SessionCommand::Close) => {
-                        let _ = channel.close().await;
-                        break "local-close-request";
-                    }
-                    Some(SessionCommand::ZmodemAcceptDownload { save_dir }) => {
-                        if let Some(ref mut transfer) = zmodem_transfer {
-                            let actions = transfer.accept_download(save_dir);
-                            handle_zmodem_actions(&app, &zmodem_event_name, &mut channel, actions).await;
-                            if transfer.is_done() {
-                                zmodem_transfer = None;
+                        Some(SessionCommand::Resize { cols, rows }) => {
+                            let _ = channel.window_change(cols, rows, 0, 0).await;
+                        }
+                        Some(SessionCommand::PauseOutput) => {
+                            output_paused = true;
+                        }
+                        Some(SessionCommand::ResumeOutput) => {
+                            output_paused = false;
+                        }
+                        Some(SessionCommand::AckOutput { bytes }) => {
+                            output.ack(bytes);
+                        }
+                        Some(SessionCommand::CaptureExec { marker_id, wrapped_command, result_tx }) => {
+                            handle_input_before_initial_injection(
+                                &mut phase,
+                                &mut pending_script,
+                                InputOrigin::AiAgent,
+                                &manager,
+                                &session_id,
+                                &pending_post_login,
+                                &mut post_login_deadline,
+                            )
+                            .await;
+                            capture_processor.register(marker_id, result_tx);
+                            let send_command = encode_terminal_input(&wrapped_command, &encoding);
+                            let _ = channel.data(&send_command[..]).await;
+                        }
+                        Some(SessionCommand::CancelCapture { marker_id }) => {
+                            capture_processor.cancel(&marker_id);
+                        }
+                        Some(SessionCommand::Close) => {
+                            let _ = channel.close().await;
+                            break "local-close-request";
+                        }
+                        Some(SessionCommand::ZmodemAcceptDownload { save_dir }) => {
+                            if let Some(ref mut transfer) = zmodem_transfer {
+                                let actions = transfer.accept_download(save_dir);
+                                handle_zmodem_actions(&app, &zmodem_event_name, &mut channel, actions).await;
+                                if transfer.is_done() {
+                                    zmodem_transfer = None;
+                                }
                             }
                         }
-                    }
-                    Some(SessionCommand::ZmodemAcceptUpload {
-                        files,
-                        conflict_mode,
-                        preserve_timestamps,
-                    }) => {
-                        if let Some(ref mut transfer) = zmodem_transfer {
-                            let actions =
-                                transfer.accept_upload(files, conflict_mode, preserve_timestamps);
-                            handle_zmodem_actions(&app, &zmodem_event_name, &mut channel, actions).await;
-                            if transfer.is_done() {
-                                zmodem_transfer = None;
+                        Some(SessionCommand::ZmodemAcceptUpload {
+                            files,
+                            conflict_mode,
+                            preserve_timestamps,
+                        }) => {
+                            if let Some(ref mut transfer) = zmodem_transfer {
+                                let actions =
+                                    transfer.accept_upload(files, conflict_mode, preserve_timestamps);
+                                handle_zmodem_actions(&app, &zmodem_event_name, &mut channel, actions).await;
+                                if transfer.is_done() {
+                                    zmodem_transfer = None;
+                                }
+                            } else {
+                                tracing::warn!(
+                                    session_id = %session_id,
+                                    "Received ZmodemAcceptUpload without an active transfer"
+                                );
                             }
-                        } else {
-                            tracing::warn!(
-                                session_id = %session_id,
-                                "Received ZmodemAcceptUpload without an active transfer"
-                            );
                         }
-                    }
-                    Some(SessionCommand::ZmodemCancel) => {
-                        manager.clear_pending_zmodem_upload(&session_id).await;
-                        if let Some(ref mut transfer) = zmodem_transfer {
-                            let actions = transfer.cancel();
-                            handle_zmodem_actions(&app, &zmodem_event_name, &mut channel, actions).await;
+                        Some(SessionCommand::ZmodemCancel) => {
+                            manager.clear_pending_zmodem_upload(&session_id).await;
+                            if let Some(ref mut transfer) = zmodem_transfer {
+                                let actions = transfer.cancel();
+                                handle_zmodem_actions(&app, &zmodem_event_name, &mut channel, actions).await;
+                            }
+                            zmodem_transfer = None;
                         }
-                        zmodem_transfer = None;
-                    }
-                    None => {
-                        let _ = channel.close().await;
-                        break "session-command-channel-closed";
+                        None => {
+                            let _ = channel.close().await;
+                            break "session-command-channel-closed";
+                        }
                     }
                 }
-            }
-            msg = channel.wait(), if !output_paused => {
-                match msg {
-                    Some(ChannelMsg::Data { ref data }) => {
-                        if phase == IoPhase::Suppressing {
-                            let now = Instant::now();
-                            if let Some(sent_at) = injection_sent_at.as_ref() {
-                                suppression_diagnostics.record_rx(data.len(), sent_at, now);
-                                if injection_has_timed_out_at(&phase, Some(sent_at), now) {
-                                    fallback_shell_integration_timeout(
-                                        &mut phase,
-                                        &mut stripper,
-                                        &mut suppressed_visible_fallback,
-                                        &session_id,
-                                        shell_kind,
-                                        injection_sent_at.as_ref(),
-                                        &suppression_diagnostics,
-                                        InjectionTimeoutSource::WallClock,
-                                        &pending_post_login,
-                                        &mut post_login_deadline,
-                                    );
-                                } else if suppression_diagnostics
-                                    .should_log_suppression_diagnostic(sent_at, now)
-                                {
-                                    tracing::info!(
-                                        session_id = %session_id,
-                                        shell = ?shell_kind,
-                                        elapsed_ms = elapsed_ms_at(sent_at, now),
-                                        suppression_rx_bytes = suppression_diagnostics.rx_bytes_total,
-                                        suppression_rx_chunks = suppression_diagnostics.rx_chunks,
-                                        last_rx_after_ms = ?suppression_diagnostics.last_rx_after_ms,
-                                        osc_buffer_bytes = stripper.buffered_len(),
-                                        "SSH shell integration still suppressing"
-                                    );
+                msg = channel.wait(), if !output_paused => {
+                    match msg {
+                        Some(ChannelMsg::Data { ref data }) => {
+                            if phase == IoPhase::Suppressing {
+                                let now = Instant::now();
+                                if let Some(sent_at) = injection_sent_at.as_ref() {
+                                    suppression_diagnostics.record_rx(data.len(), sent_at, now);
+                                    if injection_has_timed_out_at(&phase, Some(sent_at), now) {
+                                        fallback_shell_integration_timeout(
+                                            &mut phase,
+                                            &mut stripper,
+                                            &mut suppressed_visible_fallback,
+                                            &session_id,
+                                            shell_kind,
+                                            injection_sent_at.as_ref(),
+                                            &suppression_diagnostics,
+                                            InjectionTimeoutSource::WallClock,
+                                            &pending_post_login,
+                                            &mut post_login_deadline,
+                                        );
+                                    } else if suppression_diagnostics
+                                        .should_log_suppression_diagnostic(sent_at, now)
+                                    {
+                                        tracing::info!(
+                                            session_id = %session_id,
+                                            shell = ?shell_kind,
+                                            elapsed_ms = elapsed_ms_at(sent_at, now),
+                                            suppression_rx_bytes = suppression_diagnostics.rx_bytes_total,
+                                            suppression_rx_chunks = suppression_diagnostics.rx_chunks,
+                                            last_rx_after_ms = ?suppression_diagnostics.last_rx_after_ms,
+                                            osc_buffer_bytes = stripper.buffered_len(),
+                                            "SSH shell integration still suppressing"
+                                        );
+                                    }
                                 }
                             }
-                        }
-                        if !initial_remote_data_logged {
-                            initial_remote_data_logged = true;
-                            tracing::info!(
-                                session_id = %session_id,
-                                bytes = data.len(),
-                                phase = %phase,
-                                "SSH terminal received initial remote data"
-                            );
-                        }
-                        // ZMODEM: if a transfer is active, route raw bytes to it.
-                        if let Some(ref mut transfer) = zmodem_transfer {
-                            let direction = transfer.direction();
-                            let actions = transfer.feed_incoming(data);
-                            handle_zmodem_actions(&app, &zmodem_event_name, &mut channel, actions).await;
-                            if transfer.is_done() {
-                                zmodem_transfer = None;
-                                zmodem_detector.reset();
-                                if direction == ZmodemDirection::Upload {
-                                    zmodem_upload_drain.start(std::time::Instant::now());
-                                } else if direction == ZmodemDirection::Download {
-                                    zmodem_download_oo_drain.start(std::time::Instant::now());
-                                }
+                            if !initial_remote_data_logged {
+                                initial_remote_data_logged = true;
+                                tracing::info!(
+                                    session_id = %session_id,
+                                    bytes = data.len(),
+                                    phase = %phase,
+                                    "SSH terminal received initial remote data"
+                                );
                             }
-                            continue;
-                        }
+                            // ZMODEM: if a transfer is active, route raw bytes to it.
+                            if let Some(ref mut transfer) = zmodem_transfer {
+                                let direction = transfer.direction();
+                                let actions = transfer.feed_incoming(data);
+                                handle_zmodem_actions(&app, &zmodem_event_name, &mut channel, actions).await;
+                                if transfer.is_done() {
+                                    zmodem_transfer = None;
+                                    zmodem_detector.reset();
+                                    if direction == ZmodemDirection::Upload {
+                                        zmodem_upload_drain.start(std::time::Instant::now());
+                                    } else if direction == ZmodemDirection::Download {
+                                        zmodem_download_oo_drain.start(std::time::Instant::now());
+                                    }
+                                }
+                                continue;
+                            }
 
-                        let data = zmodem_upload_drain.filter(data, std::time::Instant::now());
-                        if data.is_empty() {
-                            continue;
-                        }
-                        let data = zmodem_download_oo_drain
-                            .filter(data, std::time::Instant::now());
-                        if data.is_empty() {
-                            continue;
-                        }
+                            let data = zmodem_upload_drain.filter(data, std::time::Instant::now());
+                            if data.is_empty() {
+                                continue;
+                            }
+                            let data = zmodem_download_oo_drain
+                                .filter(data, std::time::Instant::now());
+                            if data.is_empty() {
+                                continue;
+                            }
 
-                        // ZMODEM: detect header in raw bytes before lossy UTF-8 conversion.
-                        // Detection must run in every phase so an early `rz` is not missed
-                        // while shell-integration output is still being suppressed.
-                        match zmodem_detector.feed(data) {
-                                ZmodemDetectResult::Detected { direction, passthrough, initial_bytes } => {
-                                    // Forward any pre-header bytes to the terminal.
-                                    if !passthrough.is_empty() {
+                            // ZMODEM: detect header in raw bytes before lossy UTF-8 conversion.
+                            // Detection must run in every phase so an early `rz` is not missed
+                            // while shell-integration output is still being suppressed.
+                            match zmodem_detector.feed(data) {
+                                    ZmodemDetectResult::Detected { direction, passthrough, initial_bytes } => {
+                                        // Forward any pre-header bytes to the terminal.
+                                        if !passthrough.is_empty() {
+                                            if let Some(ref recorder) = recording_mgr {
+                                                recorder.write_raw_output(&session_id, &passthrough);
+                                            }
+                                            let pre = output_decoder.decode(&passthrough);
+                                            if !pre.is_empty() {
+                                                output.push_owned(pre);
+                                            }
+                                        }
+                                        let prepared_upload = if direction == ZmodemDirection::Upload {
+                                            manager.take_pending_zmodem_upload(&session_id).await
+                                        } else {
+                                            None
+                                        };
+                                        let (transfer, bootstrap_actions) =
+                                            start_zmodem_transfer(direction, &initial_bytes, prepared_upload);
+                                        zmodem_transfer = Some(transfer);
+                                        handle_zmodem_actions(
+                                            &app,
+                                            &zmodem_event_name,
+                                            &mut channel,
+                                            bootstrap_actions,
+                                        )
+                                        .await;
+                                        let _ = app.emit(&zmodem_event_name, &ZmodemEvent::Detected { direction });
+                                        tracing::info!(
+                                            session_id = %session_id,
+                                            ?direction,
+                                            "ZMODEM transfer detected"
+                                        );
+                                        continue;
+                                    }
+                                    ZmodemDetectResult::NoMatch { passthrough } if passthrough.is_empty() => {
+                                        continue;
+                                    }
+                                    ZmodemDetectResult::NoMatch { passthrough } => {
                                         if let Some(ref recorder) = recording_mgr {
                                             recorder.write_raw_output(&session_id, &passthrough);
                                         }
-                                        let pre = output_decoder.decode(&passthrough);
-                                        if !pre.is_empty() {
-                                            output.push_owned(pre);
+                                        let text = output_decoder.decode(&passthrough);
+                                        let mut result = stripper.push(&text);
+
+                                        if capture_processor.has_active() {
+                                            result.visible = capture_processor.process(&result.visible);
                                         }
-                                    }
-                                    let prepared_upload = if direction == ZmodemDirection::Upload {
-                                        manager.take_pending_zmodem_upload(&session_id).await
-                                    } else {
-                                        None
-                                    };
-                                    let (transfer, bootstrap_actions) =
-                                        start_zmodem_transfer(direction, &initial_bytes, prepared_upload);
-                                    zmodem_transfer = Some(transfer);
-                                    handle_zmodem_actions(
-                                        &app,
-                                        &zmodem_event_name,
-                                        &mut channel,
-                                        bootstrap_actions,
-                                    )
-                                    .await;
-                                    let _ = app.emit(&zmodem_event_name, &ZmodemEvent::Detected { direction });
-                                    tracing::info!(
-                                        session_id = %session_id,
-                                        ?direction,
-                                        "ZMODEM transfer detected"
-                                    );
-                                    continue;
-                                }
-                                ZmodemDetectResult::NoMatch { passthrough } if passthrough.is_empty() => {
-                                    continue;
-                                }
-                                ZmodemDetectResult::NoMatch { passthrough } => {
-                                    if let Some(ref recorder) = recording_mgr {
-                                        recorder.write_raw_output(&session_id, &passthrough);
-                                    }
-                                    let text = output_decoder.decode(&passthrough);
-                                    let mut result = stripper.push(&text);
 
-                                    if capture_processor.has_active() {
-                                        result.visible = capture_processor.process(&result.visible);
+                                        handle_osc_result(
+                                            &app,
+                                            &output,
+                                            &cwd_event,
+                                            &cwd,
+                                            &recording_mgr,
+                                            &session_id,
+                                            &manager,
+                                            &mut channel,
+                                            &mut pending_script,
+                                            &mut inject_deadline,
+                                            &mut phase,
+                                            &result,
+                                            &mut suppressed_visible_fallback,
+                                            shell_kind,
+                                            &mut injection_sent_at,
+                                            &mut suppression_diagnostics,
+                                        ).await;
+                                        arm_post_login_timer(
+                                            &phase,
+                                            &pending_post_login,
+                                            &mut post_login_deadline,
+                                        );
+                                        continue;
                                     }
-
-                                    handle_osc_result(
-                                        &app,
-                                        &output,
-                                        &cwd_event,
-                                        &cwd,
-                                        &recording_mgr,
-                                        &session_id,
-                                        &manager,
-                                        &mut channel,
-                                        &mut pending_script,
-                                        &mut inject_deadline,
-                                        &mut phase,
-                                        &result,
-                                        &mut suppressed_visible_fallback,
-                                        shell_kind,
-                                        &mut injection_sent_at,
-                                        &mut suppression_diagnostics,
-                                    ).await;
-                                    arm_post_login_timer(
-                                        &phase,
-                                        &pending_post_login,
-                                        &mut post_login_deadline,
-                                    );
-                                    continue;
                                 }
+                        }
+                        Some(ChannelMsg::ExtendedData { ref data, .. }) => {
+                            if let Some(ref recorder) = recording_mgr {
+                                recorder.write_raw_output(&session_id, data);
                             }
-                    }
-                    Some(ChannelMsg::ExtendedData { ref data, .. }) => {
-                        if let Some(ref recorder) = recording_mgr {
-                            recorder.write_raw_output(&session_id, data);
+                            let text = output_decoder.decode(data);
+                            if let Some(ref recorder) = recording_mgr {
+                                recorder.write_output(&session_id, &text);
+                            }
+                            output.push_owned(text);
                         }
-                        let text = output_decoder.decode(data);
-                        if let Some(ref recorder) = recording_mgr {
-                            recorder.write_output(&session_id, &text);
+                        Some(ChannelMsg::ExitStatus { exit_status }) => {
+                            remote_exit_status = Some(exit_status);
+                            tracing::info!(
+                                session_id = %session_id,
+                                exit_status,
+                                "SSH remote process reported exit status"
+                            );
                         }
-                        output.push_owned(text);
+                        Some(ChannelMsg::ExitSignal {
+                            signal_name,
+                            core_dumped,
+                            error_message,
+                            lang_tag,
+                        }) => {
+                            remote_exit_signal = Some(format!("{signal_name:?}"));
+                            tracing::warn!(
+                                session_id = %session_id,
+                                signal = ?signal_name,
+                                core_dumped,
+                                error_message = %error_message,
+                                lang_tag = %lang_tag,
+                                "SSH remote process exited on signal"
+                            );
+                        }
+                        Some(ChannelMsg::Eof) => {
+                            tracing::info!(
+                                session_id = %session_id,
+                                "SSH channel received EOF from remote"
+                            );
+                            // 仅记录原因并继续读取：Dropbear 会在 EOF 之后才发送
+                            // exit-status / exit-signal，立刻 break 会丢掉退出状态。
+                            if channel_closing.is_none() {
+                                channel_closing = Some("remote-channel-eof");
+                            }
+                        }
+                        Some(ChannelMsg::Close) => {
+                            tracing::info!(
+                                session_id = %session_id,
+                                "SSH channel received close from remote"
+                            );
+                            // CHANNEL_CLOSE 之后队列中仍可能残留 exit-status，
+                            // 继续排空直到通道真正结束。
+                            if channel_closing.is_none() {
+                                channel_closing = Some("remote-channel-close");
+                            }
+                        }
+                        None => {
+                            tracing::info!(
+                                session_id = %session_id,
+                                "SSH channel stream ended"
+                            );
+                            // 消息已排空：若此前收到过 EOF/CLOSE，保留原始关闭原因；
+                            // 只有传输层真正断开（未收到任何关闭消息）才算 stream ended。
+                            break channel_closing.unwrap_or("channel-stream-ended");
+                        }
+                        _ => {}
                     }
-                    Some(ChannelMsg::ExitStatus { exit_status }) => {
-                        remote_exit_status = Some(exit_status);
+                }
+                _ = &mut initial_inject_deadline, if should_send_initial_injection(&phase, pending_script.is_some()) => {
+                    send_shell_integration_injection(
+                        &mut channel,
+                        &mut pending_script,
+                        &mut inject_deadline,
+                        &mut phase,
+                        &session_id,
+                        shell_kind,
+                        &mut injection_sent_at,
+                        &mut suppression_diagnostics,
+                    ).await;
+                    arm_post_login_timer(&phase, &pending_post_login, &mut post_login_deadline);
+                }
+                _ = async {
+                    if let Some(deadline) = post_login_deadline.as_mut() {
+                        deadline.as_mut().await;
+                    }
+                }, if post_login_deadline.is_some() => {
+                    post_login_deadline = None;
+                    if zmodem_transfer.is_some() {
+                        post_login_deadline = Some(Box::pin(tokio::time::sleep(
+                            Duration::from_millis(250),
+                        )));
+                        continue;
+                    }
+                    if let Some(pending) = pending_post_login.take() {
+                        let _ = channel.data(&pending.input[..]).await;
                         tracing::info!(
                             session_id = %session_id,
-                            exit_status,
-                            "SSH remote process reported exit status"
+                            delay_ms = pending.delay_ms,
+                            "Sent SSH post-login command"
+                        );
+                        arm_post_login_timer(
+                            &phase,
+                            &pending_startup_command,
+                            &mut post_login_deadline,
+                        );
+                        continue;
+                    }
+                    if let Some(pending) = pending_startup_command.take() {
+                        let _ = channel.data(&pending.input[..]).await;
+                        tracing::info!(
+                            session_id = %session_id,
+                            delay_ms = pending.delay_ms,
+                            "Sent SSH startup command"
                         );
                     }
-                    Some(ChannelMsg::ExitSignal {
-                        signal_name,
-                        core_dumped,
-                        error_message,
-                        lang_tag,
-                    }) => {
-                        remote_exit_signal = Some(format!("{signal_name:?}"));
+                }
+            }
+        };
+
+        // 仅传输层意外中断（既非用户主动关闭，也非远端 shell 正常退出）才重连。
+        let transport_lost = matches!(
+            close_reason,
+            "remote-channel-eof" | "remote-channel-close" | "channel-stream-ended"
+        ) && remote_exit_status.is_none()
+            && remote_exit_signal.is_none();
+        ssh_diag(
+            &app,
+            format!(
+                "close sid={session_id} reason={close_reason} exit_status={remote_exit_status:?} exit_signal={remote_exit_signal:?} transport_lost={transport_lost} reconnect_enabled={reconnect_enabled} attempts={reconnect_attempts}/{reconnect_max_attempts}"
+            ),
+        );
+        if !reconnect_enabled || !transport_lost {
+            break 'session;
+        }
+        let Some(config) = reconnect_config.as_ref() else {
+            break 'session;
+        };
+
+        // 连接足够稳定后归还重连配额，避免长连接被历史失败耗尽。
+        if attempt_started_at.elapsed() >= Duration::from_secs(RECONNECT_STABLE_SECS) {
+            reconnect_attempts = 0;
+        }
+
+        let mut reconnected = false;
+        let mut next_injection_script: Option<String> = None;
+        while reconnect_attempts < reconnect_max_attempts {
+            reconnect_attempts += 1;
+            ssh_diag(
+                &app,
+                format!(
+                    "reconnect-attempt sid={session_id} n={reconnect_attempts}/{reconnect_max_attempts} reason={close_reason}"
+                ),
+            );
+            tracing::warn!(
+                session_id = %session_id,
+                close_reason,
+                attempt = reconnect_attempts,
+                max_attempts = reconnect_max_attempts,
+                "SSH transport lost; attempting reconnect"
+            );
+            output.push_owned(format!(
+                "\r\n\x1b[33m[QuickTerm]\x1b[0m 连接中断，正在重连 ({}/{})...\r\n",
+                reconnect_attempts, reconnect_max_attempts
+            ));
+
+            let backoff = Duration::from_millis(
+                RECONNECT_BACKOFF_BASE_MS * u64::from(reconnect_attempts.min(6)),
+            );
+            if wait_reconnect_backoff(&mut cmd_rx, backoff).await {
+                tracing::info!(session_id = %session_id, "SSH reconnect cancelled by close request");
+                break;
+            }
+
+            let connection = loop {
+                match super::session::create_authenticated_connection_with_notifications(
+                    &app,
+                    config,
+                    None,
+                    None,
+                    true,
+                    diagnostics.clone(),
+                )
+                .await
+                {
+                    Err(error) if super::session::is_agent_auth_retry(&error) => continue,
+                    result => break result,
+                }
+            };
+            let new_connection = match connection {
+                Ok((handle, _x11_rx)) => handle,
+                Err(error) => {
+                    tracing::warn!(
+                        session_id = %session_id,
+                        attempt = reconnect_attempts,
+                        error = %error,
+                        "SSH reconnect attempt failed"
+                    );
+                    ssh_diag(
+                        &app,
+                        format!(
+                            "reconnect-connect-failed sid={session_id} n={reconnect_attempts} error={error}"
+                        ),
+                    );
+                    continue;
+                }
+            };
+
+            if config.x11_forwarding {
+                tracing::warn!(
+                    session_id = %session_id,
+                    "X11 forwarding is not re-established after reconnect"
+                );
+            }
+
+            let new_capabilities = super::session::resolve_runtime_capabilities(config);
+            let new_cwd_follow_mode = effective_cwd_follow_mode_for_runtime(
+                &config.sftp,
+                &config.ssh_profile,
+                &config.runtime_mode,
+            );
+            let new_forwarding_enabled = super::session::should_attach_agent_forwarding(
+                true,
+                super::session::effective_forwarding_config(config).enabled,
+            );
+
+            let new_handle_mtx = new_connection.target_handle();
+            let mut new_handle = new_handle_mtx.lock().await;
+            let shell = open_shell_channel(
+                &mut new_handle,
+                &session_id,
+                x11_fake_cookie_hex.as_deref(),
+                new_forwarding_enabled,
+                config.terminal_type.as_str(),
+                new_capabilities.remote_file_browser_enabled,
+                new_capabilities.network_device_profile,
+                new_cwd_follow_mode,
+                config.sftp.shell_detection_timeout_ms,
+                diagnostics.clone(),
+            )
+            .await;
+            drop(new_handle);
+
+            let (new_channel, new_injection_script, new_ready_marker, new_shell_kind, _notice) =
+                match shell {
+                    Ok(parts) => parts,
+                    Err(error) => {
                         tracing::warn!(
                             session_id = %session_id,
-                            signal = ?signal_name,
-                            core_dumped,
-                            error_message = %error_message,
-                            lang_tag = %lang_tag,
-                            "SSH remote process exited on signal"
+                            attempt = reconnect_attempts,
+                            error = %error,
+                            "SSH reconnect failed to open a shell channel"
                         );
-                    }
-                    Some(ChannelMsg::Eof) => {
-                        tracing::info!(
-                            session_id = %session_id,
-                            "SSH channel received EOF from remote"
+                        ssh_diag(
+                            &app,
+                            format!(
+                                "reconnect-shell-failed sid={session_id} n={reconnect_attempts} error={error}"
+                            ),
                         );
-                        break "remote-channel-eof";
+                        continue;
                     }
-                    Some(ChannelMsg::Close) => {
-                        tracing::info!(
-                            session_id = %session_id,
-                            "SSH channel received close from remote"
-                        );
-                        break "remote-channel-close";
-                    }
-                    None => {
-                        tracing::info!(
-                            session_id = %session_id,
-                            "SSH channel stream ended"
-                        );
-                        break "channel-stream-ended";
-                    }
-                    _ => {}
+                };
+
+            channel = new_channel;
+            ready_marker = new_ready_marker;
+            stripper = OscStripper::new(&ready_marker);
+            shell_kind = new_shell_kind;
+            next_injection_script = new_injection_script;
+
+            // SFTP / exec 等复用同一会话句柄，必须指向新连接。
+            {
+                let mut sessions = manager.sessions.lock().await;
+                if let Some(entry) = sessions.get_mut(&session_id) {
+                    let handle: Arc<dyn std::any::Any + Send + Sync> = new_connection.clone();
+                    entry.ssh_handle = Some(handle);
                 }
             }
-            _ = &mut initial_inject_deadline, if should_send_initial_injection(&phase, pending_script.is_some()) => {
-                send_shell_integration_injection(
-                    &mut channel,
-                    &mut pending_script,
-                    &mut inject_deadline,
-                    &mut phase,
-                    &session_id,
-                    shell_kind,
-                    &mut injection_sent_at,
-                    &mut suppression_diagnostics,
-                ).await;
-                arm_post_login_timer(&phase, &pending_post_login, &mut post_login_deadline);
-            }
-            _ = async {
-                if let Some(deadline) = post_login_deadline.as_mut() {
-                    deadline.as_mut().await;
-                }
-            }, if post_login_deadline.is_some() => {
-                post_login_deadline = None;
-                if zmodem_transfer.is_some() {
-                    post_login_deadline = Some(Box::pin(tokio::time::sleep(
-                        Duration::from_millis(250),
-                    )));
-                    continue;
-                }
-                if let Some(pending) = pending_post_login.take() {
-                    let _ = channel.data(&pending.input[..]).await;
-                    tracing::info!(
-                        session_id = %session_id,
-                        delay_ms = pending.delay_ms,
-                        "Sent SSH post-login command"
-                    );
-                    arm_post_login_timer(
-                        &phase,
-                        &pending_startup_command,
-                        &mut post_login_deadline,
-                    );
-                    continue;
-                }
-                if let Some(pending) = pending_startup_command.take() {
-                    let _ = channel.data(&pending.input[..]).await;
-                    tracing::info!(
-                        session_id = %session_id,
-                        delay_ms = pending.delay_ms,
-                        "Sent SSH startup command"
-                    );
-                }
-            }
+
+            tracing::info!(
+                session_id = %session_id,
+                attempt = reconnect_attempts,
+                "SSH session reconnected"
+            );
+            ssh_diag(
+                &app,
+                format!("reconnect-ok sid={session_id} n={reconnect_attempts}"),
+            );
+            output.push_owned("\r\n\x1b[32m[QuickTerm]\x1b[0m 重连成功\r\n".to_string());
+            reconnected = true;
+            break;
         }
-    };
+
+        if !reconnected {
+            break 'session;
+        }
+
+        // 新连接是一个全新的远端 shell，重置上一连接遗留的会话状态。
+        output_decoder = TerminalOutputDecoder::new(&encoding);
+        capture_processor = OutputCaptureProcessor::new();
+        suppressed_visible_fallback.clear();
+        injection_sent_at = None;
+        suppression_diagnostics.reset();
+        initial_remote_data_logged = false;
+        post_login_deadline = None;
+        remote_exit_status = None;
+        remote_exit_signal = None;
+        output_paused = false;
+        if zmodem_transfer.take().is_some() {
+            // 传输过程中的连接中断无法续传，通知前端结束进度界面。
+            let _ = app.emit(
+                &zmodem_event_name,
+                &ZmodemEvent::Failed {
+                    reason: "connection lost".to_string(),
+                },
+            );
+        }
+        zmodem_detector.reset();
+        zmodem_upload_drain = ZmodemUploadDrain::new();
+        zmodem_download_oo_drain = ZmodemDownloadOoDrain::new();
+        pending_script = next_injection_script;
+        phase = if pending_script.is_some() {
+            IoPhase::WaitInitial
+        } else {
+            IoPhase::Normal
+        };
+        let (new_post_login, new_startup_command) = build_pending_commands(
+            post_login_backup.clone(),
+            startup_command_backup.clone(),
+            reconnect_tmux_input.clone(),
+        );
+        pending_post_login = new_post_login;
+        pending_startup_command = new_startup_command;
+        arm_post_login_timer(&phase, &pending_post_login, &mut post_login_deadline);
+    }
+
+    ssh_diag(
+        &app,
+        format!(
+            "session-end sid={session_id} reason={close_reason} exit_status={remote_exit_status:?} exit_signal={remote_exit_signal:?}"
+        ),
+    );
 
     output.close();
 
@@ -1720,15 +2099,21 @@ mod tests {
         INITIAL_INJECT_DELAY_MS, INJECT_TIMEOUT_SECS, InjectionEvent, InjectionTimeoutEvent,
         InjectionTimeoutSource, IoPhase, PendingStartupCommand,
         SUPPRESSED_VISIBLE_FALLBACK_MAX_BYTES, SUPPRESSION_DIAGNOSTIC_INITIAL_MS,
-        SUPPRESSION_DIAGNOSTIC_INTERVAL_MS, SuppressionDiagnostics,
-        append_suppressed_visible_and_take_passthrough, build_post_login_command_input,
-        build_startup_command_input, cancel_pending_injection_for_input, discard_suppressed_output,
+        SUPPRESSION_DIAGNOSTIC_INTERVAL_MS, SuppressionDiagnostics, TMUX_ATTACH_DELAY_MS,
+        append_suppressed_visible_and_take_passthrough, build_pending_commands,
+        build_post_login_command_input, build_startup_command_input, build_tmux_attach_input,
+        cancel_pending_injection_for_input, discard_suppressed_output,
         fallback_shell_integration_timeout, handle_injection_result, handle_injection_timeout,
         injection_has_timed_out_at, on_initial_injection_sent, open_shell_channel,
-        should_send_initial_injection,
+        sanitize_tmux_session_name, should_send_initial_injection,
     };
     use crate::config::SftpCwdFollowMode;
+    use crate::config::{
+        SftpSettings, SshAgentEndpoint, SshAgentForwardingConfig, SshProfile, SshRuntimeMode,
+        SshTerminalType,
+    };
     use crate::core::InputOrigin;
+    use crate::core::ssh::client::{SshAuth, SshConfig, SshStartupCommand};
     use crate::core::ssh::osc::{OscResult, OscStripper, build_ready_marker};
     use russh::{Channel, ChannelId, Disconnect, client, server};
     use std::pin::Pin;
@@ -2508,5 +2893,106 @@ mod tests {
         assert!(pending_script.is_none());
         assert!(post_login_deadline.is_some());
         post_login_deadline.as_mut().unwrap().as_mut().await;
+    }
+
+    fn base_ssh_config() -> SshConfig {
+        SshConfig {
+            connection_id: None,
+            owner_window_label: None,
+            name: "test".to_string(),
+            host: "example.com".to_string(),
+            port: 22,
+            username: "root".to_string(),
+            auth: SshAuth::None,
+            backspace_mode: "del".to_string(),
+            x11_forwarding: false,
+            x11_display: String::new(),
+            auth_agent_endpoint: Some(SshAgentEndpoint::Auto),
+            agent_forwarding_config: SshAgentForwardingConfig::default(),
+            proxy: None,
+            proxy_jump: None,
+            post_login: None,
+            ssh_algorithms: None,
+            ssh_profile: SshProfile::Standard,
+            runtime_mode: SshRuntimeMode::Standard,
+            terminal_type: SshTerminalType::default(),
+            sftp: SftpSettings::default(),
+            encoding: "UTF-8".to_string(),
+            dynamic_tab_title: false,
+            reconnect_enabled: true,
+            reconnect_max_attempts: 5,
+            reconnect_tmux: false,
+            reconnect_tmux_session: None,
+        }
+    }
+
+    #[test]
+    fn tmux_attach_input_is_absent_unless_enabled() {
+        let config = base_ssh_config();
+
+        assert!(build_tmux_attach_input(&config).is_none());
+    }
+
+    #[test]
+    fn tmux_attach_input_uses_the_trimmed_configured_session_name() {
+        let mut config = base_ssh_config();
+        config.reconnect_tmux = true;
+        config.reconnect_tmux_session = Some("  work  ".to_string());
+
+        let input = build_tmux_attach_input(&config).expect("tmux attach input");
+        let command = String::from_utf8(input).expect("utf8 command");
+
+        assert!(command.contains("tmux new-session -A -s work"));
+        assert!(command.ends_with('\r'));
+    }
+
+    #[test]
+    fn tmux_attach_input_falls_back_to_a_sanitized_connection_name() {
+        let mut config = base_ssh_config();
+        config.reconnect_tmux = true;
+        config.name = "prod db/1".to_string();
+
+        let input = build_tmux_attach_input(&config).expect("tmux attach input");
+        let command = String::from_utf8(input).expect("utf8 command");
+
+        assert!(command.contains("-s prod_db_1"));
+        // tmux 会改写空格等字符，必须预先生成同样的名字，否则重连找不到原会话。
+        assert_eq!(sanitize_tmux_session_name("prod db/1"), "prod_db_1");
+        assert_eq!(sanitize_tmux_session_name("   "), "");
+    }
+
+    #[test]
+    fn tmux_attach_replaces_the_one_shot_startup_command() {
+        let (post_login, startup) = build_pending_commands(
+            None,
+            Some(SshStartupCommand {
+                command: "uptime".to_string(),
+                delay_ms: 10,
+            }),
+            Some(b"tmux attach\r".to_vec()),
+        );
+
+        let post_login = post_login.expect("tmux attach queued");
+        assert_eq!(post_login.input, b"tmux attach\r");
+        assert_eq!(post_login.delay_ms, TMUX_ATTACH_DELAY_MS);
+        assert!(startup.is_none());
+    }
+
+    #[test]
+    fn startup_command_promotes_to_post_login_when_none_is_configured() {
+        let (post_login, startup) = build_pending_commands(
+            None,
+            Some(SshStartupCommand {
+                command: "uptime".to_string(),
+                delay_ms: 10,
+            }),
+            None,
+        );
+
+        assert_eq!(
+            post_login.expect("startup command promoted").input,
+            b"uptime\r"
+        );
+        assert!(startup.is_none());
     }
 }

@@ -1,4 +1,11 @@
-pub fn docker_overview_script(docker: &str) -> String {
+/// 容器列表 + docker/compose 版本（监控栏轮询与 Docker 面板共用）。
+///
+/// `with_size` 为 false 时不下发 `--size`：该选项要求 docker 为每个容器统计可写层
+/// 占用，是整条脚本里最贵的一步（路由器等弱机上常需数秒，正是拖慢轮询的主因）。
+/// 监控栏只用到「运行/总数」和版本号，不需要尺寸，因此轮询走轻量版；
+/// 只有 Docker 面板打开时才取完整数据。
+pub fn docker_overview_script(docker: &str, with_size: bool) -> String {
+    let size_col = if with_size { "\t{{.Size}}" } else { "" };
     format!(
         r#"sh -c '
 info_error=$({docker} info 2>&1 >/dev/null)

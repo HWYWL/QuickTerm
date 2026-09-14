@@ -6,6 +6,7 @@ use super::client::{
     connect_via_stream, connect_with_proxy,
 };
 use super::io::{open_shell_channel, ssh_io_loop};
+use crate::bridge::{AppHandle, Manager};
 use crate::config::{
     AiExecutionProfile, SshAgentForwardingConfig, SshAgentForwardingPolicy, SshProfile,
     SshRuntimeMode, effective_cwd_follow_mode_for_runtime,
@@ -20,7 +21,6 @@ use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
-use crate::bridge::{AppHandle, Manager};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{mpsc, oneshot};
 
@@ -43,7 +43,7 @@ async fn create_authenticated_connection(
     .await
 }
 
-async fn create_authenticated_connection_with_notifications(
+pub(super) async fn create_authenticated_connection_with_notifications(
     app: &AppHandle,
     config: &SshConfig,
     disconnect_tx: Option<mpsc::UnboundedSender<String>>,
@@ -224,7 +224,10 @@ fn connect_authenticated_chain_boxed<'a>(
     })
 }
 
-fn should_attach_agent_forwarding(global_enabled: bool, connection_enabled: bool) -> bool {
+pub(super) fn should_attach_agent_forwarding(
+    global_enabled: bool,
+    connection_enabled: bool,
+) -> bool {
     global_enabled && connection_enabled
 }
 
@@ -251,11 +254,11 @@ fn is_raw_agent_forwarding_config(config: &SshAgentForwardingConfig) -> bool {
         && matches!(&config.policy, SshAgentForwardingPolicy::All)
 }
 
-fn effective_forwarding_config(config: &SshConfig) -> SshAgentForwardingConfig {
+pub(super) fn effective_forwarding_config(config: &SshConfig) -> SshAgentForwardingConfig {
     config.agent_forwarding_config.clone()
 }
 
-fn is_agent_auth_retry(error: &AppError) -> bool {
+pub(super) fn is_agent_auth_retry(error: &AppError) -> bool {
     matches!(error, AppError::Auth(message) if message == SSH_AGENT_AUTH_RETRY)
 }
 
@@ -342,13 +345,13 @@ pub(crate) async fn open_ssh_direct_tcpip_stream(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct SshRuntimeCapabilities {
-    remote_file_browser_enabled: bool,
-    remote_stats_enabled: bool,
-    network_device_profile: bool,
+pub(super) struct SshRuntimeCapabilities {
+    pub(super) remote_file_browser_enabled: bool,
+    pub(super) remote_stats_enabled: bool,
+    pub(super) network_device_profile: bool,
 }
 
-fn resolve_runtime_capabilities(config: &SshConfig) -> SshRuntimeCapabilities {
+pub(super) fn resolve_runtime_capabilities(config: &SshConfig) -> SshRuntimeCapabilities {
     let network_device_profile = config.ssh_profile == SshProfile::NetworkDevice;
     let terminal_only = config.runtime_mode == SshRuntimeMode::Terminal;
     SshRuntimeCapabilities {
@@ -563,6 +566,7 @@ async fn create_ssh_session_inner(
     drop(handle);
     let injection_active = injection_script.is_some();
 
+    let x11_fake_cookie_hex = x11_config.as_ref().map(|cfg| cfg.fake_cookie_hex.clone());
     if let (Some(rx), Some(x11_config)) = (x11_rx, x11_config) {
         super::x11_forwarding::spawn_x11_forwarder(app.clone(), session_id.clone(), rx, x11_config);
     }
@@ -644,6 +648,8 @@ async fn create_ssh_session_inner(
             initial_notice,
             encoding,
             Some(diagnostics),
+            Some(config),
+            x11_fake_cookie_hex,
         )
         .await;
     });
@@ -833,6 +839,9 @@ pub async fn create_multiplexed_ssh_session(
             initial_notice,
             encoding,
             Some(diagnostics),
+            // 多路复用会话复用来源连接，无法独立重连。
+            None,
+            None,
         )
         .await;
     });
@@ -924,6 +933,10 @@ mod tests {
             sftp: SftpSettings::default(),
             encoding: "UTF-8".to_string(),
             dynamic_tab_title: false,
+            reconnect_enabled: true,
+            reconnect_max_attempts: 5,
+            reconnect_tmux: false,
+            reconnect_tmux_session: None,
         }
     }
 

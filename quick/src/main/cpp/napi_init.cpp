@@ -94,6 +94,11 @@ extern "C" {
     int32_t quick_sftp_list(const char* session_id, const char* path);
     int32_t quick_sftp_read_text(const char* session_id, const char* path);
     int32_t quick_sftp_write_text(const char* session_id, const char* path, const char* content);
+    // expected_mtime / expected_size < 0 表示不校验；expected_hash 为空串表示不校验；
+    // force = 0 时远端被改动则返回 status=conflict
+    int32_t quick_sftp_write_text_checked(const char* session_id, const char* path, const char* content,
+                                          int64_t expected_mtime, int64_t expected_size,
+                                          const char* expected_hash, int32_t force);
     int32_t quick_sftp_mkdir(const char* session_id, const char* path);
     int32_t quick_sftp_rm(const char* session_id, const char* path);
     int32_t quick_sftp_rename(const char* session_id, const char* from, const char* to);
@@ -120,7 +125,8 @@ extern "C" {
     // quick-docker-res / quick-docker-inspect 事件返回）
     int32_t quick_gpu_query(const char* session_id);
     int32_t quick_npu_query(const char* session_id);
-    int32_t quick_docker_query(const char* session_id);
+    int32_t quick_docker_query(const char* session_id, int32_t with_size);
+    int32_t quick_accel_query(const char* session_id, int32_t with_size);
     int32_t quick_docker_resources_query(const char* session_id);
     int32_t quick_docker_inspect_query(const char* session_id, const char* container_id);
 }
@@ -500,6 +506,34 @@ static napi_value QuickSftpWriteText(napi_env env, napi_callback_info info) {
     return QuickMakeInt(env, quick_sftp_write_text(sid.c_str(), path.c_str(), content.c_str()));
 }
 
+// ArkTS: quickSftpWriteTextChecked(sessionId, path, content, expectedMtime, expectedSize, expectedHash, force): number
+// expectedMtime / expectedSize 传 -1 表示不校验，expectedHash 传空串表示不校验；
+// force 传 0 时若远端文件已被改动，后端返回 status=conflict 而不覆盖文件。
+static napi_value QuickSftpWriteTextChecked(napi_env env, napi_callback_info info) {
+    size_t argc = 7;
+    napi_value args[7] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    std::string path = QuickGetStr(env, args[1]);
+    std::string content = QuickGetStr(env, args[2]);
+    int64_t expected_mtime = -1;
+    int64_t expected_size = -1;
+    if (argc > 3 && args[3] != nullptr) {
+        napi_get_value_int64(env, args[3], &expected_mtime);
+    }
+    if (argc > 4 && args[4] != nullptr) {
+        napi_get_value_int64(env, args[4], &expected_size);
+    }
+    std::string expected_hash = (argc > 5 && args[5] != nullptr) ? QuickGetStr(env, args[5]) : std::string();
+    int32_t force = 1;
+    if (argc > 6 && args[6] != nullptr) {
+        napi_get_value_int32(env, args[6], &force);
+    }
+    return QuickMakeInt(env, quick_sftp_write_text_checked(sid.c_str(), path.c_str(), content.c_str(),
+                                                           expected_mtime, expected_size,
+                                                           expected_hash.c_str(), force));
+}
+
 // ArkTS: quickSftpMkdir(sessionId, path): number
 static napi_value QuickSftpMkdir(napi_env env, napi_callback_info info) {
     size_t argc = 2;
@@ -698,9 +732,29 @@ static napi_value QuickNpuQuery(napi_env env, napi_callback_info info) {
     return QuickSessionQueryOneArg(env, info, quick_npu_query);
 }
 
-// ArkTS: quickDockerQuery(sessionId): number —— 触发一轮容器列表采集
+// ArkTS: quickDockerQuery(sessionId, withSize): number —— 触发一轮容器列表采集
+// withSize=false 走轻量采集（不带 --size，供监控栏轮询）；true 取完整数据（Docker 面板）
 static napi_value QuickDockerQuery(napi_env env, napi_callback_info info) {
-    return QuickSessionQueryOneArg(env, info, quick_docker_query);
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    bool with_size = false;
+    napi_get_value_bool(env, args[1], &with_size);
+    return QuickMakeInt(env, quick_docker_query(sid.c_str(), with_size ? 1 : 0));
+}
+
+// ArkTS: quickAccelQuery(sessionId, withSize): number —— 触发一轮 GPU+NPU+容器合并采集
+// 三者共用一条 SSH 通道：dropbear ≤2024.85 在通道开/关交替频繁时断言失败并 abort，
+// 合并后由三次通道开关降为一次，可避免服务端进程崩溃导致断连
+static napi_value QuickAccelQuery(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    bool with_size = false;
+    napi_get_value_bool(env, args[1], &with_size);
+    return QuickMakeInt(env, quick_accel_query(sid.c_str(), with_size ? 1 : 0));
 }
 
 // ArkTS: quickDockerResourcesQuery(sessionId): number —— 镜像/卷/网络/Compose 采集
@@ -1393,6 +1447,7 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickSftpList", nullptr, QuickSftpList, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpReadText", nullptr, QuickSftpReadText, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpWriteText", nullptr, QuickSftpWriteText, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickSftpWriteTextChecked", nullptr, QuickSftpWriteTextChecked, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpMkdir", nullptr, QuickSftpMkdir, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpRm", nullptr, QuickSftpRm, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpRename", nullptr, QuickSftpRename, nullptr, nullptr, nullptr, napi_default, nullptr },
@@ -1413,6 +1468,7 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickGpuQuery", nullptr, QuickGpuQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickNpuQuery", nullptr, QuickNpuQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickDockerQuery", nullptr, QuickDockerQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickAccelQuery", nullptr, QuickAccelQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickDockerResourcesQuery", nullptr, QuickDockerResourcesQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickDockerInspectQuery", nullptr, QuickDockerInspectQuery, nullptr, nullptr, nullptr, napi_default, nullptr }
     };

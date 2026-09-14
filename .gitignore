@@ -28,3 +28,4 @@ ta.json
 ui_dump.json
 /ui_*.png
 *.jpeg
+/.devlogs/

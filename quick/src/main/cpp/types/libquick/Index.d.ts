@@ -79,6 +79,10 @@ export const quickSftpHome: (sessionId: string) => number;
 export const quickSftpList: (sessionId: string, path: string) => number;
 export const quickSftpReadText: (sessionId: string, path: string) => number;
 export const quickSftpWriteText: (sessionId: string, path: string, content: string) => number;
+// 带冲突检测的文本写入：expectedMtime / expectedSize 传 -1 表示不校验，expectedHash 传空串表示不校验；
+// force 传 0 时若远端已被改动，后端返回 status=conflict 而不覆盖。参数可省略（等价于强制覆盖）。
+export const quickSftpWriteTextChecked: (sessionId: string, path: string, content: string,
+  expectedMtime?: number, expectedSize?: number, expectedHash?: string, force?: number) => number;
 export const quickSftpMkdir: (sessionId: string, path: string) => number;
 export const quickSftpRm: (sessionId: string, path: string) => number;
 export const quickSftpRename: (sessionId: string, from: string, to: string) => number;
@@ -118,7 +122,12 @@ export const quickProcQuery: (sessionId: string) => number;
 // quick-docker-inspect → { session_id, container_id, ok, data: DockerContainerDetails }
 export const quickGpuQuery: (sessionId: string) => number;
 export const quickNpuQuery: (sessionId: string) => number;
-export const quickDockerQuery: (sessionId: string) => number;
+// withSize=false 走轻量采集（不带 --size，供监控栏轮询）；true 取完整数据（Docker 面板）
+export const quickDockerQuery: (sessionId: string, withSize: boolean) => number;
+// GPU / NPU / 容器合并为一条 SSH 通道采集（结果仍分 quick-gpu / quick-npu / quick-docker
+// 三个事件回传）。dropbear ≤2024.85 在通道开/关交替频繁时会断言失败并 abort，
+// 合并后由三次通道开关降为一次。
+export const quickAccelQuery: (sessionId: string, withSize: boolean) => number;
 export const quickDockerResourcesQuery: (sessionId: string) => number;
 export const quickDockerInspectQuery: (sessionId: string, containerId: string) => number;
 

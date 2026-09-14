@@ -1,5 +1,6 @@
 use super::agent::{DynamicAgentClient, connect_agent_client};
 use super::client::{SshAuth, SshConfig, SshHandler, SshPostLoginConfig};
+use crate::bridge::{AppHandle, Emitter, Manager};
 use crate::error::{AppError, AppResult};
 use crate::observability::{self, StructuredLog, StructuredLogLevel};
 use russh::client::{self, KeyboardInteractiveAuthResponse};
@@ -11,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
-use crate::bridge::{AppHandle, Emitter, Manager};
 use tokio::sync::{Mutex, oneshot};
 use tokio::time::{Duration, timeout};
 
@@ -502,6 +502,12 @@ fn resolve_saved_ssh_config(
                 ..
             }
         ),
+        // 断线重连沿用默认策略：传输意外中断时最多重试 5 次，不自动附着 tmux。
+        // 移动端会通过 FFI 直接传入 SshConfig，可覆盖这些字段。
+        reconnect_enabled: true,
+        reconnect_max_attempts: 5,
+        reconnect_tmux: false,
+        reconnect_tmux_session: None,
     })
 }
 

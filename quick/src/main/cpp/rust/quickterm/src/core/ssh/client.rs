@@ -1,5 +1,6 @@
 use super::agent::connect_agent_stream;
 use super::agent_broker::{AgentBrokerFactory, try_acquire_agent_channel_permit};
+use crate::bridge::{AppHandle, Emitter, Manager};
 use crate::config::{
     SftpSettings, SshAgentEndpoint, SshAgentForwardingConfig, SshAlgorithmMode,
     SshAlgorithmPreferences, SshProfile, SshRuntimeMode, SshTerminalType,
@@ -16,7 +17,6 @@ use std::fmt;
 use std::process::Stdio;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex as StdMutex};
-use crate::bridge::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 
@@ -64,10 +64,30 @@ pub struct SshConfig {
     /// Allow sanitized remote OSC 0/2 titles to decorate this saved SSH tab.
     #[serde(default)]
     pub dynamic_tab_title: bool,
+    /// Automatically reconnect when the SSH transport drops unexpectedly.
+    #[serde(default = "default_reconnect_enabled")]
+    pub reconnect_enabled: bool,
+    /// Maximum consecutive reconnect attempts before giving up.
+    #[serde(default = "default_reconnect_max_attempts")]
+    pub reconnect_max_attempts: u32,
+    /// After connecting, attach to a persistent tmux session on the remote host.
+    #[serde(default)]
+    pub reconnect_tmux: bool,
+    /// tmux session name used by `reconnect_tmux` (defaults to the connection name).
+    #[serde(default)]
+    pub reconnect_tmux_session: Option<String>,
 }
 
 fn default_encoding() -> String {
     "UTF-8".to_string()
+}
+
+fn default_reconnect_enabled() -> bool {
+    true
+}
+
+fn default_reconnect_max_attempts() -> u32 {
+    5
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -148,6 +168,10 @@ pub struct RemoteForwardOpen {
 
 const DEFAULT_SFTP_CHANNEL_LIMIT: usize = 6;
 
+/// 远端命令通道的并发上限。探测通道彼此独立，但部分服务端（dropbear）在并发
+/// 开/关通道时会崩溃并直接断开连接，故取 1 强制串行。
+const DEFAULT_REMOTE_EXEC_CHANNEL_LIMIT: usize = 1;
+
 #[derive(Clone)]
 pub(crate) struct SftpChannelLimiter {
     semaphore: Arc<Semaphore>,
@@ -178,6 +202,17 @@ pub struct SshConnectionHandles {
     target: SshRawHandle,
     jumps: Vec<SshRawHandle>,
     sftp_channel_limiter: SftpChannelLimiter,
+    /// 远端命令通道（监控/采集探测）的串行闸门：同一连接同一时刻只允许一条。
+    ///
+    /// 部分服务端实现（典型如 dropbear，OpenWrt 路由器默认）在「多通道并发开/关」
+    /// 时存在缺陷：若通道在服务端尚未处理其 exec 请求前就被关闭，会命中
+    /// check_close() 的断言路径，导致该连接的服务端进程崩溃。进程死亡时套接字被
+    /// 内核直接关闭，客户端只能读到裸 FIN（表现为 `UnexpectedEof / early eof`），
+    /// 连接随即断开并触发重连。
+    ///
+    /// 探测通道彼此独立，串行化只是让慢机上的探测排队，却能消除并发窗口，
+    /// 因此这里限制为 1。
+    remote_exec_channel_limiter: SftpChannelLimiter,
 }
 
 impl SshConnectionHandles {
@@ -186,6 +221,9 @@ impl SshConnectionHandles {
             target,
             jumps,
             sftp_channel_limiter: SftpChannelLimiter::new(DEFAULT_SFTP_CHANNEL_LIMIT),
+            remote_exec_channel_limiter: SftpChannelLimiter::new(
+                DEFAULT_REMOTE_EXEC_CHANNEL_LIMIT,
+            ),
         }
     }
 
@@ -195,6 +233,13 @@ impl SshConnectionHandles {
 
     pub(crate) async fn acquire_sftp_channel_permit(&self) -> AppResult<OwnedSemaphorePermit> {
         self.sftp_channel_limiter.acquire().await
+    }
+
+    /// 取得一条远端命令通道的使用权，需持有到该通道生命周期结束。
+    pub(crate) async fn acquire_remote_exec_channel_permit(
+        &self,
+    ) -> AppResult<OwnedSemaphorePermit> {
+        self.remote_exec_channel_limiter.acquire().await
     }
 
     #[allow(dead_code)]
@@ -913,6 +958,19 @@ impl client::Handler for SshHandler {
                     .as_ref()
                     .map(SshDiagnosticContext::snapshot)
                     .unwrap_or((None, SshDiagnosticStage::Authenticating));
+                super::io::ssh_diag(
+                    &self.app,
+                    format!(
+                        "transport-disconnect-by-server host={} port={} session_id={} stage={} reason_code={:?} message={} lang_tag={}",
+                        self.host,
+                        self.port,
+                        session_id.as_deref().unwrap_or(""),
+                        stage,
+                        info.reason_code,
+                        info.message,
+                        info.lang_tag
+                    ),
+                );
                 tracing::warn!(
                     host = %self.host,
                     port = self.port,
@@ -934,6 +992,17 @@ impl client::Handler for SshHandler {
                     .as_ref()
                     .map(SshDiagnosticContext::snapshot)
                     .unwrap_or((None, SshDiagnosticStage::Authenticating));
+                super::io::ssh_diag(
+                    &self.app,
+                    format!(
+                        "transport-disconnect-error host={} port={} session_id={} stage={} error={:?}",
+                        self.host,
+                        self.port,
+                        session_id.as_deref().unwrap_or(""),
+                        stage,
+                        error
+                    ),
+                );
                 tracing::error!(
                     host = %self.host,
                     port = self.port,
@@ -1087,6 +1156,18 @@ pub(super) fn build_client_config(
             keep_alive_interval = interval,
             keepalive_max = client_cfg.keepalive_max,
             "Configured SSH keepalive"
+        );
+        super::io::ssh_diag(
+            app,
+            format!(
+                "client-config host={} port={} keepalive_mode={} keepalive_interval={} keepalive_max={} inactivity_timeout={:?}",
+                config.host,
+                config.port,
+                mode,
+                interval,
+                client_cfg.keepalive_max,
+                client_cfg.inactivity_timeout
+            ),
         );
     }
 

@@ -21,7 +21,8 @@ pub fn parse_docker_overview_output(output: &str) -> RemoteDockerOverview {
             "COMPOSE_AVAILABLE" if cols.len() >= 2 => {
                 overview.compose_available = cols[1] == "1";
             }
-            "CONTAINER" if cols.len() >= 9 => overview.containers.push(DockerContainer {
+            // 轻量采集不带 --size，Size 列会整体缺失，此处按空串处理（UI 侧空串不渲染）
+            "CONTAINER" if cols.len() >= 8 => overview.containers.push(DockerContainer {
                 id: cols[1].to_string(),
                 name: cols[2].to_string(),
                 image: cols[3].to_string(),
@@ -29,7 +30,7 @@ pub fn parse_docker_overview_output(output: &str) -> RemoteDockerOverview {
                 state: cols[5].to_string(),
                 ports: cols[6].to_string(),
                 created_at: cols[7].to_string(),
-                size: cols[8].to_string(),
+                size: cols.get(8).map(|size| size.to_string()).unwrap_or_default(),
                 stats: None,
             }),
             _ => {}

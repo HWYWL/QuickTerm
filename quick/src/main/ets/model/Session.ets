@@ -38,6 +38,10 @@ export class Session {
   jumpSessionId: string = '';             // 跳板机：另一会话 id，'' = 直接连接
   disableShellIntegration: boolean = false;
   tunnels: TunnelRule[] = [];
+  sshReconnect: boolean = true;           // 断线自动重连（仅传输意外中断时触发）
+  sshReconnectMaxAttempts: number = 5;    // 最大连续重连次数
+  sshTmuxAttach: boolean = false;         // 连接后自动附着远端 tmux 会话
+  sshTmuxSession: string = '';            // tmux 会话名，'' = 使用会话名称
 
   // ── 串口设置（proto === 'serial'）──────────────────────────────────
   portPath: string = '';        // 设备节点，如 /dev/ttyS0、/dev/ttyUSB0
@@ -88,6 +92,10 @@ export class Session {
     s.proxyAddr = this.proxyAddr;
     s.jumpSessionId = this.jumpSessionId;
     s.disableShellIntegration = this.disableShellIntegration;
+    s.sshReconnect = this.sshReconnect;
+    s.sshReconnectMaxAttempts = this.sshReconnectMaxAttempts;
+    s.sshTmuxAttach = this.sshTmuxAttach;
+    s.sshTmuxSession = this.sshTmuxSession;
     s.tunnels = this.tunnels.map((t: TunnelRule): TunnelRule => {
       return { kind: t.kind, name: t.name, localHost: t.localHost,
         listenPort: t.listenPort, targetHost: t.targetHost, targetPort: t.targetPort };
@@ -154,6 +162,10 @@ export class Session {
     s.proxyAddr = (o['proxyAddr'] as string) ?? '';
     s.jumpSessionId = (o['jumpSessionId'] as string) ?? '';
     s.disableShellIntegration = (o['disableShellIntegration'] as boolean) ?? false;
+    s.sshReconnect = (o['sshReconnect'] as boolean) ?? true;
+    s.sshReconnectMaxAttempts = (o['sshReconnectMaxAttempts'] as number) ?? 5;
+    s.sshTmuxAttach = (o['sshTmuxAttach'] as boolean) ?? false;
+    s.sshTmuxSession = (o['sshTmuxSession'] as string) ?? '';
     s.portPath = (o['portPath'] as string) ?? '';
     s.baudRate = (o['baudRate'] as number) ?? 115200;
     s.dataBits = (o['dataBits'] as number) ?? 8;

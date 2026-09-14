@@ -567,17 +567,60 @@ impl RemoteFs for SftpBackend {
             .as_ref()
             .and_then(|attrs| permissions_to_preserve_after_write(attrs.permissions));
 
-        let mut file = sftp
-            .create(path)
-            .await
-            .map_err(|error| AppError::Channel(format!("Failed to open remote file: {error}")))?;
-        file.write_all(content.as_bytes())
-            .await
-            .map_err(|error| AppError::Channel(format!("Failed to write remote file: {error}")))?;
-        file.shutdown()
-            .await
-            .map_err(|error| AppError::Channel(format!("Failed to close remote file: {error}")))?;
-        drop(file);
+        // 原子写：先写同目录下的临时文件，成功后 rename 覆盖目标。
+        // 直接 create(TRUNCATE) + write 时，若写到一半断线/失败，远端只会留下半截文件；
+        // 「临时文件 + rename」可保证目标要么保持旧内容、要么是完整新内容。
+        // 注意 SFTP v3 的 SSH_FXP_RENAME 是否允许覆盖已存在目标由服务端实现决定
+        // （OpenSSH 允许），失败时回退为原地覆写，行为与改动前一致。
+        let tmp_path = format!("{path}.quickterm-{}.tmp", uuid::Uuid::new_v4().simple());
+        let mut tmp_file = sftp.create(tmp_path.as_str()).await.map_err(|error| {
+            AppError::Channel(format!("Failed to create remote temp file: {error}"))
+        })?;
+        let tmp_write = async {
+            tmp_file
+                .write_all(content.as_bytes())
+                .await
+                .map_err(|error| {
+                    AppError::Channel(format!("Failed to write remote temp file: {error}"))
+                })?;
+            tmp_file.shutdown().await.map_err(|error| {
+                AppError::Channel(format!("Failed to close remote temp file: {error}"))
+            })
+        }
+        .await;
+        drop(tmp_file);
+        if let Err(error) = tmp_write {
+            let _ = sftp.remove_file(tmp_path.as_str()).await;
+            let _ = sftp.close().await;
+            return Err(error);
+        }
+
+        let committed = match sftp.rename(tmp_path.as_str(), path).await {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(
+                    remote_path = path,
+                    temp_path = tmp_path.as_str(),
+                    %error,
+                    "Atomic rename failed; falling back to in-place overwrite"
+                );
+                false
+            }
+        };
+
+        if !committed {
+            let mut file = sftp.create(path).await.map_err(|error| {
+                AppError::Channel(format!("Failed to open remote file: {error}"))
+            })?;
+            file.write_all(content.as_bytes()).await.map_err(|error| {
+                AppError::Channel(format!("Failed to write remote file: {error}"))
+            })?;
+            file.shutdown().await.map_err(|error| {
+                AppError::Channel(format!("Failed to close remote file: {error}"))
+            })?;
+            drop(file);
+            let _ = sftp.remove_file(tmp_path.as_str()).await;
+        }
 
         if let Some(permissions) = original_permissions {
             let path_bytes = self.encode_path_for_sftp(path);

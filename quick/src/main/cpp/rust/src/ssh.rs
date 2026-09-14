@@ -1679,10 +1679,28 @@ pub extern "C" fn qcore_ssh_sysinfo_query(session_id: u64) -> i32 {
 /// ps 取 5 列按 CPU% 降序，head 19 = 表头 + top-18，行截 200 字符防超长命令行。
 /// __ME__ 后为有效用户名（id -un），__PS__ 后为 ps 输出。此处用远端 while 循环
 /// + 专用通道，这里与监控采集同构：每 3s 新开临时 exec，防 ps 卡死污染主通道。
+/// 与 quickterm 侧一致：OpenWrt / iStoreOS 的 ps 是 busybox（不认 -e/-o/--sort），
+/// 先探测 procps，不可用则用 `top -bn1` 取 CPU%、由 /proc/<pid>/statm 换算内存占比。
 const PROC_CMD: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
-    echo __ME__; id -un 2>/dev/null; \
-    echo __PS__; \
-    ps -eo pid,user:32,pcpu,pmem,args --sort=-pcpu 2>/dev/null | head -n 19 | cut -c -200\n";
+echo __ME__; id -un 2>/dev/null; \
+echo __PS__; \
+if ps -eo pid,user:32,pcpu,pmem,args --sort=-pcpu >/dev/null 2>&1; then \
+  ps -eo pid,user:32,pcpu,pmem,args --sort=-pcpu 2>/dev/null | head -n 19 | cut -c -200; \
+else \
+  top -bn1 2>/dev/null | awk -v total=\"$(awk '/^MemTotal:/{print $2;exit}' /proc/meminfo)\" '
+function rss(pid, l, a, r) {
+r = 0
+if ((getline l < (\"/proc/\" pid \"/statm\")) > 0) { split(l, a, \" \"); r = a[2] * 4 }
+close(\"/proc/\" pid \"/statm\")
+return r
+}
+NR > 4 && $1 ~ /^[0-9]+$/ {
+m = (total > 0) ? (rss($1) * 100) / total : 0
+cmd = $8
+for (i = 9; i <= NF; i++) cmd = cmd \" \" $i
+printf \"%s %s %.1f %.1f %s\\n\", $1, $3, $7, m, substr(cmd, 1, 200)
+}' | head -n 19; \
+fi\n";
 
 /// 采样一次进程列表：经主循环 task 打开临时 exec channel 执行 PROC_CMD，
 /// 收满全部输出后经 EVT_PROC 上行。

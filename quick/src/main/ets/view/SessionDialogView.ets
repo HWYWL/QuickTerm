@@ -41,6 +41,10 @@ export struct SessionDialogView {
   @State proxyAddr: string = '';
   @State jumpSessionId: string = '';
   @State disableShellIntegration: boolean = false;
+  @State sshReconnect: boolean = true;          // 断线自动重连
+  @State sshReconnectMaxAttempts: string = '5'; // 最大连续重连次数
+  @State sshTmuxAttach: boolean = false;        // 连接后自动附着 tmux
+  @State sshTmuxSession: string = '';           // tmux 会话名，'' = 使用会话名称
   @State tunnels: TunnelRule[] = [];
   @State charsetOpen: boolean = false;
   @State jumpOpen: boolean = false;
@@ -104,6 +108,10 @@ export struct SessionDialogView {
       this.proxyAddr = s.proxyAddr;
       this.jumpSessionId = s.jumpSessionId;
       this.disableShellIntegration = s.disableShellIntegration;
+      this.sshReconnect = s.sshReconnect;
+      this.sshReconnectMaxAttempts = s.sshReconnectMaxAttempts > 0 ? String(s.sshReconnectMaxAttempts) : '5';
+      this.sshTmuxAttach = s.sshTmuxAttach;
+      this.sshTmuxSession = s.sshTmuxSession;
       this.tunnels = s.tunnels.map((t: TunnelRule): TunnelRule => {
         return { kind: t.kind, name: t.name, localHost: t.localHost,
           listenPort: t.listenPort, targetHost: t.targetHost, targetPort: t.targetPort };
@@ -198,6 +206,11 @@ export struct SessionDialogView {
     s.proxyAddr = this.proxyAddr.trim();
     s.jumpSessionId = this.jumpSessionId;
     s.disableShellIntegration = this.disableShellIntegration;
+    s.sshReconnect = this.sshReconnect;
+    const maxAttempts = parseInt(this.sshReconnectMaxAttempts);
+    s.sshReconnectMaxAttempts = isNaN(maxAttempts) ? 5 : Math.max(1, Math.min(50, maxAttempts));
+    s.sshTmuxAttach = this.sshTmuxAttach;
+    s.sshTmuxSession = this.sshTmuxSession.trim();
     s.tunnels = this.tunnels;
     s.portPath = this.portPath.trim();
     s.baudRate = parseInt(this.baudRate) || 115200;
@@ -810,6 +823,118 @@ export struct SessionDialogView {
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
+
+        // ── 断线自动重连 ──
+        Column() {
+          Row() {
+            Row() {
+              if (this.sshReconnect) {
+                Text('✓')
+                  .fontSize(FS_XS)
+                  .fontColor(Color.White)
+              }
+            }
+            .width(18)
+            .height(18)
+            .borderRadius(3)
+            .backgroundColor(this.sshReconnect ? T_ACCENT : Color.Transparent)
+            .border({ width: 1, color: this.sshReconnect ? T_ACCENT : T_BORDER_STRONG })
+            .alignItems(VerticalAlign.Center)
+            .justifyContent(FlexAlign.Center)
+            Text('断线自动重连')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_PRIMARY)
+              .margin({ left: 8 })
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .onClick((): void => {
+            this.sshReconnect = !this.sshReconnect;
+          })
+          if (this.sshReconnect) {
+            Row({ space: 8 }) {
+              Text('最多重连')
+                .fontSize(FS_SM)
+                .fontColor(T_TEXT_SECONDARY)
+              TextInput({ text: this.sshReconnectMaxAttempts, placeholder: '5' })
+                .layoutWeight(1)
+                .height(32)
+                .borderRadius(RADIUS_SM)
+                .backgroundColor('#33FFFFFF')
+                .fontColor(T_TEXT_PRIMARY)
+                .placeholderColor(T_TEXT_MUTED)
+                .type(InputType.Number)
+                .onChange((v: string): void => {
+                  this.sshReconnectMaxAttempts = v;
+                })
+              Text('次')
+                .fontSize(FS_SM)
+                .fontColor(T_TEXT_SECONDARY)
+            }
+            .width('100%')
+            .margin({ top: 6 })
+            .alignItems(VerticalAlign.Center)
+          }
+          this.advNote('网络中断或连接被重置时自动重连；输入 exit 或手动关闭标签不会触发。')
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .margin({ top: 10 })
+
+        // ── tmux 自动附着 ──
+        Column() {
+          Row() {
+            Row() {
+              if (this.sshTmuxAttach) {
+                Text('✓')
+                  .fontSize(FS_XS)
+                  .fontColor(Color.White)
+              }
+            }
+            .width(18)
+            .height(18)
+            .borderRadius(3)
+            .backgroundColor(this.sshTmuxAttach ? T_ACCENT : Color.Transparent)
+            .border({ width: 1, color: this.sshTmuxAttach ? T_ACCENT : T_BORDER_STRONG })
+            .alignItems(VerticalAlign.Center)
+            .justifyContent(FlexAlign.Center)
+            Text('连接后自动附着 tmux')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_PRIMARY)
+              .margin({ left: 8 })
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .onClick((): void => {
+            this.sshTmuxAttach = !this.sshTmuxAttach;
+          })
+          if (this.sshTmuxAttach) {
+            Row({ space: 8 }) {
+              Text('会话名')
+                .fontSize(FS_SM)
+                .fontColor(T_TEXT_SECONDARY)
+              TextInput({ text: this.sshTmuxSession, placeholder: '留空则使用会话名称' })
+                .layoutWeight(1)
+                .height(32)
+                .borderRadius(RADIUS_SM)
+                .backgroundColor('#33FFFFFF')
+                .fontColor(T_TEXT_PRIMARY)
+                .placeholderColor(T_TEXT_MUTED)
+                .onChange((v: string): void => {
+                  this.sshTmuxSession = v;
+                })
+            }
+            .width('100%')
+            .margin({ top: 6 })
+            .alignItems(VerticalAlign.Center)
+          }
+          this.advNote('每次连接（含重连）执行 tmux new-session -A，网络抖动不丢失工作现场；远端需已安装 tmux。')
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .margin({ top: 10 })
 
         // ── 端口转发 ──
         Column() {

@@ -18,16 +18,16 @@ use serde_json::{Value, json};
 
 use crate::bridge::{self, AppHandle, EventEmitter};
 use crate::config::TunnelConfig;
-use crate::core::rdp::{RdpConnectConfig, RdpInputEvent, RdpSessionManager};
 use crate::core::monitoring::ascend_npu::{ASCEND_NPU_OVERVIEW_SCRIPT, parse_npu_overview_output};
 use crate::core::monitoring::docker::{
     docker_compose_projects_script, docker_container_details_script, docker_images_script,
     docker_networks_script, docker_overview_script, docker_volumes_script, parse_compose_projects,
-    parse_docker_container_details_output, parse_docker_images_output, parse_docker_networks_output,
-    parse_docker_overview_output, parse_docker_volumes_output,
+    parse_docker_container_details_output, parse_docker_images_output,
+    parse_docker_networks_output, parse_docker_overview_output, parse_docker_volumes_output,
 };
 use crate::core::monitoring::gpu::{GPU_OVERVIEW_SCRIPT, parse_gpu_overview_output};
 use crate::core::monitoring::stats::{RemoteStatsSampler, build_stats_script, parse_stats_output};
+use crate::core::rdp::{RdpConnectConfig, RdpInputEvent, RdpSessionManager};
 use crate::core::remote_exec::exec_ssh_session_command;
 use crate::core::sftp::{
     cancel_transfer, create_remote_dir, delete_remote_file, download_remote_directory,
@@ -98,7 +98,9 @@ fn cstr<'a>(ptr: *const c_char) -> String {
     if ptr.is_null() {
         String::new()
     } else {
-        unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
+        unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned()
     }
 }
 
@@ -284,7 +286,17 @@ pub extern "C" fn quick_create_telnet_session(config_json: *const c_char) -> i32
     let manager = manager();
     let app = AppHandle;
     crate::runtime::spawn(async move {
-        match create_telnet_session(app, manager, session_config, connection_id.clone(), None, None, None).await {
+        match create_telnet_session(
+            app,
+            manager,
+            session_config,
+            connection_id.clone(),
+            None,
+            None,
+            None,
+        )
+        .await
+        {
             Ok(session_id) => {
                 let payload = json!({
                     "session_id": session_id,
@@ -498,7 +510,9 @@ pub extern "C" fn quick_disconnect(session_id: *const c_char) -> i32 {
     }
     let manager = manager();
     crate::runtime::spawn(async move {
-        let _ = manager.send_command(&session_id, SessionCommand::Close).await;
+        let _ = manager
+            .send_command(&session_id, SessionCommand::Close)
+            .await;
         manager.remove_session(&session_id).await;
         // 清掉监控采样快照，避免会话 id 复用时沿用旧计数
         monitor_sampler().clear_session(&session_id).await;
@@ -542,12 +556,11 @@ pub extern "C" fn quick_respond_ssh_auth(
     };
     let mgr = mgr.clone();
     let trimmed = response_json.trim();
-    let response: Option<SshAuthResponse> =
-        if trimmed.is_empty() || trimmed == "null" {
-            None
-        } else {
-            serde_json::from_str(trimmed).ok()
-        };
+    let response: Option<SshAuthResponse> = if trimmed.is_empty() || trimmed == "null" {
+        None
+    } else {
+        serde_json::from_str(trimmed).ok()
+    };
     crate::runtime::spawn(async move {
         let _ = mgr.respond(&request_id, response).await;
     });
@@ -557,7 +570,10 @@ pub extern "C" fn quick_respond_ssh_auth(
 /// Respond to an `otp-request` (keyboard-interactive prompts). `responses_json`
 /// is a JSON array of strings (length must match prompts), or `"null"` to cancel.
 #[unsafe(no_mangle)]
-pub extern "C" fn quick_respond_otp(request_id: *const c_char, responses_json: *const c_char) -> i32 {
+pub extern "C" fn quick_respond_otp(
+    request_id: *const c_char,
+    responses_json: *const c_char,
+) -> i32 {
     let request_id = cstr(request_id);
     let responses_json = cstr(responses_json);
     if request_id.is_empty() {
@@ -568,12 +584,11 @@ pub extern "C" fn quick_respond_otp(request_id: *const c_char, responses_json: *
     };
     let mgr = mgr.clone();
     let trimmed = responses_json.trim();
-    let responses: Option<Vec<String>> =
-        if trimmed.is_empty() || trimmed == "null" {
-            None
-        } else {
-            serde_json::from_str(trimmed).ok()
-        };
+    let responses: Option<Vec<String>> = if trimmed.is_empty() || trimmed == "null" {
+        None
+    } else {
+        serde_json::from_str(trimmed).ok()
+    };
     crate::runtime::spawn(async move {
         let _ = mgr.respond(&request_id, responses).await;
     });
@@ -582,7 +597,13 @@ pub extern "C" fn quick_respond_otp(request_id: *const c_char, responses_json: *
 
 // ── SFTP（结果通过 `quick-sftp-*` 事件返回，requestId 用于匹配）────────────────
 
-fn emit_sftp(event: &str, req_id: i32, session_id: &str, result: Result<Value, String>, extra: Value) {
+fn emit_sftp(
+    event: &str,
+    req_id: i32,
+    session_id: &str,
+    result: Result<Value, String>,
+    extra: Value,
+) {
     match result {
         Ok(value) => {
             let mut payload = json!({ "requestId": req_id, "ok": true, "session_id": session_id });
@@ -650,8 +671,9 @@ pub extern "C" fn quick_sftp_read_text(session_id: *const c_char, path: *const c
     let manager = manager();
     let req_id = next_request_id();
     crate::runtime::spawn(async move {
-        let result =
-            to_value_result(read_remote_file_text(manager, &session_id, &path, 10 * 1024 * 1024).await);
+        let result = to_value_result(
+            read_remote_file_text(manager, &session_id, &path, 10 * 1024 * 1024).await,
+        );
         emit_sftp("quick-sftp-text", req_id, &session_id, result, Value::Null);
     });
     req_id
@@ -673,7 +695,61 @@ pub extern "C" fn quick_sftp_write_text(
     let req_id = next_request_id();
     crate::runtime::spawn(async move {
         let result = to_value_result(
-            write_remote_file_text(manager, &session_id, &path, &content, None, None, None, true).await,
+            write_remote_file_text(
+                manager,
+                &session_id,
+                &path,
+                &content,
+                None,
+                None,
+                None,
+                true,
+            )
+            .await,
+        );
+        emit_sftp("quick-sftp-done", req_id, &session_id, result, Value::Null);
+    });
+    req_id
+}
+
+/// 带冲突检测的文本写入。`expected_mtime` / `expected_size` 传负数表示不校验，
+/// `expected_hash` 传空串表示不校验；`force` 为 0 时若远端文件与预期不符，
+/// 后端返回 `{"status":"conflict"}` 而不覆盖，交由前端决定是否强制写入。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_sftp_write_text_checked(
+    session_id: *const c_char,
+    path: *const c_char,
+    content: *const c_char,
+    expected_mtime: i64,
+    expected_size: i64,
+    expected_hash: *const c_char,
+    force: i32,
+) -> i32 {
+    let session_id = cstr(session_id);
+    let path = cstr(path);
+    let content = cstr(content);
+    let expected_hash = cstr(expected_hash);
+    if session_id.is_empty() {
+        return -1;
+    }
+    let expected_mtime = (expected_mtime >= 0).then_some(expected_mtime as u64);
+    let expected_size = (expected_size >= 0).then_some(expected_size as u64);
+    let expected_hash = (!expected_hash.is_empty()).then_some(expected_hash);
+    let manager = manager();
+    let req_id = next_request_id();
+    crate::runtime::spawn(async move {
+        let result = to_value_result(
+            write_remote_file_text(
+                manager,
+                &session_id,
+                &path,
+                &content,
+                expected_mtime,
+                expected_size,
+                expected_hash.as_deref(),
+                force != 0,
+            )
+            .await,
         );
         emit_sftp("quick-sftp-done", req_id, &session_id, result, Value::Null);
     });
@@ -1228,11 +1304,34 @@ const SYS_CMD: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
     awk -F: '/bogomips/{gsub(/^[ \\t]+/,\"\",$2); print \"CPU_BOGO=\"$2; exit}' /proc/cpuinfo 2>/dev/null; \
     lspci 2>/dev/null | awk -F': ' '/VGA|3D|Display/{print \"GPU=\" $2; exit}'\n";
 
-/// 进程采样命令：ps 取 5 列按 CPU% 降序，head 19 = 表头 + top-18。
+/// 进程采样命令：__ME__ 后为用户名，__PS__ 后为 "PID USER CPU% MEM% COMMAND" 行。
+///
+/// 不能只写 procps 那套参数：OpenWrt / iStoreOS 的 ps 是 busybox，只认 `ps` / `ps w`，
+/// `-e`、`-o`、`--sort` 全部报 "unrecognized option"，而这里的 stderr 被丢弃——于是
+/// __PS__ 之后恒为空，进程面板一片空白。故先探测 procps 是否可用，不可用则退回
+/// busybox `top -bn1`：CPU% 直接取它的 %CPU 列；内存不能取 %VSZ（那是虚拟内存占比，
+/// 动辄几百 %），改由 /proc/<pid>/statm 的 RSS 相对 MemTotal 现场换算，语义与
+/// procps 的 %MEM 一致。取 top-18 + 表头 = head 19，行截 200 字符防超长命令行。
 const PROC_CMD: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
-    echo __ME__; id -un 2>/dev/null; \
-    echo __PS__; \
-    ps -eo pid,user:32,pcpu,pmem,args --sort=-pcpu 2>/dev/null | head -n 19 | cut -c -200\n";
+echo __ME__; id -un 2>/dev/null; \
+echo __PS__; \
+if ps -eo pid,user:32,pcpu,pmem,args --sort=-pcpu >/dev/null 2>&1; then \
+  ps -eo pid,user:32,pcpu,pmem,args --sort=-pcpu 2>/dev/null | head -n 19 | cut -c -200; \
+else \
+  top -bn1 2>/dev/null | awk -v total=\"$(awk '/^MemTotal:/{print $2;exit}' /proc/meminfo)\" '
+function rss(pid, l, a, r) {
+r = 0
+if ((getline l < (\"/proc/\" pid \"/statm\")) > 0) { split(l, a, \" \"); r = a[2] * 4 }
+close(\"/proc/\" pid \"/statm\")
+return r
+}
+NR > 4 && $1 ~ /^[0-9]+$/ {
+m = (total > 0) ? (rss($1) * 100) / total : 0
+cmd = $8
+for (i = 9; i <= NF; i++) cmd = cmd \" \" $i
+printf \"%s %s %.1f %.1f %s\\n\", $1, $3, $7, m, substr(cmd, 1, 200)
+}' | head -n 19; \
+fi\n";
 
 fn emit_query(event: &str, session_id: &str, result: Result<String, String>) {
     match result {
@@ -1292,10 +1391,11 @@ pub extern "C" fn quick_sysinfo_query(session_id: *const c_char) -> i32 {
     }
     let manager = manager();
     crate::runtime::spawn(async move {
-        let result = exec_ssh_session_command(&manager, &session_id, SYS_CMD, Duration::from_secs(20))
-            .await
-            .map(|o| o.stdout)
-            .map_err(|e| e.to_string());
+        let result =
+            exec_ssh_session_command(&manager, &session_id, SYS_CMD, Duration::from_secs(20))
+                .await
+                .map(|o| o.stdout)
+                .map_err(|e| e.to_string());
         emit_query("quick-sysinfo", &session_id, result);
     });
     0
@@ -1309,10 +1409,11 @@ pub extern "C" fn quick_proc_query(session_id: *const c_char) -> i32 {
     }
     let manager = manager();
     crate::runtime::spawn(async move {
-        let result = exec_ssh_session_command(&manager, &session_id, PROC_CMD, Duration::from_secs(8))
-            .await
-            .map(|o| o.stdout)
-            .map_err(|e| e.to_string());
+        let result =
+            exec_ssh_session_command(&manager, &session_id, PROC_CMD, Duration::from_secs(8))
+                .await
+                .map(|o| o.stdout)
+                .map_err(|e| e.to_string());
         emit_query("quick-proc", &session_id, result);
     });
     0
@@ -1394,23 +1495,133 @@ pub extern "C" fn quick_npu_query(session_id: *const c_char) -> i32 {
     0
 }
 
-/// 容器列表 + docker/compose 版本（监控面板与 Docker 面板轮询用）。
+/// 容器列表 + docker/compose 版本（监控栏轮询与 Docker 面板共用）。
+///
+/// `with_size == 0` 走轻量采集（不带 `--size`）供监控栏轮询：弱机上 `--size`
+/// 要为每个容器统计可写层，往往是整轮里最慢的一步。监控栏只用计数与版本号，
+/// 故超时一并收紧到 8s，避免慢机上一轮占用过久。
 #[unsafe(no_mangle)]
-pub extern "C" fn quick_docker_query(session_id: *const c_char) -> i32 {
+pub extern "C" fn quick_docker_query(session_id: *const c_char, with_size: i32) -> i32 {
     let session_id = cstr(session_id);
     if session_id.is_empty() {
         return -1;
     }
     let manager = manager();
+    let light = with_size == 0;
     crate::runtime::spawn(async move {
-        let script = docker_overview_script(DOCKER_BIN);
-        let result =
-            match exec_script_stdout(&manager, &session_id, &script, Duration::from_secs(15)).await {
-                Ok(stdout) => serde_json::to_string(&parse_docker_overview_output(&stdout))
-                    .map_err(|error| error.to_string()),
-                Err(error) => Err(error),
-            };
+        let script = docker_overview_script(DOCKER_BIN, !light);
+        let budget = if light {
+            Duration::from_secs(8)
+        } else {
+            Duration::from_secs(15)
+        };
+        let result = match exec_script_stdout(&manager, &session_id, &script, budget).await {
+            Ok(stdout) => serde_json::to_string(&parse_docker_overview_output(&stdout))
+                .map_err(|error| error.to_string()),
+            Err(error) => Err(error),
+        };
         emit_query("quick-docker", &session_id, result);
+    });
+    0
+}
+
+/// 合并采集的分段标记，由外层 shell 在每段脚本之间打印。
+const ACCEL_MARK_GPU: &str = "__QT_ACCEL_GPU__";
+const ACCEL_MARK_NPU: &str = "__QT_ACCEL_NPU__";
+const ACCEL_MARK_DOCKER: &str = "__QT_ACCEL_DOCKER__";
+
+/// 按标记行把合并输出切成 GPU / NPU / Docker 三段。
+///
+/// 缺段时返回空串，对应的 `parse_*` 会把该段解析为「不可用」，不会误报为可用。
+fn split_accel_sections(text: &str) -> (String, String, String) {
+    let mut sections = (String::new(), String::new(), String::new());
+    let mut current: Option<usize> = None;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed == ACCEL_MARK_GPU {
+            current = Some(0);
+            continue;
+        }
+        if trimmed == ACCEL_MARK_NPU {
+            current = Some(1);
+            continue;
+        }
+        if trimmed == ACCEL_MARK_DOCKER {
+            current = Some(2);
+            continue;
+        }
+        if let Some(index) = current {
+            let target = match index {
+                0 => &mut sections.0,
+                1 => &mut sections.1,
+                _ => &mut sections.2,
+            };
+            target.push_str(line);
+            target.push('\n');
+        }
+    }
+    sections
+}
+
+/// 加速卡 / 容器三重采集，合并为**一条** SSH 通道（GPU + NPU + Docker 一次往返）。
+///
+/// 三者原先各自开一条通道，10s 一轮的轮询会在很短时间里连续完成三次
+/// 「关通道 → 开通道」交替；而 dropbear ≤ 2024.85 恰好会在「一个通道打开的同时
+/// 另一个通道关闭」时命中 `common-channel.c` 的断言 `!channel->sent_close` 并 abort
+/// （2024.86 才修复，上游 #321），OpenWrt 路由器自带的 dropbear 长期停在这个区间：
+/// 服务端进程一死，套接字被内核关闭，客户端只读到裸 FIN 并自动重连——外在表现就是
+/// 「每隔十来秒断联重试一次」。合并成一条通道可直接消除这三次交替。
+///
+/// 三个脚本各自都是独立的 shell 进程（`sh -s <<'…'` 与 `sh -c '…'`），脚本内部的
+/// `exit` 只会终止它自己，故拼接安全；但三者都会打印 `AVAILABLE` 行，直接混在一起
+/// 会让彼此的解析器互相污染，因此用标记行切成三段后分别解析。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_accel_query(session_id: *const c_char, with_size: i32) -> i32 {
+    let session_id = cstr(session_id);
+    if session_id.is_empty() {
+        return -1;
+    }
+    let manager = manager();
+    let docker_script = docker_overview_script(DOCKER_BIN, with_size != 0);
+    crate::runtime::spawn(async move {
+        let script = format!(
+            "echo {}\n{}\necho {}\n{}\necho {}\n{}\n",
+            ACCEL_MARK_GPU,
+            GPU_OVERVIEW_SCRIPT,
+            ACCEL_MARK_NPU,
+            ASCEND_NPU_OVERVIEW_SCRIPT,
+            ACCEL_MARK_DOCKER,
+            docker_script,
+        );
+        match exec_script_stdout(&manager, &session_id, &script, Duration::from_secs(15)).await {
+            Ok(stdout) => {
+                let (gpu, npu, docker) = split_accel_sections(&stdout);
+                emit_query(
+                    "quick-gpu",
+                    &session_id,
+                    serde_json::to_string(&parse_gpu_overview_output(&gpu))
+                        .map_err(|error| error.to_string()),
+                );
+                emit_query(
+                    "quick-npu",
+                    &session_id,
+                    serde_json::to_string(&parse_npu_overview_output(&npu))
+                        .map_err(|error| error.to_string()),
+                );
+                emit_query(
+                    "quick-docker",
+                    &session_id,
+                    serde_json::to_string(&parse_docker_overview_output(&docker))
+                        .map_err(|error| error.to_string()),
+                );
+            }
+            // 通道本身失败时三者一起失败：前端仍按三个事件收尾，accelPending 计数不变。
+            Err(error) => {
+                emit_query("quick-gpu", &session_id, Err(error.clone()));
+                emit_query("quick-npu", &session_id, Err(error.clone()));
+                emit_query("quick-docker", &session_id, Err(error));
+            }
+        }
     });
     0
 }
@@ -1435,14 +1646,22 @@ pub extern "C" fn quick_docker_resources_query(session_id: *const c_char) -> i32
             docker_networks_script(DOCKER_BIN),
         );
         let result = async {
-            let tabbed =
-                exec_script_stdout(&manager, &session_id, &tabbed_script, Duration::from_secs(15))
-                    .await?;
+            let tabbed = exec_script_stdout(
+                &manager,
+                &session_id,
+                &tabbed_script,
+                Duration::from_secs(15),
+            )
+            .await?;
             let compose_script = docker_compose_projects_script(DOCKER_BIN);
-            let compose =
-                exec_script_stdout(&manager, &session_id, &compose_script, Duration::from_secs(10))
-                    .await
-                    .unwrap_or_default();
+            let compose = exec_script_stdout(
+                &manager,
+                &session_id,
+                &compose_script,
+                Duration::from_secs(10),
+            )
+            .await
+            .unwrap_or_default();
             let payload = json!({
                 "images": parse_docker_images_output(&tabbed),
                 "volumes": parse_docker_volumes_output(&tabbed),
@@ -1475,9 +1694,12 @@ pub extern "C" fn quick_docker_inspect_query(
     crate::runtime::spawn(async move {
         let script = docker_container_details_script(DOCKER_BIN, &container_id);
         let result =
-            match exec_script_stdout(&manager, &session_id, &script, Duration::from_secs(15)).await {
-                Ok(stdout) => serde_json::to_string(&parse_docker_container_details_output(&stdout))
-                    .map_err(|error| error.to_string()),
+            match exec_script_stdout(&manager, &session_id, &script, Duration::from_secs(15)).await
+            {
+                Ok(stdout) => {
+                    serde_json::to_string(&parse_docker_container_details_output(&stdout))
+                        .map_err(|error| error.to_string())
+                }
                 Err(error) => Err(error),
             };
         let payload = match result {
@@ -1637,7 +1859,10 @@ pub extern "C" fn quick_rdp_connect(config_json: *const c_char) -> *mut c_char {
 /// Sends input events (keyboard / mouse / unicode). `events_json` is a JSON
 /// array of `RdpInputEvent` (tagged by `type`).
 #[unsafe(no_mangle)]
-pub extern "C" fn quick_rdp_send_input(session_id: *const c_char, events_json: *const c_char) -> i32 {
+pub extern "C" fn quick_rdp_send_input(
+    session_id: *const c_char,
+    events_json: *const c_char,
+) -> i32 {
     let session_id = cstr(session_id);
     let events_json = cstr(events_json);
     if session_id.is_empty() {
@@ -1684,7 +1909,10 @@ pub extern "C" fn quick_clipboard_update(text: *const c_char) -> i32 {
 
 /// Pushes local clipboard text into the remote RDP clipboard.
 #[unsafe(no_mangle)]
-pub extern "C" fn quick_rdp_set_clipboard_text(session_id: *const c_char, text: *const c_char) -> i32 {
+pub extern "C" fn quick_rdp_set_clipboard_text(
+    session_id: *const c_char,
+    text: *const c_char,
+) -> i32 {
     let session_id = cstr(session_id);
     let text = cstr(text);
     if session_id.is_empty() {

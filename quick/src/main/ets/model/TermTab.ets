@@ -267,6 +267,8 @@ export class TermTab {
   // 监控轮询状态
   monitoring: boolean = false;
   lastMonitorQuery: number = 0;
+  // 在途标记：本次采样未回传前不再叠发（慢探测会在远端堆积通道/进程，严重时拖垮连接）
+  monitorQuerying: boolean = false;
   cpuPrev: number[] = [];
   netPrev: NetCounter = new NetCounter(0, 0);
   lastMonitorTick: number = 0;
@@ -313,6 +315,8 @@ export class TermTab {
   npu: NpuOverview | null = null;
   docker: DockerOverview | null = null;
   lastAccelQuery: number = 0;
+  // 在途计数：三条加速卡/容器探测全部回传后才归零，避免慢查询在远端叠加
+  accelPending: number = 0;
   // 镜像/卷/网络/Compose：仅在 Docker 面板切页时按需拉取，不参与轮询
   dockerRes: DockerResources | null = null;
   dockerResQuerying: boolean = false;

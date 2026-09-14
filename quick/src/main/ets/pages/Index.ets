@@ -84,6 +84,13 @@ const EVT_PROBE = 18;
 const EVT_TUNNEL = 19;
 const EVT_MFA_PROMPT = 20;
 
+// 监控探测的在途兜底上限（ms）：必须大于 Rust 侧命令超时（monitor/proc 8s、加速卡 15s）。
+// 超过该时限仍未回传即视为响应丢失（例如重连换了 sessionId），允许重新发起，
+// 否则轮询会被永久卡死。
+const MONITOR_INFLIGHT_MS = 12000;
+const PROC_INFLIGHT_MS = 12000;
+const ACCEL_INFLIGHT_MS = 20000;
+
 
 // 远端资源监控（core::monitoring::stats 的 RemoteStats JSON，quick-monitor 事件负载）
 interface RemoteSystemStats {
@@ -187,6 +194,11 @@ interface QuickSshConfig {
   auth: QuickAuth;
   encoding: string;
   connection_id?: string;  // 用于 session-created 回传匹配前端标签
+  // ── 断线重连（不传则 Rust 侧默认启用，最多重试 5 次）──
+  reconnect_enabled?: boolean;          // 传输意外中断后自动重连
+  reconnect_max_attempts?: number;      // 最大连续重连次数
+  reconnect_tmux?: boolean;             // 连接后自动附着远端 tmux 会话
+  reconnect_tmux_session?: string;      // tmux 会话名，空串 = 使用会话名称
 }
 
 // quickterm Telnet 配置（QuickTerm TelnetSessionConfig JSON，snake_case 字段）
@@ -425,6 +437,8 @@ const COL_ACCENT = T_ACCENT;
 const COL_GREEN = T_SUCCESS;
 const COL_RED = T_DANGER;
 // 语法高亮配色与关键字表已移至 model/SyntaxHighlighter.ets
+// 远端文本编辑器搜索：单次最多记录的匹配数（防止超长文件把数组铺满导致卡顿）
+const SFTP_MATCH_LIMIT = 5000;
 // 终端专用：默认前景 = theme.slint term-fg；画布内边距左 10px / 顶 8px
 const COL_TERM_FG = T_TERM_FG;
 const TERM_PAD_L = 10;
@@ -482,6 +496,9 @@ struct Index {
   @State sftpTextSaved: boolean = false;
   @State sftpTextReadonly: boolean = false;
   private sftpTextBaseContent: string = '';
+  // 本次编辑开始时的远端内容 SHA-256（后端读取时随 RemoteTextFile 返回），
+  // 保存时回传给后端做冲突检测，避免覆盖别人在这期间的改动
+  private sftpTextHash: string = '';
   private sftpSaveReqId: number = -1;
   // 首次保存前自动在远端生成 `<文件名>.bak`（同一编辑会话只备份一次，见 sftpSaveText）
   @State sftpBackupDone: boolean = false;
@@ -491,6 +508,20 @@ struct Index {
   private highlighter: SyntaxHighlighter = new SyntaxHighlighter();
   private sftpHlScroll: Scroller = new Scroller();
   private sftpEditorCtrl: TextAreaController = new TextAreaController();
+  // ── 远端文本编辑器：查找替换 / 行定位 ──────────────────────────────────
+  @State sftpSearchOpen: boolean = false;
+  @State sftpSearchQuery: string = '';
+  @State sftpReplaceQuery: string = '';
+  @State sftpMatchCount: number = 0;
+  @State sftpMatchIndex: number = 0;      // 1-based，仅用于显示「第 x/y 处」
+  @State sftpGotoLineText: string = '';   // 「跳转到行」输入
+  @State sftpCaretLine: number = 1;
+  @State sftpCaretCol: number = 1;
+  @State sftpLineCount: number = 1;
+  private sftpMatches: number[] = [];     // 命中位置（offset）
+  private sftpLineStarts: number[] = [0]; // 每行起始 offset
+  // 内容变化后行索引失效，下次用到时再重建（避免每次按键都做整文遍历）
+  private sftpLineIndexDirty: boolean = true;
   @State hoveredName: string = '';
   @State hoveredTree: string = '';
 
@@ -909,6 +940,8 @@ struct Index {
       testNapi.credentialInit(ctx.filesDir);
       // quickterm 后端初始化：配置目录 + 日志目录
       testNapi.quickInit(ctx.filesDir, ctx.filesDir + '/logs');
+      // 【临时诊断】ssh-diag.log 只存在于应用沙盒（hdc 读不到），倒进 hilog 便于导出分析
+      this.startDiagDump(ctx.filesDir + '/logs/ssh-diag.log');
       // ── quickterm 真机验证：填入真实主机信息后取消注释即可测试 SSH 闭环 ──
       // this.quickTest('192.168.1.10', 22, 'root', 'your-password');
       this.sessions = SessionStore.load(ctx);
@@ -1034,21 +1067,45 @@ struct Index {
         return;
       }
       const now = Date.now();
-      if (now - t.lastMonitorQuery >= 2000) {
+      // 每类探测都做在途保护：上一次还没回传就不再发起下一次。
+      // 弱机（路由器等）上单条探测可能远慢于轮询间隔，叠发会让远端不断堆积
+      // SSH 通道与脚本进程，堆到服务端上限后整条连接会被服务器断开。
+      // 兜底时限用于响应丢失（例如重连换了 sessionId）时自行恢复，避免轮询永久卡死。
+      // 每个 tick 最多只发起一条探测：三类探测原先会在同一毫秒内一起发出，
+      // 在服务端看来就是「关通道 / 开通道」背靠背交替。dropbear ≤ 2024.85 恰好会在
+      // 「一个通道打开的同时另一个通道关闭」时命中断言并 abort（2024.86 才修复），
+      // OpenWrt 路由器正落在这个区间，于是每轮轮询都可能把连接打断一次再自动重连。
+      // 错开后任意两次探测至少相隔一个 tick（本定时器 1s 一跳），服务端只看到稀疏、
+      // 不重叠的通道开关。被推迟的那类探测下一跳仍满足时间条件，不会漏采。
+      const monitorBusy = t.monitorQuerying && now - t.lastMonitorQuery < MONITOR_INFLIGHT_MS;
+      if (!monitorBusy && now - t.lastMonitorQuery >= 2000) {
+        t.monitorQuerying = true;
         t.lastMonitorQuery = now;
+        hilog.info(DOMAIN, 'probe', 'ISSUE monitor sid=%{public}s', t.sessionId);
         testNapi.quickMonitorQuery(t.sessionId);
+        return;
       }
-      if (now - t.lastProcQuery >= 3000) {
+      const procBusy = t.procQuerying && now - t.lastProcQuery < PROC_INFLIGHT_MS;
+      if (!procBusy && now - t.lastProcQuery >= 3000) {
+        t.procQuerying = true;
         t.lastProcQuery = now;
+        hilog.info(DOMAIN, 'probe', 'ISSUE proc sid=%{public}s', t.sessionId);
         testNapi.quickProcQuery(t.sessionId);
+        return;
       }
       // 加速卡/容器：采集脚本较重（nvidia-smi / npu-smi / docker ps -a），
       // 折叠期间只在 Docker 弹窗打开时才继续轮询。
-      if ((!this.monitorCollapsed || this.showDocker) && now - t.lastAccelQuery >= 10000) {
+      // 三者已由后端合并为一条通道（一次 exec），故这里只发一条请求；
+      // 三个事件仍会分别回传，accelPending 计数不变。
+      const accelBusy = t.accelPending > 0 && now - t.lastAccelQuery < ACCEL_INFLIGHT_MS;
+      if ((!this.monitorCollapsed || this.showDocker) && !accelBusy
+        && now - t.lastAccelQuery >= 10000) {
         t.lastAccelQuery = now;
-        testNapi.quickGpuQuery(t.sessionId);
-        testNapi.quickNpuQuery(t.sessionId);
-        testNapi.quickDockerQuery(t.sessionId);
+        t.accelPending = 3;
+        hilog.info(DOMAIN, 'probe', 'ISSUE accel sid=%{public}s', t.sessionId);
+        // 容器：只有 Docker 面板会显示尺寸，监控栏仅用「运行/总数」与版本号，
+        // 故面板未打开时走不带 --size 的轻量采集（--size 要逐容器统计可写层，最慢）。
+        testNapi.quickAccelQuery(t.sessionId, this.showDocker);
       }
     }, 1000);
   }
@@ -1348,6 +1405,10 @@ struct Index {
       auth: auth,
       encoding: s.charset.length > 0 ? s.charset : 'UTF-8',
       connection_id: connectionId,
+      reconnect_enabled: s.sshReconnect,
+      reconnect_max_attempts: s.sshReconnectMaxAttempts > 0 ? s.sshReconnectMaxAttempts : 5,
+      reconnect_tmux: s.sshTmuxAttach,
+      reconnect_tmux_session: s.sshTmuxSession,
     };
     return cfg;
   }
@@ -1671,6 +1732,33 @@ struct Index {
     if (tab.connected || tab.sessionId !== '') {
       testNapi.quickDisconnect(tab.sessionId);
     }
+  }
+
+  // ── 【临时诊断】把沙盒里的 ssh-diag.log 新增内容倒进 hilog ──────────────
+  // 该文件记有每次断线/重连的 close reason、transport_lost、exit_status，
+  // 而沙盒路径 hdc 取不到，只能由应用自己转写到 hilog。问题定位后即删。
+  private diagLogLength: number = 0;
+
+  private startDiagDump(diagPath: string): void {
+    setInterval((): void => {
+      try {
+        if (!fs.accessSync(diagPath)) {
+          return;
+        }
+        const text = fs.readTextSync(diagPath);
+        if (text.length <= this.diagLogLength) {
+          return;
+        }
+        const fresh = text.substring(this.diagLogLength);
+        this.diagLogLength = text.length;
+        const flat = fresh.replace(/\r?\n/g, ' | ');
+        for (let i = 0; i < flat.length; i += 1200) {
+          hilog.info(DOMAIN, 'diag', '%{public}s', flat.substring(i, i + 1200));
+        }
+      } catch (err) {
+        // 诊断读取失败不影响主流程
+      }
+    }, 2000);
   }
 
   // ── 会话录制 ───────────────────────────────────────────────────────────
@@ -2346,6 +2434,12 @@ struct Index {
         return;
       }
       // 9. 系统监控 / 系统信息 / 进程采样结果（payload 含 session_id + ok + data）
+      // 诊断：探测回传摘要。沙盒内的 ssh-diag.log 外部读不到，hilog 可用 hdc 导出；
+      // 与 tick 中的 ISSUE 记录配对，即可定位弱机上哪条探测迟迟不回（把连接拖死的那条）。
+      if (event === 'quick-monitor' || event === 'quick-proc' || event === 'quick-sysinfo'
+        || event === 'quick-gpu' || event === 'quick-npu' || event === 'quick-docker') {
+        hilog.info(DOMAIN, 'probe', 'DONE %{public}s %{public}s', event, payload.substring(0, 200));
+      }
       if (event === 'quick-monitor') {
         this.onQuickMonitor(payload);
         return;
@@ -3245,6 +3339,8 @@ struct Index {
       if (!tab) {
         return;
       }
+      // 先解除在途标记：成功与失败都算本轮结束，否则一次失败就让轮询停摆
+      tab.monitorQuerying = false;
       if (p['ok'] === true) {
         this.parseMonitorJson(tab, p['data'] as string);
       }
@@ -3280,9 +3376,10 @@ struct Index {
       if (!tab) {
         return;
       }
+      // 先解除在途标记：成功与失败都算本轮结束，否则一次失败就让轮询停摆
+      tab.procQuerying = false;
       if (p['ok'] === true) {
         this.parseProcs(tab, p['data'] as string);
-        tab.procQuerying = false;
       }
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'quick proc parse err');
@@ -3316,7 +3413,14 @@ struct Index {
       const p = JSON.parse(payload) as Record<string, Object>;
       const sid = p['session_id'] as string;
       const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === sid);
-      if (!tab || p['ok'] !== true) {
+      if (!tab) {
+        return;
+      }
+      // 三条探测各自回传（成功或失败）都要递减在途计数，全部到齐才放行下一轮
+      if (tab.accelPending > 0) {
+        tab.accelPending = tab.accelPending - 1;
+      }
+      if (p['ok'] !== true) {
         return;
       }
       assign(tab, p['data'] as string);
@@ -3380,7 +3484,8 @@ struct Index {
     this.showDocker = true;
     tab.dockerInspect = null;
     tab.dockerInspectId = '';
-    testNapi.quickDockerQuery(tab.sessionId);
+    // 面板需要显示容器尺寸，此处取完整数据（面板打开期间轮询也走完整模式）
+    testNapi.quickDockerQuery(tab.sessionId, true);
   }
 
   // 按需拉取镜像/卷/网络/Compose（同一会话 3s 内不重复请求）
@@ -3582,6 +3687,17 @@ struct Index {
       this.refreshHlLines();
       this.sftpTextSize = (file['size'] as number) ?? this.sftpTextContent.length;
       this.sftpTextMtime = (file['mtime'] as number) ?? 0;
+      // 记录基线快照：保存时若远端 mtime/size/hash 与它不一致，说明文件被他人改过
+      this.sftpTextHash = (file['contentHash'] as string) ?? '';
+      // 换文件：清空查找状态并按新内容重建行索引（光标回到首行首列）
+      this.sftpSearchQuery = '';
+      this.sftpReplaceQuery = '';
+      this.sftpMatches = [];
+      this.sftpMatchCount = 0;
+      this.sftpMatchIndex = 0;
+      this.sftpCaretLine = 1;
+      this.sftpCaretCol = 1;
+      this.sftpRebuildLineIndex();
       this.sftpTextDirty = false;
       this.sftpTextSaved = false;
       // 新的一次编辑会话：重置自动备份状态，下次保存重新生成 .bak
@@ -3615,7 +3731,7 @@ struct Index {
           // 备份失败不阻断保存（例如目标目录只读），仅提示
           this.getUIContext().getPromptAction().showToast({ message: '备份失败，继续保存' });
         }
-        this.sftpSaveReqId = testNapi.quickSftpWriteText(sid, this.sftpTextPath, this.sftpTextContent);
+        this.sftpWriteTextBody(sid);
         return;
       }
       // 下载完成事件（按 requestId 精确匹配，避免与普通 SFTP 操作串扰）
@@ -3658,7 +3774,8 @@ struct Index {
           const d = p['data'] as Record<string, Object> | undefined;
           const status = d ? (d['status'] as string) : 'saved';
           if (status === 'conflict') {
-            this.getUIContext().getPromptAction().showToast({ message: '保存冲突：文件已被远程修改' });
+            // 远端已被他人修改：交给用户决定重新加载还是强行覆盖
+            this.handleSftpSaveConflict(sid);
           } else {
             this.sftpTextBaseContent = this.sftpTextContent;
             this.sftpTextDirty = false;
@@ -3667,6 +3784,11 @@ struct Index {
             const mt = d ? (d['mtime'] as number) : 0;
             this.sftpTextSize = sz > 0 ? sz : this.sftpTextContent.length;
             this.sftpTextMtime = mt > 0 ? mt : this.sftpTextMtime;
+            // 基线快照同步到刚写入的版本，否则下一次保存会被自己判成冲突
+            const h: string = d ? ((d['contentHash'] as string) ?? '') : '';
+            if (h.length > 0) {
+              this.sftpTextHash = h;
+            }
             this.getUIContext().getPromptAction().showToast({ message: '已保存' });
           }
         } else {
@@ -3921,6 +4043,10 @@ struct Index {
       tab.connected = true;
       tab.status = '已连接';
       tab.monitoring = false;
+      // 新会话（含重连）不存在旧会话的在途探测，清空标记让轮询立即恢复
+      tab.monitorQuerying = false;
+      tab.procQuerying = false;
+      tab.accelPending = 0;
       this.showConnecting = false;
       this.showConnectFail = false;
       // 设置中开启「连接后自动录制」时，连接成功立即开录
@@ -4020,6 +4146,8 @@ struct Index {
       }
       tab.procs = [];
       tab.procQuerying = false;
+      tab.monitorQuerying = false;
+      tab.accelPending = 0;
       tab.tunnels = [];
       // 断开清空系统信息缓存：避免运行状态栏残留旧的硬件架构/操作系统
       tab.sysKv = {};
@@ -4077,8 +4205,20 @@ struct Index {
         this.refreshHlLines();
         this.sftpTextSize = this.sftpTextContent.length;
         this.sftpTextMtime = 0;
+        // 该路径没有 mtime/hash 基线：置空后保存时跳过冲突检测
+        this.sftpTextHash = '';
+        this.sftpSearchQuery = '';
+        this.sftpReplaceQuery = '';
+        this.sftpMatches = [];
+        this.sftpMatchCount = 0;
+        this.sftpMatchIndex = 0;
+        this.sftpCaretLine = 1;
+        this.sftpCaretCol = 1;
+        this.sftpRebuildLineIndex();
         this.sftpTextDirty = false;
         this.sftpTextSaved = false;
+        this.sftpBackupDone = false;
+        this.sftpBackupReqId = -1;
         this.sftpEditorTitle = this.sftpTextPath;
         this.showSftpTextEditor = true;
       }
@@ -6272,8 +6412,52 @@ struct Index {
         this.sftpTextPath + '.bak', this.sftpTextBaseContent);
       return;
     }
-    this.sftpSaveReqId = testNapi.quickSftpWriteText(this.activeTab.sessionId,
-      this.sftpTextPath, this.sftpTextContent);
+    this.sftpWriteTextBody(this.activeTab.sessionId);
+  }
+
+  // 发起正文写入：带上打开文件时的 mtime / size / hash 做冲突检测（force=0）。
+  // 远端在这期间被他人改动时，后端返回 status=conflict 而不是直接覆盖，
+  // 由 onQuickSftpDone 弹出「重新加载 / 继续覆盖」交由用户决定。
+  // sessionId 必须由调用方传入：保存结果事件可能在用户切走标签后才到达，
+  // 此时 activeTab 已不是目标会话，用 this.activeTab.sessionId 会写错会话。
+  private sftpWriteTextBody(sessionId: string): void {
+    // 基线不可信时（例如旧字节流加载路径 mtime=0 且无 hash）不参与校验，
+    // 否则会把「没有基线」误判成「远端被改动」而弹冲突框
+    const hasBaseline = this.sftpTextHash.length > 0 && this.sftpTextMtime > 0;
+    this.sftpSaveReqId = testNapi.quickSftpWriteTextChecked(sessionId,
+      this.sftpTextPath, this.sftpTextContent,
+      hasBaseline ? this.sftpTextMtime : -1,
+      hasBaseline ? this.sftpTextSize : -1,
+      hasBaseline ? this.sftpTextHash : '', 0);
+  }
+
+  // 保存冲突（远端已被他人修改）：不静默覆盖，让用户先看清楚再决定
+  private handleSftpSaveConflict(sessionId: string): void {
+    this.getUIContext().getPromptAction().showDialog({
+      title: '文件已被远端修改',
+      message: this.sftpTextPath + '\n\n远端内容在你编辑期间发生了变化。\n'
+        + '「重新加载」会放弃你的修改并拉取远端最新内容；\n'
+        + '「继续覆盖」会用你的修改覆盖远端。',
+      buttons: [
+        { text: '取消', color: COL_FG_DIM },
+        { text: '重新加载', color: COL_ACCENT },
+        { text: '继续覆盖', color: COL_RED },
+      ],
+    }).then((res: promptAction.ShowDialogSuccessResponse): void => {
+      if (res.index === 1) {
+        this.sftpTextDirty = false;
+        this.sftpReloadText();
+      } else if (res.index === 2) {
+        this.sftpForceSaveText(sessionId);
+      }
+    }).catch((_e: BusinessError): void => {});
+  }
+
+  // 用户确认覆盖：跳过冲突检测直接强制写入（后端仍走原子写）
+  private sftpForceSaveText(sessionId: string): void {
+    this.sftpTextSaving = true;
+    this.sftpSaveReqId = testNapi.quickSftpWriteTextChecked(sessionId,
+      this.sftpTextPath, this.sftpTextContent, -1, -1, '', 1);
   }
 
   // 重新从远端读取当前文件（刷新）
@@ -6303,6 +6487,212 @@ struct Index {
       }).catch((_e: Object): void => {});
     } else {
       this.showSftpTextEditor = false;
+    }
+  }
+
+  // ── 远端文本编辑器：查找替换 / 行定位 ──────────────────────────────────
+  // 为什么不做左侧行号 gutter：ArkUI 的 TextArea 无法关闭自动换行（见 sftpEditorH 注释），
+  // 长行折行后「逻辑行号」与视觉行必然错位，逐行行号反而会误导。
+  // 这里改用「状态栏显示 行/列/总行数 + 跳转到行 + 查找替换」，定位能力等价且不会错位。
+
+  // 重建行索引（记录每行起始 offset）
+  private sftpRebuildLineIndex(): void {
+    const text = this.sftpTextContent;
+    const starts: number[] = [0];
+    for (let i = 0; i < text.length; i++) {
+      if (text.charCodeAt(i) === 10) {
+        starts.push(i + 1);
+      }
+    }
+    this.sftpLineStarts = starts;
+    this.sftpLineCount = starts.length;
+    this.sftpLineIndexDirty = false;
+  }
+
+  // 按光标 offset 更新「行:列」（二分查找，移动光标不再整文遍历）
+  private sftpUpdateCaret(pos: number): void {
+    if (this.sftpLineIndexDirty) {
+      this.sftpRebuildLineIndex();
+    }
+    const text = this.sftpTextContent;
+    const clamped = Math.max(0, Math.min(pos, text.length));
+    const starts = this.sftpLineStarts;
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi + 1) / 2);
+      if (starts[mid] <= clamped) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    this.sftpCaretLine = lo + 1;
+    this.sftpCaretCol = clamped - starts[lo] + 1;
+  }
+
+  // 重建查找匹配表（大小写不敏感）
+  private sftpRebuildMatches(): void {
+    const query = this.sftpSearchQuery;
+    this.sftpMatches = [];
+    if (query.length === 0) {
+      this.sftpMatchCount = 0;
+      this.sftpMatchIndex = 0;
+      return;
+    }
+    const haystack = this.sftpTextContent.toLowerCase();
+    const needle = query.toLowerCase();
+    let from = 0;
+    while (this.sftpMatches.length < SFTP_MATCH_LIMIT) {
+      const idx = haystack.indexOf(needle, from);
+      if (idx < 0) {
+        break;
+      }
+      this.sftpMatches.push(idx);
+      from = idx + needle.length;
+    }
+    this.sftpMatchCount = this.sftpMatches.length;
+    this.sftpMatchIndex = this.sftpMatches.length > 0 ? 1 : 0;
+  }
+
+  // 选中指定范围并同步状态栏行列。
+  // 查看模式下 TextArea 尚未挂载，需要先切到编辑模式并等一帧再设置选区，
+  // 否则 setTextSelection 作用在还没创建的组件上会静默失效。
+  private sftpSelectRange(start: number, end: number): void {
+    if (this.sftpTextReadonly) {
+      this.sftpTextReadonly = false;
+      setTimeout((): void => {
+        this.sftpEditorCtrl.setTextSelection(start, end);
+        this.sftpUpdateCaret(start);
+      }, 60);
+    } else {
+      this.sftpEditorCtrl.setTextSelection(start, end);
+      this.sftpUpdateCaret(start);
+    }
+  }
+
+  // 跳转到第 index 个匹配（0-based，越界自动循环）
+  private sftpGotoMatch(index: number): void {
+    const total = this.sftpMatches.length;
+    if (total === 0) {
+      return;
+    }
+    let i = index % total;
+    if (i < 0) {
+      i += total;
+    }
+    this.sftpMatchIndex = i + 1;
+    const start = this.sftpMatches[i];
+    this.sftpSelectRange(start, start + this.sftpSearchQuery.length);
+  }
+
+  // 查找框输入变化：重建匹配并跳到第一处
+  sftpOnSearchChange(v: string): void {
+    this.sftpSearchQuery = v;
+    this.sftpRebuildMatches();
+    if (this.sftpMatches.length > 0) {
+      this.sftpGotoMatch(0);
+    }
+  }
+
+  // 上一个 / 下一个匹配（delta = -1 / 1）
+  sftpStepMatch(delta: number): void {
+    if (this.sftpMatches.length === 0) {
+      return;
+    }
+    this.sftpGotoMatch(this.sftpMatchIndex - 1 + delta);
+  }
+
+  // 替换当前选中的这一处
+  sftpReplaceCurrent(): void {
+    const total = this.sftpMatches.length;
+    if (total === 0) {
+      return;
+    }
+    const at = Math.min(Math.max(this.sftpMatchIndex - 1, 0), total - 1);
+    const start = this.sftpMatches[at];
+    const end = start + this.sftpSearchQuery.length;
+    const text = this.sftpTextContent;
+    this.sftpTextContent = text.substring(0, start) + this.sftpReplaceQuery + text.substring(end);
+    this.sftpAfterContentEdit();
+    this.sftpRebuildMatches();
+    if (this.sftpMatches.length > 0) {
+      this.sftpGotoMatch(Math.min(at, this.sftpMatches.length - 1));
+    }
+  }
+
+  // 全部替换
+  sftpReplaceAll(): void {
+    const query = this.sftpSearchQuery;
+    const total = this.sftpMatches.length;
+    if (query.length === 0 || total === 0) {
+      return;
+    }
+    const text = this.sftpTextContent;
+    let out = '';
+    let last = 0;
+    for (let i = 0; i < total; i++) {
+      out += text.substring(last, this.sftpMatches[i]) + this.sftpReplaceQuery;
+      last = this.sftpMatches[i] + query.length;
+    }
+    out += text.substring(last);
+    this.sftpTextContent = out;
+    this.sftpAfterContentEdit();
+    this.sftpRebuildMatches();
+    this.getUIContext().getPromptAction().showToast({ message: `已替换 ${total} 处` });
+  }
+
+  // 代码内改内容后的统一收尾：脏标记 / 行索引 / 高亮
+  private sftpAfterContentEdit(): void {
+    this.sftpTextDirty = (this.sftpTextContent !== this.sftpTextBaseContent);
+    this.sftpLineIndexDirty = true;
+    this.refreshHlLines();
+  }
+
+  // 跳转到行：读取输入框后清空
+  sftpGotoLineInput(): void {
+    const raw = this.sftpGotoLineText.trim();
+    this.sftpGotoLineText = '';
+    if (raw.length === 0) {
+      return;
+    }
+    const line = Number.parseInt(raw, 10);
+    if (Number.isNaN(line)) {
+      return;
+    }
+    this.sftpGotoLine(line);
+  }
+
+  private sftpGotoLine(line: number): void {
+    if (this.sftpLineIndexDirty) {
+      this.sftpRebuildLineIndex();
+    }
+    const starts = this.sftpLineStarts;
+    if (line < 1 || line > starts.length) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: `行号超出范围（共 ${starts.length} 行）` });
+      return;
+    }
+    const start = starts[line - 1];
+    let end = line < starts.length ? starts[line] : this.sftpTextContent.length;
+    // 选中范围不包含行尾换行符，避免替换时把下一行拼上来
+    if (end > start && this.sftpTextContent.charCodeAt(end - 1) === 10) {
+      end--;
+    }
+    this.sftpSelectRange(start, end);
+  }
+
+  // 展开 / 收起查找替换条（查看模式下自动切到编辑，否则无法选中文本）
+  sftpToggleSearch(): void {
+    this.sftpSearchOpen = !this.sftpSearchOpen;
+    if (this.sftpSearchOpen) {
+      this.sftpTextReadonly = false;
+    } else {
+      this.sftpSearchQuery = '';
+      this.sftpReplaceQuery = '';
+      this.sftpMatches = [];
+      this.sftpMatchCount = 0;
+      this.sftpMatchIndex = 0;
     }
   }
 
@@ -10080,6 +10470,19 @@ struct Index {
               .fontSize(11)
               .fontColor(COL_ACCENT)
           }
+          // 查找替换 / 跳转到行
+          Row() {
+            SymbolGlyph($r('sys.symbol.magnifyingglass'))
+              .fontSize(16)
+              .fontColor([this.sftpSearchOpen ? COL_ACCENT : COL_FG_DIM])
+          }
+          .width(28)
+          .height(28)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(6)
+          .onClick((): void => {
+            this.sftpToggleSearch();
+          })
           // 刷新
           Row() {
             SymbolGlyph($r('sys.symbol.arrow_clockwise'))
@@ -10158,6 +10561,105 @@ struct Index {
         .width('100%')
         .padding({ left: 14, right: 10, top: 10, bottom: 10 })
 
+        // 查找 / 替换 / 跳转到行（大小写不敏感，命中数上限 SFTP_MATCH_LIMIT）
+        if (this.sftpSearchOpen) {
+          Column({ space: 6 }) {
+            Row({ space: 6 }) {
+              TextInput({ text: this.sftpSearchQuery, placeholder: '查找' })
+                .layoutWeight(1)
+                .height(30)
+                .fontSize(12)
+                .backgroundColor(COL_BG)
+                .fontColor(COL_FG)
+                .placeholderColor(COL_FG_DIM)
+                .onChange((v: string): void => {
+                  this.sftpOnSearchChange(v);
+                })
+              Text(this.sftpMatchCount > 0 ? `${this.sftpMatchIndex}/${this.sftpMatchCount}` : '0')
+                .fontSize(11)
+                .fontColor(COL_FG_DIM)
+              // 上一个匹配
+              Row() {
+                SymbolGlyph($r('sys.symbol.chevron_up'))
+                  .fontSize(14)
+                  .fontColor([COL_FG_DIM])
+              }
+              .width(26)
+              .height(26)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(6)
+              .onClick((): void => {
+                this.sftpStepMatch(-1);
+              })
+              // 下一个匹配
+              Row() {
+                SymbolGlyph($r('sys.symbol.chevron_down'))
+                  .fontSize(14)
+                  .fontColor([COL_FG_DIM])
+              }
+              .width(26)
+              .height(26)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(6)
+              .onClick((): void => {
+                this.sftpStepMatch(1);
+              })
+              // 跳转到行：回车即跳，选中该行便于直接编辑
+              TextInput({ text: this.sftpGotoLineText, placeholder: '行号' })
+                .width(58)
+                .height(30)
+                .fontSize(12)
+                .type(InputType.Number)
+                .backgroundColor(COL_BG)
+                .fontColor(COL_FG)
+                .placeholderColor(COL_FG_DIM)
+                .onChange((v: string): void => {
+                  this.sftpGotoLineText = v;
+                })
+                .onSubmit((_k: EnterKeyType, _e: SubmitEvent): void => {
+                  this.sftpGotoLineInput();
+                })
+            }
+            .width('100%')
+
+            Row({ space: 6 }) {
+              TextInput({ text: this.sftpReplaceQuery, placeholder: '替换为' })
+                .layoutWeight(1)
+                .height(30)
+                .fontSize(12)
+                .backgroundColor(COL_BG)
+                .fontColor(COL_FG)
+                .placeholderColor(COL_FG_DIM)
+                .onChange((v: string): void => {
+                  this.sftpReplaceQuery = v;
+                })
+              Button('替换')
+                .fontSize(11)
+                .height(28)
+                .padding({ left: 10, right: 10 })
+                .backgroundColor(COL_BORDER)
+                .fontColor(COL_FG)
+                .enabled(this.sftpMatchCount > 0)
+                .onClick((): void => {
+                  this.sftpReplaceCurrent();
+                })
+              Button('全部替换')
+                .fontSize(11)
+                .height(28)
+                .padding({ left: 10, right: 10 })
+                .backgroundColor(COL_BORDER)
+                .fontColor(COL_FG)
+                .enabled(this.sftpMatchCount > 0)
+                .onClick((): void => {
+                  this.sftpReplaceAll();
+                })
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, bottom: 10 })
+        }
+
         // 内容区：查看 → 语法高亮；编辑 → 可输入的 TextArea（二选一，不叠加）。
         // 叠加方案在 ArkUI 下走不通：TextArea 会遮住下层高亮（只剩光标可见），
         // 且它吃掉拖动手势导致无法滑动。故编辑模式直接由 TextArea 呈现文字，
@@ -10183,6 +10685,15 @@ struct Index {
                 .onChange((v: string): void => {
                   this.sftpTextContent = v;
                   this.sftpTextDirty = (v !== this.sftpTextBaseContent);
+                  // 内容变化后行索引与匹配表失效，下次用到时再重建
+                  this.sftpLineIndexDirty = true;
+                  if (this.sftpSearchOpen) {
+                    this.sftpRebuildMatches();
+                  }
+                })
+                // 光标移动 → 更新状态栏「行:列」
+                .onTextSelectionChange((selectionStart: number, _selectionEnd: number): void => {
+                  this.sftpUpdateCaret(selectionStart);
                 })
                 .onKeyEvent((e: KeyEvent): void => {
                   const kc = e.keyCode;
@@ -10228,6 +10739,10 @@ struct Index {
             .fontSize(11)
             .fontColor(COL_FG_DIM)
           Text('UTF-8')
+            .fontSize(11)
+            .fontColor(COL_FG_DIM)
+          // 光标位置 + 总行数（替代行号 gutter：TextArea 自动换行会让 gutter 错位）
+          Text(`行 ${this.sftpCaretLine}/${this.sftpLineCount} 列 ${this.sftpCaretCol}`)
             .fontSize(11)
             .fontColor(COL_FG_DIM)
           Text(this.fmtFullTime(this.sftpTextMtime))
@@ -10610,7 +11125,7 @@ struct Index {
           },
           onRefreshContainers: (): void => {
             if (this.activeTab.sessionId !== '') {
-              testNapi.quickDockerQuery(this.activeTab.sessionId);
+              testNapi.quickDockerQuery(this.activeTab.sessionId, true);
             }
           },
           onLoadResources: (): void => {
