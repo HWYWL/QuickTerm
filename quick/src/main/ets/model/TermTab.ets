@@ -45,13 +45,18 @@ export interface SysFsRow {
 }
 
 // 进程行（ps top-18 by CPU）
-export interface ProcRow {
-  pid: string;
-  user: string;
-  cpu: string;   // 百分比，1 位小数
-  mem: string;   // 百分比，1 位小数
-  command: string;
-  cpuV: number;  // 数值（0-100，行底负载色块 / 高亮配色）
+// 用 @Observed 类而非 interface：轮询回包就地改写字段，行组件以 pid 为键复用，
+// 只有数值文本会重绘，15 行不必每 3s 整体重建一次。
+// 行上不挂任何浮层（点击只上报，操作在 ProcActionDialog 里做）：浮层挂在行上就会
+// 被每轮刷新重挂而消失，这也是它被改成独立弹窗的原因。
+@Observed
+export class ProcRow {
+  pid: string = '';
+  user: string = '';
+  cpu: string = '';   // 百分比，1 位小数
+  mem: string = '';   // 百分比，1 位小数
+  command: string = '';
+  cpuV: number = 0;   // 数值（0-100，行底负载色块 / 高亮配色）
 }
 
 // 隧道状态（Rust EVT_TUNNEL JSON 解析结果）
@@ -287,6 +292,11 @@ export class TermTab {
   cacheTotal: string = '0M';
   // 系统负载（1/5/15 分钟，新监控数据源提供）
   loadText: string = '-';
+  // CPU / 内存历史（每次采样追加，最多 TREND_POINTS 个，供面板趋势条使用）
+  cpuHistory: number[] = [];
+  memHistory: number[] = [];
+  // 上一次趋势入栈时刻（ms）：监控 2s 一轮，按 10s 降采样，避免窗口被压短
+  trendTick: number = 0;
   netUp: string = '0 KB/s';
   netDown: string = '0 KB/s';
   netIface: string = '-';
@@ -324,6 +334,15 @@ export class TermTab {
   dockerInspect: DockerContainerDetails | null = null;
   dockerInspectId: string = '';
   dockerInspectQuerying: boolean = false;
+
+  // 进程操作（杀进程 / 查端口）的一次性命令结果：非空时面板底部展示结果条
+  execTitle: string = '';
+  execOut: string = '';
+  execOk: boolean = true;
+  // 命令在途标记：避免连点重复下发
+  execBusy: boolean = false;
+  // 本次命令针对的进程（成功终止后按它摘除列表行并触发回拉）
+  execPid: string = '';
 
   // 本地终端历史（滚入 scrollback 的行，段式带颜色，仅内存，关标签随对象释放）
   histSegs: ScreenSegment[][] = [];

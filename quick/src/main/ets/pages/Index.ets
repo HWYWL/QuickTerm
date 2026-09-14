@@ -15,7 +15,7 @@ import testNapi from 'libquick.so';
 
 import { RdpDiagnosticsHud, RdpRenderStats, EMPTY_RDP_RENDER_STATS } from '../view/RdpDiagnosticsHud';
 
-import { Session } from '../model/Session';
+import { Session, envLabel, envTint } from '../model/Session';
 import { SessionStore } from '../model/SessionStore';
 import { CloudSyncStore } from '../model/cloud/CloudSyncStore';
 import { CloudSyncEngine, SyncPayload } from '../model/cloud/CloudSyncEngine';
@@ -51,6 +51,7 @@ import { TransferHistoryBody, TransferRow } from '../view/TransferHistory';
 import { TransferManagerDialog } from '../view/TransferManagerDialog';
 import { PasteConfirmDialog } from '../view/PasteConfirmDialog';
 import { MonitorDialog } from '../view/MonitorDialog';
+import { ProcActionDialog } from '../view/ProcActionDialog';
 import { TunnelDialog } from '../view/TunnelDialog';
 import { BatchExecDialog, BatchResult, BatchServerItem } from '../view/BatchExecDialog';
 import { DashboardDialog, DashboardCard } from '../view/DashboardDialog';
@@ -64,6 +65,25 @@ import { RecStartReq, RecRotationReq, RecContextReq, REC_ROT_SIZE, REC_MODE_RAW,
 const DOMAIN = 0x0000;
 // RDP 右侧工具条（滑出面板）宽度（vp）
 const RDP_SIDE_W = 112;
+
+// 监控趋势条：10s 一点，滚动保留 30 点（=5 分钟窗口）。
+// 监控轮询是 2s 一轮，逐轮入栈会把窗口压成 1 分钟，所以按时间降采样。
+const TREND_POINTS = 30;
+const TREND_INTERVAL_MS = 10000;
+// 阈值告警：指标连续 2 次采样超阈值才提醒；同一指标 15 分钟内不重复推送
+const ALERT_STREAK = 2;
+const ALERT_DEDUP_MS = 900000;
+// 阈值告警的通知 id（长命令完成用 9001，区分开避免互相覆盖）
+const ALERT_NOTIFY_ID = 9002;
+
+// quick-exec 事件负载：进程操作类一次性命令（kill / renice / 查端口）的执行回执
+interface QuickExecResult {
+  session_id: string;
+  ok: boolean;
+  exit_status: number | null;
+  stdout: string;
+  stderr: string;
+}
 const EVT_CONNECTED = 1;
 const EVT_OUTPUT = 2;
 const EVT_ERROR = 3;
@@ -828,6 +848,16 @@ struct Index {
       this.termThemeKey = this.uiPrefStore.getSync('termThemeKey', 'github-dark') as string;
       setTermThemeByKey(this.termThemeKey);
       this.notifyOnDone = this.uiPrefStore.getSync('notifyOnDone', true) as boolean;
+      // 监控阈值告警（设置面板「渲染 / 通知」分类）：三项默认都是 90%
+      this.alertEnabled = this.uiPrefStore.getSync('alertEnabled', false) as boolean;
+      // 早期版本 CPU 默认 85%，把「还是旧默认值」的一次性抬到 90；手调过的原样保留
+      const savedAlertCpu = this.uiPrefStore.getSync('alertCpu', 90) as number;
+      this.alertCpu = savedAlertCpu === 85 ? 90 : savedAlertCpu;
+      if (savedAlertCpu === 85) {
+        this.uiPrefStore.putSync('alertCpu', 90);
+      }
+      this.alertMem = this.uiPrefStore.getSync('alertMem', 90) as number;
+      this.alertDisk = this.uiPrefStore.getSync('alertDisk', 90) as number;
       // 录制偏好（设置面板「录制」分类）
       this.recAutoStart = this.uiPrefStore.getSync('recAutoStart', false) as boolean;
       this.recRawMode = this.uiPrefStore.getSync('recRawMode', false) as boolean;
@@ -882,6 +912,10 @@ struct Index {
       this.uiPrefStore.putSync('dialogOpacity', this.dialogOpacity);
       this.uiPrefStore.putSync('termThemeKey', this.termThemeKey);
       this.uiPrefStore.putSync('notifyOnDone', this.notifyOnDone);
+      this.uiPrefStore.putSync('alertEnabled', this.alertEnabled);
+      this.uiPrefStore.putSync('alertCpu', this.alertCpu);
+      this.uiPrefStore.putSync('alertMem', this.alertMem);
+      this.uiPrefStore.putSync('alertDisk', this.alertDisk);
       this.uiPrefStore.putSync('recAutoStart', this.recAutoStart);
       this.uiPrefStore.putSync('recRawMode', this.recRawMode);
       this.uiPrefStore.putSync('recTimestamps', this.recTimestamps);
@@ -1236,6 +1270,7 @@ struct Index {
       this.sftpPath = '/';
       this.termRecording = false;
       this.draw();
+      this.refreshEnvBanner();
       return;
     }
     const tab = this.tabs.find((t: TermTab): boolean => t.id === id);
@@ -1246,6 +1281,7 @@ struct Index {
     this.activeTabId = id;
     this.loadActive();
     this.syncRecordingState();
+    this.refreshEnvBanner();
   }
 
   // ── 连接管理 ───────────────────────────────────────────────────────────
@@ -2452,6 +2488,11 @@ struct Index {
         this.onQuickProc(payload);
         return;
       }
+      // 9.2 一次性命令（进程操作：终止 / 降优先级 / 查端口）执行回执
+      if (event === 'quick-exec') {
+        this.onQuickExec(payload);
+        return;
+      }
       // 9.1 加速卡 / 容器采集结果
       if (event === 'quick-gpu') {
         this.onQuickGpu(payload);
@@ -3384,6 +3425,95 @@ struct Index {
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'quick proc parse err');
     }
+  }
+
+  // quick-exec 回执：进程操作类一次性命令的执行结果（stdout/stderr/退出码）。
+  // 成功终止进程后先摘除该行做即时反馈，再回拉一次列表拿远端真实状态
+  // （等下一轮 3s 轮询会让用户以为没生效）。
+  private onQuickExec(payload: string): void {
+    let r: QuickExecResult;
+    try {
+      r = JSON.parse(payload) as QuickExecResult;
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'quick exec parse err');
+      return;
+    }
+    const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === r.session_id);
+    if (!tab) {
+      return;
+    }
+    tab.execBusy = false;
+    tab.execOk = r.ok;
+    const out = r.stdout === null || r.stdout === undefined ? '' : r.stdout.trim();
+    const err = r.stderr === null || r.stderr === undefined ? '' : r.stderr.trim();
+    if (out.length > 0) {
+      tab.execOut = out;
+    } else if (err.length > 0) {
+      tab.execOut = err;
+    } else if (r.ok) {
+      tab.execOut = '执行成功（远端无输出）';
+    } else {
+      const code = r.exit_status === null || r.exit_status === undefined
+        ? '未知' : String(r.exit_status);
+      tab.execOut = '执行失败，退出码 ' + code;
+    }
+    if (r.ok && tab.execPid.length > 0) {
+      const gone = tab.execPid;
+      tab.procs = tab.procs.filter((p: ProcRow): boolean => p.pid !== gone);
+      setTimeout((): void => {
+        if (tab.sessionId.length > 0 && tab.connected) {
+          testNapi.quickProcQuery(tab.sessionId);
+        }
+      }, 600);
+    }
+    tab.execPid = '';
+    this.tabs = this.tabs.slice();
+  }
+
+  // 阈值告警：CPU / 内存 / 磁盘连续两次采样超阈值 → 系统通知。
+  // 只在应用后台时提醒（前台用户正看着面板），同一指标 15 分钟内不重复推送。
+  private checkAlerts(tab: TermTab): void {
+    if (!this.alertEnabled) {
+      return;
+    }
+    if (AppStorage.get<boolean>('appInBackground') !== true) {
+      return;
+    }
+    let disk = 0;
+    for (const d of tab.diskList) {
+      disk = Math.max(disk, Math.round(d.percent * 100));
+    }
+    this.alertOne(tab, 'cpu', tab.cpuUsage, this.alertCpu, 'CPU');
+    this.alertOne(tab, 'mem', tab.memUsage, this.alertMem, '内存');
+    this.alertOne(tab, 'disk', disk, this.alertDisk, '磁盘');
+  }
+
+  private alertOne(tab: TermTab, kind: string, value: number, limit: number, label: string): void {
+    const key = tab.id + '|' + kind;
+    const streak = value >= limit ? (this.alertStreak.get(key) ?? 0) + 1 : 0;
+    this.alertStreak.set(key, streak);
+    if (streak < ALERT_STREAK) {
+      return;
+    }
+    const last = this.alertLastPush.get(key) ?? 0;
+    if (Date.now() - last < ALERT_DEDUP_MS) {
+      return;
+    }
+    this.alertLastPush.set(key, Date.now());
+    const host = tab.session ? tab.session.displayHost() : '终端';
+    notificationManager.publish({
+      id: ALERT_NOTIFY_ID,
+      content: {
+        notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+        normal: {
+          title: host + ' ' + label + ' ' + value + '%',
+          text: '已连续两次超过阈值 ' + limit + '% ，请留意',
+          additionalText: 'QuickTerm'
+        }
+      }
+    }).catch((e: BusinessError): void => {
+      hilog.error(DOMAIN, 'quickcore', 'alert notify err %{public}d', e.code);
+    });
   }
 
   // ── 加速卡 / 容器采集结果 ────────────────────────────────────────────────
@@ -4648,12 +4778,36 @@ struct Index {
         arr.splice(idx, 1, s);
         this.sessions = arr;
       }
+      // 保存进来的是新对象，已打开的标签页还攥着旧实例（环境标记 / 会话名都从它取），
+      // 不同步就会「保存了要重启应用才生效」
+      this.syncTabsSession();
     } else {
       this.sessions = this.sessions.concat(s);
     }
     this.saveAll();
     this.showSessionDialog = false;
     this.editingSession = null;
+  }
+
+  // 会话对象被整体替换后（编辑保存 / 批量导入），把列表里的最新实例灌回已打开的标签页。
+  // TermTab.session 只是"当时那份"引用，列表行的闭包同理（见 currentSession）。
+  private syncTabsSession(): void {
+    let touched = false;
+    for (const t of this.tabs) {
+      const cur = t.session;
+      if (cur === null) {
+        continue;
+      }
+      const latest = this.sessions.find((x: Session): boolean => x.id === cur.id);
+      if (latest !== undefined && latest !== cur) {
+        t.session = latest;
+        touched = true;
+      }
+    }
+    if (touched) {
+      this.tabs = this.tabs.slice();
+    }
+    this.refreshEnvBanner();
   }
 
   duplicateSession(s: Session): void {
@@ -4942,6 +5096,15 @@ struct Index {
       }
       tab.diskList = list.slice(0, 8);
     }
+    // 趋势入栈：10s 一点（监控 2s 一轮，逐轮入栈会把 30 点窗口压成 1 分钟）
+    const nowTick = Date.now();
+    if (tab.trendTick === 0 || nowTick - tab.trendTick >= TREND_INTERVAL_MS) {
+      tab.trendTick = nowTick;
+      tab.cpuHistory = tab.cpuHistory.concat(tab.cpuUsage).slice(-TREND_POINTS);
+      tab.memHistory = tab.memHistory.concat(tab.memUsage).slice(-TREND_POINTS);
+    }
+    // 阈值告警（CPU/内存/磁盘均已更新完毕）
+    this.checkAlerts(tab);
   }
 
   // 解析 EVT_PROC：__ME__ 后为有效用户名，
@@ -4974,14 +5137,15 @@ struct Index {
         continue; // 表头行 "PID USER ..."
       }
       const cpuV = parseFloat(parts[2]) || 0;
-      rows.push({
-        pid: String(pid),
-        user: parts[1],
-        cpu: cpuV.toFixed(1),
-        mem: (parseFloat(parts[3]) || 0).toFixed(1),
-        command: parts.slice(4).join(' '),
-        cpuV: Math.min(100, Math.max(0, cpuV)),
-      });
+      // ProcRow 是 @Observed 类：必须构造实例再赋值，监听才能生效
+      const row = new ProcRow();
+      row.pid = String(pid);
+      row.user = parts[1];
+      row.cpu = cpuV.toFixed(1);
+      row.mem = (parseFloat(parts[3]) || 0).toFixed(1);
+      row.command = parts.slice(4).join(' ');
+      row.cpuV = Math.min(100, Math.max(0, cpuV));
+      rows.push(row);
       if (rows.length >= 15) {
         break; // 远端 head -n 16 已限 top-15，此处兜底
       }
@@ -5326,6 +5490,24 @@ struct Index {
 
   // ── 长命令完成通知（应用后台时命令输出停止 → 系统通知）──────────────────
   @State notifyOnDone: boolean = true;
+  // ── 监控阈值告警（设置 → 通知）：指标连续两次采样超阈值时推送系统通知 ──
+  @State alertEnabled: boolean = false;
+  @State alertCpu: number = 90;
+  @State alertMem: number = 90;
+  @State alertDisk: number = 90;
+  // 阈值告警的连续超限计数与最近推送时刻（key = tabId|指标），仅运行时内存
+  private alertStreak: Map<string, number> = new Map<string, number>();
+  private alertLastPush: Map<string, number> = new Map<string, number>();
+
+  // ── 进程操作弹窗（监控栏点进程行唤起：终止 / 降优先级 / 查端口）──────────
+  @State showProcAction: boolean = false;
+  @State procActionRow: ProcRow = new ProcRow();
+
+  // 终端顶部环境横幅的数据源：显式落一份 @State。
+  // 不直接读 tab.session.envTag —— 那是 @Observed 的嵌套属性，中途改标记不保证触发刷新
+  //（表现就是「保存了环境标记，要重启应用才变」），统一由 refreshEnvBanner() 刷新。
+  @State activeEnvTag: string = '';
+  @State activeEnvName: string = '';
   private lastTermOutputTick: number = 0;   // 最近一次终端输出时刻
   private bgHadOutput: boolean = false;     // 本次后台期间是否出现过输出
   private bgNotified: boolean = false;      // 本次后台已通知过（通知一次）
@@ -8730,10 +8912,45 @@ struct Index {
     .alignItems(VerticalAlign.Center)
   }
 
+  // 刷新环境横幅（连接成功 / 切换标签 / 保存会话后调用）。
+  // 改动点集中在这一处，横幅只认 @State，绕开嵌套属性的观察不确定性。
+  private refreshEnvBanner(): void {
+    const s = this.activeTab.session;
+    this.activeEnvTag = s === null ? '' : s.envTag;
+    this.activeEnvName = s === null ? this.activeTab.title : s.displayName();
+  }
+
   // ── UI Builders：终端工作区（终端 + SFTP 双栏）──────────────────────────
   @Builder
   terminalPanel() {
     Column() {
+      // 环境标记横幅（防手抖）：连上生产/预发机时在终端顶部压一条底色带，
+      // 敲危险命令前先愣一下。未标记环境的会话不显示。
+      if (this.activeEnvTag.length > 0) {
+        Row() {
+          Text(envLabel(this.activeEnvTag))
+            .fontSize(FS_SM)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+            .margin({ right: 8 })
+          Text(this.activeEnvName)
+            .fontSize(FS_XS)
+            .fontColor('#E6FFFFFF')
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text('环境标记')
+            .fontSize(FS_XS)
+            .fontColor('#B3FFFFFF')
+        }
+        .width('100%')
+        .height(24)
+        .padding({ left: 10, right: 10 })
+        .backgroundColor(envTint(this.activeEnvTag, 'AA'))
+        .borderRadius(RADIUS_SM)
+        .margin({ bottom: 2 })
+        .alignItems(VerticalAlign.Center)
+      }
       Stack() {
         Canvas(this.context)
           .width('100%')
@@ -9759,6 +9976,8 @@ struct Index {
           }
       }
       this.sessions = merged;
+      // 导入会整对象覆盖同 id 会话，已打开标签页要跟着换到新实例
+      this.syncTabsSession();
       this.saveAll();
       this.getUIContext().getPromptAction().showToast({ message: '导入完成：新增 ' + added + '，更新 ' + updated });
     }).catch((_e: BusinessError): void => {
@@ -9804,6 +10023,12 @@ struct Index {
         Column() {
           MonitorPanel({
             tab: this.activeTab,
+            // 右栏看板上点进程行 → 弹操作菜单（终止 / 降优先级 / 查端口）。
+            // 这里原先漏传回调，所以点了没反应（弹窗那条路径有，右栏这条没有）。
+            onProcTap: (p: ProcRow): void => {
+              this.procActionRow = p;
+              this.showProcAction = true;
+            },
             onCollapse: (): void => {
               this.monitorCollapsed = true;
             },
@@ -9971,6 +10196,9 @@ struct Index {
         cpu: tab ? tab.cpuUsage.toFixed(1) : '0',
         mem: tab ? tab.memUsage.toFixed(1) : '0',
         group: this.groupDisplayName(s.group),
+        cpuHist: tab ? tab.cpuHistory : [],
+        memHist: tab ? tab.memHistory : [],
+        envTag: s.envTag,
       });
     }
     return cards;
@@ -11100,6 +11328,10 @@ struct Index {
         MonitorDialog({
           tab: this.activeTab,
           dialogOpacity: $dialogOpacity,
+          onProcTap: (p: ProcRow): void => {
+            this.procActionRow = p;
+            this.showProcAction = true;
+          },
           onClose: (): void => {
             this.showMonitor = false;
           },
@@ -11111,6 +11343,19 @@ struct Index {
           },
           onDocker: (): void => {
             this.openDocker();
+          },
+        })
+      }
+      // 进程操作浮层：挂在页面浮层（根 Stack）上，与监控列表的 3s 刷新解耦，
+      // 避免菜单/弹窗刚展开就被重绘抹掉。
+      if (this.showProcAction) {
+        ProcActionDialog({
+          row: this.procActionRow,
+          tab: this.activeTab,
+          host: this.activeTab.session ? ' - ' + this.activeTab.session.displayHost() : '',
+          dialogOpacity: $dialogOpacity,
+          onClose: (): void => {
+            this.showProcAction = false;
           },
         })
       }
@@ -11193,6 +11438,10 @@ struct Index {
           pasteConfirmMulti: $pasteConfirmMulti,
           pasteExtraShortcuts: $pasteExtraShortcuts,
           notifyOnDone: $notifyOnDone,
+          alertEnabled: $alertEnabled,
+          alertCpu: $alertCpu,
+          alertMem: $alertMem,
+          alertDisk: $alertDisk,
           dialogOpacity: $dialogOpacity,
           wallpaper: $wallpaper,
           wallpaperOpacity: $wallpaperOpacity,

@@ -1,6 +1,46 @@
 // 会话数据模型
 // Rust 层暂只支持密码认证，私钥字段先持久化，Phase 4 接入
 import { util } from '@kit.ArkTS';
+import { T_DANGER, T_WARNING, T_SUCCESS } from './Theme';
+
+// 环境标记：'' 未标记 | 'prod' 生产 | 'stage' 预发 | 'test' 测试
+// 用途是"防手抖"——连上生产机后终端加红边 + PROD 标识，敲危险命令前先愣一下。
+export const ENV_PROD: string = 'prod';
+export const ENV_STAGE: string = 'stage';
+export const ENV_TEST: string = 'test';
+
+export function envLabel(tag: string): string {
+  if (tag === ENV_PROD) {
+    return '生产';
+  }
+  if (tag === ENV_STAGE) {
+    return '预发';
+  }
+  if (tag === ENV_TEST) {
+    return '测试';
+  }
+  return '';
+}
+
+export function envColor(tag: string): string {
+  if (tag === ENV_PROD) {
+    return T_DANGER;
+  }
+  if (tag === ENV_STAGE) {
+    return T_WARNING;
+  }
+  if (tag === ENV_TEST) {
+    return T_SUCCESS;
+  }
+  return '';
+}
+
+// 环境色的浅底版本（横幅底纹）：ArkUI 的 8 位色是 #AARRGGBB，
+// 必须在 '#' 之后插透明度——直接拼在 6 位色尾部会被当成 #RRGGBBAA 误读。
+export function envTint(tag: string, alpha: string): string {
+  const c = envColor(tag);
+  return c === '' ? '' : '#' + alpha + c.substring(1);
+}
 
 // 端口转发规则（Rust 侧后续接入）
 export interface TunnelRule {
@@ -25,6 +65,7 @@ export class Session {
   keyPassphrase: string = '';
   group: string = '';        // 分组名，'' = 未分组
   note: string = '';
+  envTag: string = '';       // 环境标记：'' 未标记 | 'prod' 生产 | 'stage' 预发 | 'test' 测试
   lastUsed: string = 'never';
   // 在线状态（会话列表红绿点）：-1 未知/探测中，0 离线（红），1 在线（绿）。
   // 运行时由 TCP 探测填充，并持久化缓存以便下次启动立即显示。
@@ -86,6 +127,7 @@ export class Session {
     s.keyPassphrase = this.keyPassphrase;
     s.group = this.group;
     s.note = this.note;
+    s.envTag = this.envTag;
     s.lastUsed = this.lastUsed;
     s.charset = this.charset;
     s.proxyType = this.proxyType;
@@ -154,6 +196,7 @@ export class Session {
     s.keyPassphrase = (o['keyPassphrase'] as string) ?? '';
     s.group = (o['group'] as string) ?? '';
     s.note = (o['note'] as string) ?? '';
+    s.envTag = (o['envTag'] as string) ?? '';
     s.lastUsed = (o['lastUsed'] as string) ?? 'never';
     // 恢复上次探测的在线状态（-1 未知 / 0 离线 / 1 在线），首次打开即可标红
     s.online = (o['online'] as number) ?? -1;

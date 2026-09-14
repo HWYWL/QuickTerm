@@ -1,7 +1,7 @@
 // 会话新建/编辑弹窗（SSH + 分组 + 备注 + 认证）
 // Serial/Telnet/代理/隧道/跳板机在后续 Phase 接入 Rust 后补齐
 // 测试连接通过 onTest 返回 Promise<string>（结果文案），由 Index 驱动真实 SSH 连接
-import { Session, TunnelRule } from '../model/Session';
+import { Session, TunnelRule, ENV_PROD, ENV_STAGE, ENV_TEST, envColor } from '../model/Session';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
@@ -24,6 +24,7 @@ export struct SessionDialogView {
   @State name: string = '';
   @State group: string = '';
   @State note: string = '';
+  @State envTag: string = ''; // 环境标记：'' 未标记 | prod 生产 | stage 预发 | test 测试
   @State host: string = '';
   @State port: string = '22';
   @State user: string = 'root';
@@ -91,6 +92,7 @@ export struct SessionDialogView {
       this.name = s.name;
       this.group = s.group;
       this.note = s.note;
+      this.envTag = s.envTag;
       this.host = s.host;
       this.port = s.port;
       this.user = s.user;
@@ -200,6 +202,7 @@ export struct SessionDialogView {
     s.keyPath = this.keyPath.trim();
     s.group = this.group.trim();
     s.note = this.note;
+    s.envTag = this.envTag;
     s.lastUsed = this.isEditing && this.editing ? this.editing.lastUsed : 'never';
     s.charset = this.charset;
     s.proxyType = this.proxyType;
@@ -494,6 +497,49 @@ export struct SessionDialogView {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
+  }
+
+  // 环境标记：连上后终端/标签/大盘按标记上色（生产=红），危险命令前多一道心理刹车
+  @Builder
+  envPicker() {
+    Column() {
+      Text('环境标记（可选）')
+        .fontSize(FS_SM)
+        .fontColor(T_TEXT_SECONDARY)
+        .width('100%')
+      Row({ space: 8 }) {
+        this.envChip('', '无')
+        this.envChip(ENV_PROD, '生产')
+        this.envChip(ENV_STAGE, '预发')
+        this.envChip(ENV_TEST, '测试')
+      }
+      .width('100%')
+      .margin({ top: 4 })
+      Text('生产环境连接后会显示红色边框与 PROD 标识，并在监控大盘上标出')
+        .fontSize(FS_XS)
+        .fontColor(T_TEXT_MUTED)
+        .width('100%')
+        .margin({ top: 4 })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  envChip(tag: string, label: string) {
+    Text(label)
+      .fontSize(FS_XS)
+      .fontColor(this.envTag === tag ? (tag === '' ? T_TEXT_PRIMARY : '#000000') : T_TEXT_SECONDARY)
+      .backgroundColor(this.envTag === tag ? (tag === '' ? '#44FFFFFF' : envColor(tag)) : '#22FFFFFF')
+      .borderRadius(RADIUS_SM)
+      .border({
+        width: 1,
+        color: this.envTag === tag ? (tag === '' ? T_TEXT_MUTED : envColor(tag)) : T_BORDER_SUBTLE
+      })
+      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .onClick((): void => {
+        this.envTag = tag;
+      })
   }
 
   // 私钥文件选择：从系统文件选择器选私钥，加密后存入应用沙箱（.enc 后缀），
@@ -1580,6 +1626,7 @@ export struct SessionDialogView {
               (v: string): void => {
                 this.note = v;
               }, false)
+            this.envPicker()
 
             // 主机 + 端口（串口时改为设备路径输入）
             if (this.proto === 'serial') {

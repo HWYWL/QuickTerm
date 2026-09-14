@@ -197,6 +197,57 @@ struct NetGraph {
   }
 }
 
+// 趋势条：CPU / 内存的历史采样（10s 一点，滚动保留 TREND_POINTS 个点）。
+// 与网络柱状图不同，这里按 0-100% 固定刻度归一——CPU/内存本身是百分比，
+// 按窗口峰值放大会把 30% 的平稳负载画成满格，失去"是否异常"的判断价值。
+@Component
+struct TrendRow {
+  @ObjectLink tab: TermTab;
+  label: string = '';
+  mode: string = 'cpu'; // 'cpu' | 'mem'
+
+  history(): number[] {
+    return this.mode === 'mem' ? this.tab.memHistory : this.tab.cpuHistory;
+  }
+
+  current(): number {
+    return this.mode === 'mem' ? this.tab.memUsage : this.tab.cpuUsage;
+  }
+
+  build() {
+    Row() {
+      Text(this.label)
+        .fontSize(FS_XS)
+        .fontColor(T_TEXT_MUTED)
+        .width(30)
+        .maxLines(1)
+      Row() {
+        ForEach(this.history(), (v: number, i: number) => {
+          Column()
+            .layoutWeight(1)
+            .height(Math.max(1, Math.min(18, v / 100 * 18)))
+            .backgroundColor(loadColor(v))
+            .borderRadius(1)
+            .margin({ right: 1 })
+            .alignSelf(ItemAlign.End)
+        }, (v: number, i: number): string => 'tr' + i + '_' + v)
+      }
+      .width('100%')
+      .height(18)
+      .layoutWeight(1)
+      .alignItems(VerticalAlign.Bottom)
+      Text(Math.round(this.current()) + '%')
+        .fontSize(FS_XS)
+        .fontColor(T_TEXT_MUTED)
+        .width(32)
+        .textAlign(TextAlign.End)
+    }
+    .width('100%')
+    .height(20)
+    .alignItems(VerticalAlign.Center)
+  }
+}
+
 @Component
 export struct MonitorPanel {
   @ObjectLink tab: TermTab;
@@ -205,6 +256,9 @@ export struct MonitorPanel {
   onSysInfo: () => void = () => {};
   onAbout: () => void = () => {};
   onDocker: () => void = () => {};
+  // 点击进程行：交给父组件打开「进程操作」浮层（见 ProcActionDialog）。
+  // 进程行自身不挂任何浮层 —— 行会随 3s 一轮的监控数据重绘，挂在上面的菜单必被顶掉。
+  onProcTap: (p: ProcRow) => void = (): void => {};
 
   // 安全读取系统信息 KV（未采集返回空串，避免 Text 显示 undefined）
   private sysKvOf(key: string): string {
@@ -376,6 +430,11 @@ export struct MonitorPanel {
       .height(20)
       .alignItems(VerticalAlign.Center)
 
+      // 趋势（近 TREND_POINTS 次采样）：柱高即百分比，颜色随 70/90 阈值告警，
+      // 右侧数字是当前值，方便与上面进度条对照
+      TrendRow({ tab: this.tab, label: 'CPU', mode: 'cpu' })
+      TrendRow({ tab: this.tab, label: '内存', mode: 'mem' })
+
       Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
 
       // ── 网络（远端 + 本机）─────────────────────────────────────────────
@@ -504,6 +563,11 @@ export struct MonitorPanel {
           .fontSize(FS_SM)
           .fontColor(T_TEXT_SECONDARY)
           .layoutWeight(1)
+        // 可操作性提示：进程行支持点开菜单（终止 / 优先级 / 端口）
+        Text('点击行操作')
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_MUTED)
+          .margin({ right: 6 })
         if (this.tab.procUser !== '') {
           Text(this.tab.procUser)
             .fontSize(FS_XS)
@@ -544,9 +608,19 @@ export struct MonitorPanel {
       } else {
         Scroll() {
           Column() {
+            // 键只取 pid：CPU/MEM 每轮都会变，一旦把数值编进键，ForEach 会判定为
+            // 新行并重建组件，15 行每 3s 整体重建一次纯属浪费。
+            // 点击行只上报事件，具体操作在 ProcActionDialog 浮层里做 —— 浮层不挂在
+            // 进程行上，列表怎么刷新都不会把它顶掉。
             ForEach(this.tab.procs, (p: ProcRow) => {
-              this.ProcLine(p)
-            }, (p: ProcRow): string => p.pid + '|' + p.cpu + '|' + p.command)
+              ProcLineView({
+                p: p,
+                tab: this.tab,
+                onTap: (row: ProcRow): void => {
+                  this.onProcTap(row);
+                }
+              })
+            }, (p: ProcRow): string => p.pid)
           }
           .width('100%')
         }
@@ -554,6 +628,48 @@ export struct MonitorPanel {
         .width('100%')
         .align(Alignment.Top)
         .scrollBar(BarState.Off)
+      }
+
+      // ── 进程操作结果条（kill / renice / 查端口回执）──────────────────────
+      // 只在有结果时出现，占位高度从进程列表里让出，不挤压常驻区块
+      if (this.tab.execOut.length > 0) {
+        Column() {
+          Row() {
+            Text(this.tab.execTitle.length > 0 ? this.tab.execTitle : '执行结果')
+              .fontSize(FS_XS)
+              .fontColor(this.tab.execOk ? T_SUCCESS : T_DANGER)
+              .layoutWeight(1)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(12)
+              .fontColor([T_TEXT_MUTED])
+              .width(16)
+              .height(16)
+              .onClick((): void => {
+                this.tab.execOut = '';
+                this.tab.execTitle = '';
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Scroll() {
+            Text(this.tab.execOut)
+              .fontSize(FS_XS)
+              .fontColor(T_TEXT_SECONDARY)
+              .width('100%')
+          }
+          .width('100%')
+          .align(Alignment.Top)
+          .constraintSize({ maxHeight: 108 })
+          .scrollBar(BarState.Off)
+        }
+        .width('100%')
+        .padding(6)
+        .margin({ bottom: 6 })
+        .borderRadius(RADIUS_SM)
+        .backgroundColor('#22888888')
       }
 
       // 版本行 + 关于入口（exclamationmark_circle，颜色对齐上方系统信息图标的 accent）
@@ -694,26 +810,38 @@ export struct MonitorPanel {
     })
   }
 
-  // 进程行：单行 CPU%/MEM%/命令（超长省略号），行底为 CPU 负载色块（统一蓝色）
-  @Builder
-  ProcLine(p: ProcRow) {
+}
+
+// 进程行：单行 CPU%/MEM%/命令（超长省略号），行底为 CPU 负载色块（统一蓝色）。
+// 独立成 @Component + @ObjectLink 的原因：@Builder 的传参不是响应式的，数值刷新
+// 只能靠 ForEach 换键重建整行，代价是 15 行每轮整体重建。
+// 点击只上报给父组件（onTap），进程操作一律在 ProcActionDialog 浮层里做：浮层不挂在
+// 本行上，进程列表怎么刷新都顶不掉它（原先挂在行上的 bindMenu 正是这么被抹掉的）。
+@Component
+struct ProcLineView {
+  @ObjectLink p: ProcRow;
+  @ObjectLink tab: TermTab;
+  // 点击整行：由父组件打开「进程操作」浮层
+  onTap: (p: ProcRow) => void = (): void => {};
+
+  build() {
     Stack({ alignContent: Alignment.Start }) {
       Row()
-        .width(Math.min(100, Math.max(0, p.cpuV)) + '%')
+        .width(Math.min(100, Math.max(0, this.p.cpuV)) + '%')
         .height('100%')
         .backgroundColor('#334d9eff')
       Row() {
-        Text(p.cpu)
+        Text(this.p.cpu)
           .fontSize(FS_XS)
           .fontColor(T_TEXT_SECONDARY)
           .width(40)
           .textAlign(TextAlign.End)
-        Text(p.mem)
+        Text(this.p.mem)
           .fontSize(FS_XS)
           .fontColor(T_TEXT_SECONDARY)
           .width(40)
           .textAlign(TextAlign.End)
-        Text(p.command)
+        Text(this.p.command)
           .fontSize(FS_XS)
           .fontColor(T_TEXT_PRIMARY)
           .layoutWeight(1)
@@ -731,5 +859,10 @@ export struct MonitorPanel {
     .borderRadius(2)
     .clip(true)
     .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
+    // 整行点击 → 上报父组件弹「进程操作」浮层：浮层不挂在本行上，
+    // 3s 一轮的数据刷新不会再把它顶掉（这正是原先行上 bindMenu 的老毛病）
+    .onClick((): void => {
+      this.onTap(this.p);
+    })
   }
 }

@@ -120,6 +120,8 @@ extern "C" {
     int32_t quick_monitor_query(const char* session_id);
     int32_t quick_sysinfo_query(const char* session_id);
     int32_t quick_proc_query(const char* session_id);
+    // 一次性命令执行（监控面板的进程操作；结果经 quick-exec 事件返回）
+    int32_t quick_exec_command(const char* session_id, const char* command);
 
     // 加速卡 / 容器采集（结果经 quick-gpu / quick-npu / quick-docker /
     // quick-docker-res / quick-docker-inspect 事件返回）
@@ -708,6 +710,17 @@ static napi_value QuickProcQuery(napi_env env, napi_callback_info info) {
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     std::string sid = QuickGetStr(env, args[0]);
     return QuickMakeInt(env, quick_proc_query(sid.c_str()));
+}
+
+// ArkTS: quickExecCommand(sessionId, command): number —— 在会话上执行一条一次性命令
+// 退出码 / stdout / stderr 一并经 quick-exec 事件回传，供进程操作（kill/renice）反馈结果
+static napi_value QuickExecCommand(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    std::string cmd = QuickGetStr(env, args[1]);
+    return QuickMakeInt(env, quick_exec_command(sid.c_str(), cmd.c_str()));
 }
 
 // 加速卡 / 容器采集：单会话参数（sessionId）
@@ -1465,6 +1478,7 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickMonitorQuery", nullptr, QuickMonitorQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSysinfoQuery", nullptr, QuickSysinfoQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickProcQuery", nullptr, QuickProcQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickExecCommand", nullptr, QuickExecCommand, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickGpuQuery", nullptr, QuickGpuQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickNpuQuery", nullptr, QuickNpuQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickDockerQuery", nullptr, QuickDockerQuery, nullptr, nullptr, nullptr, napi_default, nullptr },

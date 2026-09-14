@@ -1383,6 +1383,44 @@ pub extern "C" fn quick_monitor_query(session_id: *const c_char) -> i32 {
     0
 }
 
+/// 在指定会话上执行一条一次性命令（监控面板的进程操作：kill / renice / 端口查询）。
+///
+/// 与采集类探测的区别：这里把 stdout / stderr / 退出码一并回传，前端据此提示成败；
+/// 命令由前端用已解析出的数字 PID 现场拼装（不接受任意用户输入直传）；
+/// 独立于 monitor 采样器，不占用采样租约，故不会打乱 CPU/网络的差分快照。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_exec_command(session_id: *const c_char, command: *const c_char) -> i32 {
+    let session_id = cstr(session_id);
+    let command = cstr(command);
+    if session_id.is_empty() || command.is_empty() {
+        return -1;
+    }
+    let manager = manager();
+    crate::runtime::spawn(async move {
+        let result =
+            exec_ssh_session_command(&manager, &session_id, command.as_bytes(), Duration::from_secs(10))
+                .await;
+        let payload = match result {
+            Ok(output) => json!({
+                "session_id": session_id,
+                "ok": output.exit_status.unwrap_or(255) == 0,
+                "exit_status": output.exit_status,
+                "stdout": output.stdout,
+                "stderr": output.stderr,
+            }),
+            Err(error) => json!({
+                "session_id": session_id,
+                "ok": false,
+                "exit_status": null,
+                "stdout": "",
+                "stderr": error.to_string(),
+            }),
+        };
+        emit_str("quick-exec", &payload.to_string());
+    });
+    0
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn quick_sysinfo_query(session_id: *const c_char) -> i32 {
     let session_id = cstr(session_id);

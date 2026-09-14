@@ -4,7 +4,7 @@
 //       分组头单击折叠/展开、长按分组菜单（重命名/删除空分组/新建分组）；
 //       垂直拖拽在分组内排序（行交换，松手持久化）；搜索过滤时禁用拖拽
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { Session } from '../model/Session';
+import { Session, envLabel, envColor } from '../model/Session';
 import { WelcomeRow } from '../model/Types';
 import { T_BG_ROOT, T_BG_PANEL, T_BG_ELEVATED, T_BG_HOVER, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DELETE_RED, T_SUCCESS, T_DANGER,
@@ -604,11 +604,26 @@ export struct WelcomeView {
       if (this.compact) {
         // 侧栏模式：双行（名称 / user@host:port），对应桌面版 SessionRow compact
         Column() {
-          Text(row.session ? row.session.displayName() : '')
-            .fontSize(FS_SM)
-            .fontColor(T_TEXT_PRIMARY)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Row() {
+            Text(row.session ? row.session.displayName() : '')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_PRIMARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            // 环境标记：选主机时就看得见「这台是生产」，不用连上才发现
+            if (row.session && row.session.envTag !== '') {
+              Text(envLabel(row.session.envTag))
+                .fontSize(9)
+                .fontColor('#000000')
+                .backgroundColor(envColor(row.session.envTag))
+                .borderRadius(3)
+                .padding({ left: 3, right: 3, top: 1, bottom: 1 })
+                .margin({ left: 4 })
+            }
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
           Text(row.session
             ? (row.session.user !== '' ? row.session.user + '@' : '') + row.session.displayHost()
             : '')

@@ -34,6 +34,11 @@ export struct UIPrefsDialog {
   @Link pasteConfirmMulti: boolean;
   @Link pasteExtraShortcuts: boolean;
   @Link notifyOnDone: boolean;
+  // ── 监控阈值告警（设置 → 通知分类）──────────────────────────────────
+  @Link alertEnabled: boolean;
+  @Link alertCpu: number;
+  @Link alertMem: number;
+  @Link alertDisk: number;
   @Link dialogOpacity: number;
   @Link wallpaper: string;
   @Link wallpaperOpacity: number;
@@ -98,7 +103,7 @@ export struct UIPrefsDialog {
   private uiPrefItems: UIPrefItem[] = [
     { icon: $r('sys.symbol.textformat'), label: '字体' },
     { icon: $r('sys.symbol.keyboard'), label: '输入' },
-    { icon: $r('sys.symbol.eye'), label: '渲染' },
+    { icon: $r('sys.symbol.eye'), label: '渲染 / 通知' },
     { icon: $r('sys.symbol.paintbrush'), label: '壁纸' },
     { icon: $r('sys.symbol.paintbrush'), label: '文本高亮' },
     { icon: $r('sys.symbol.keyboard'), label: '快捷键' },
@@ -507,6 +512,31 @@ export struct UIPrefsDialog {
     .onClick((): void => {
       this.uiPrefSel = index;
     })
+  }
+
+  // 阈值滑杆：50-99% 步进 1，拖动即写回设置（父组件负责持久化）
+  @Builder
+  alertRow(label: string, value: number, onChg: (v: number) => void) {
+    Row() {
+      Text(label)
+        .fontSize(FS_SM)
+        .fontColor(T_TEXT_SECONDARY)
+        .width(72)
+      Slider({ value: value, min: 50, max: 99, step: 1, style: SliderStyle.OutSet })
+        .layoutWeight(1)
+        .selectedColor(COL_ACCENT)
+        .onChange((v: number): void => {
+          onChg(Math.round(v));
+        })
+      Text(Math.round(value) + '%')
+        .fontSize(FS_XS)
+        .fontColor(COL_FG_DIM)
+        .width(40)
+        .textAlign(TextAlign.End)
+    }
+    .width('100%')
+    .margin({ top: 6 })
+    .alignItems(VerticalAlign.Center)
   }
 
   build() {
@@ -1151,6 +1181,46 @@ export struct UIPrefsDialog {
                   }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
+
+                Column() {
+                  Text('监控告警')
+                    .fontSize(FS_MD)
+                    .fontColor(COL_FG)
+                  Text('CPU / 内存 / 磁盘连续两次采样超过阈值时推送系统通知；仅应用在后台时提醒，同一指标 15 分钟内不重复。')
+                    .fontSize(FS_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  Row() {
+                    Text('启用阈值告警')
+                      .fontSize(FS_SM)
+                      .fontColor(T_TEXT_SECONDARY)
+                      .layoutWeight(1)
+                    Toggle({ type: ToggleType.Switch, isOn: this.alertEnabled })
+                      .selectedColor(COL_ACCENT)
+                      .onChange((isOn: boolean): void => {
+                        this.alertEnabled = isOn;
+                        this.onSaveTermPrefs();
+                      })
+                    }
+                  .width('100%')
+                  .margin({ top: 6 })
+                  .alignItems(VerticalAlign.Center)
+                  this.alertRow('CPU 阈值', this.alertCpu, (v: number): void => {
+                    this.alertCpu = v;
+                    this.onSaveTermPrefs();
+                  })
+                  this.alertRow('内存阈值', this.alertMem, (v: number): void => {
+                    this.alertMem = v;
+                    this.onSaveTermPrefs();
+                  })
+                  this.alertRow('磁盘阈值', this.alertDisk, (v: number): void => {
+                    this.alertDisk = v;
+                    this.onSaveTermPrefs();
+                  })
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                .opacity(this.alertEnabled ? 1 : 0.45)
                 }
               .width('100%')
               .alignItems(HorizontalAlign.Start)

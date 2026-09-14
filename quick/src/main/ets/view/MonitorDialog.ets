@@ -3,7 +3,7 @@
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_ACCENT, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD, RADIUS_LG, T_BG_ELEVATED, T_TERM_BG,
   T_BTN_SECONDARY, T_SUCCESS, T_WARNING, T_DANGER, T_BG_PANEL } from '../model/Theme';
-import { TermTab } from '../model/TermTab';
+import { TermTab, ProcRow } from '../model/TermTab';
 import { MonitorPanel } from './MonitorPanel';
 
 const COL_FG: string = T_TEXT_PRIMARY;
@@ -20,6 +20,8 @@ export struct MonitorDialog {
   onSysInfo: () => void = (): void => {};
   onAbout: () => void = (): void => {};
   onDocker: () => void = (): void => {};
+  // 点击进程行 → 交给 Index 弹「进程操作」浮层（浮层挂在页面浮层上，不随列表刷新消失）
+  onProcTap: (p: ProcRow) => void = (): void => {};
 
   private panelBlur(hex: string): string {
     const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
@@ -54,6 +56,9 @@ export struct MonitorDialog {
             },
             onDocker: (): void => {
               this.onDocker();
+            },
+            onProcTap: (row: ProcRow): void => {
+              this.onProcTap(row);
             },
           })
           }

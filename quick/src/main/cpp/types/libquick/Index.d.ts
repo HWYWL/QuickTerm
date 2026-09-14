@@ -114,6 +114,10 @@ export const quickMonitorQuery: (sessionId: string) => number;
 export const quickSysinfoQuery: (sessionId: string) => number;
 export const quickProcQuery: (sessionId: string) => number;
 
+// 一次性命令执行（监控面板的进程操作：kill / renice / 端口查询）
+// quick-exec → { session_id, ok, exit_status, stdout, stderr }
+export const quickExecCommand: (sessionId: string, command: string) => number;
+
 // 加速卡 / 容器采集
 // quick-gpu            → { session_id, ok, data: GpuOverview }
 // quick-npu            → { session_id, ok, data: NpuOverview }
