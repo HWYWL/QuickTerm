@@ -19,6 +19,7 @@ export struct MonitorDialog {
   onClose: () => void = (): void => {};
   onSysInfo: () => void = (): void => {};
   onAbout: () => void = (): void => {};
+  onDocker: () => void = (): void => {};
 
   private panelBlur(hex: string): string {
     const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
@@ -50,6 +51,9 @@ export struct MonitorDialog {
             },
             onAbout: (): void => {
               this.onAbout();
+            },
+            onDocker: (): void => {
+              this.onDocker();
             },
           })
           }

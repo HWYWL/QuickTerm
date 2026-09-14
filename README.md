@@ -73,7 +73,14 @@
 ### 运维辅助
 
 - 系统信息面板（`SysInfoDialog` / `SysInfoState`）
-- 实时监控面板（`MonitorPanel` / `MonitorDialog`）与仪表盘（`DashboardDialog`）
+- 实时监控面板（`MonitorPanel` / `MonitorDialog`）与仪表盘（`DashboardDialog`），
+  含 CPU / 内存 / 网络 / 磁盘 / 进程，以及加速卡与容器（见下）
+- 加速卡监控：NVIDIA GPU 与核显（Intel / AMD APU / ARM 上的 Mali、Adreno、Rockchip，
+  纯 sysfs 探测，`monitoring/gpu`）、昇腾 NPU（`monitoring/ascend_npu`）的利用率、
+  显存、温度、功耗，随监控面板 10s 轮询；ARM 平台远端装了 `inxi` 时自动用它补齐
+  核显型号（设备树名字只能给出 `rk3588-mali` 这类串），未安装则在面板上提示安装
+- 容器监控与管理（`monitoring/docker` / `DockerDialog`）：容器列表与实时资源占用、容器详情
+  （入口、挂载、网络、重启次数）、镜像 / 卷 / 网络 / Compose 项目浏览
 - 远程执行（`remote_exec`）、会话录制（`recording`）、历史检索（`history`）
 - 导入既有终端工具配置（`importer`）、便携快照（`portable_snapshot`）
 - 网络状态感知：网络世代栅栏（`network_generation_fence`）+ Happy Eyeballs 连接（`happy_eyeballs_connector`）
@@ -247,6 +254,13 @@ rustup target add aarch64-unknown-linux-ohos
 **连接体验**
 
 - ⚡️ IPv4 / IPv6 并发竞速（Happy Eyeballs）+ 网络世代栅栏，消除连接卡顿
+
+**运维监控**
+
+- 🎛 **加速卡监控**：NVIDIA GPU、核显（Intel / AMD APU / ARM SoC）与昇腾 NPU 的利用率、
+  显存、温度、功耗，直接并入右侧监控栏
+- 🐳 **容器监控与管理**：容器列表 + 实时资源占用，容器详情（入口 / 挂载 / 网络 / 重启次数），
+  以及镜像、卷、网络、Compose 项目浏览
 
 **其他**
 

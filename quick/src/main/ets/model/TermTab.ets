@@ -68,6 +68,171 @@ export interface TunnelInfo {
   msg: string;
 }
 
+// ── 加速卡 / 容器模型（quick-gpu / quick-npu / quick-docker 系列事件）──
+// 字段名与 Rust 侧 serde 输出保持一致（snake_case），不做二次映射。
+
+export interface GpuRow {
+  index: number;
+  uuid: string;
+  name: string;
+  // 厂商展示名（NVIDIA / Intel / AMD / ARM / Qualcomm / Rockchip …）
+  vendor: string;
+  // 核显：显存与系统内存共享（UMA），卡片上把显存栏标注成「共享内存」
+  integrated: boolean;
+  temperature_c: number | null;
+  utilization_gpu_percent: number | null;
+  utilization_memory_percent: number | null;
+  memory_total_mb: number;
+  memory_used_mb: number;
+  memory_free_mb: number;
+  power_draw_w: number | null;
+  power_limit_w: number | null;
+  fan_speed_percent: number | null;
+  pstate: string;
+}
+
+export interface GpuProcessRow {
+  gpu_uuid: string;
+  gpu_index: number | null;
+  pid: number;
+  process_name: string;
+  used_memory_mb: number;
+}
+
+export interface GpuOverview {
+  available: boolean;
+  driver_version: string;
+  cuda_version: string;
+  // 远端内核架构（uname -m，如 aarch64 / x86_64）
+  arch: string;
+  // ARM 平台上远端是否装有 inxi：没装时监控面板提示可安装以补齐核显数据
+  inxi_available: boolean;
+  gpus: GpuRow[];
+  processes: GpuProcessRow[];
+}
+
+export interface NpuRow {
+  index: number;
+  chip_id: number;
+  physical_id: number | null;
+  device_key: string;
+  name: string;
+  health: string;
+  bus_id: string;
+  temperature_c: number | null;
+  utilization_aicore_percent: number | null;
+  utilization_memory_percent: number | null;
+  memory_total_mb: number;
+  memory_used_mb: number;
+  memory_free_mb: number;
+  memory_kind: string;
+  hbm_total_mb: number | null;
+  hbm_used_mb: number | null;
+  power_draw_w: number | null;
+}
+
+export interface NpuProcessRow {
+  npu_index: number;
+  chip_id: number;
+  device_key: string;
+  pid: number;
+  process_name: string;
+  used_memory_mb: number;
+}
+
+export interface NpuOverview {
+  available: boolean;
+  driver_version: string;
+  cann_version: string;
+  npus: NpuRow[];
+  processes: NpuProcessRow[];
+}
+
+export interface DockerContainerStatsRow {
+  cpu_percent: number;
+  memory_percent: number;
+  memory_usage: string;
+  net_io: string;
+  block_io: string;
+  pids: string;
+}
+
+export interface DockerContainerRow {
+  id: string;
+  name: string;
+  image: string;
+  status: string;
+  state: string;
+  ports: string;
+  created_at: string;
+  size: string;
+  stats: DockerContainerStatsRow | null;
+}
+
+export interface DockerOverview {
+  available: boolean;
+  version: string;
+  compose_available: boolean;
+  containers: DockerContainerRow[];
+}
+
+export interface DockerImageRow {
+  id: string;
+  repository: string;
+  tag: string;
+  size: string;
+  created_since: string;
+}
+
+export interface DockerVolumeRow {
+  driver: string;
+  name: string;
+}
+
+export interface DockerNetworkRow {
+  id: string;
+  name: string;
+  driver: string;
+  scope: string;
+}
+
+export interface DockerComposeProjectRow {
+  name: string;
+  status: string;
+  config_files: string;
+}
+
+export interface DockerResources {
+  images: DockerImageRow[];
+  volumes: DockerVolumeRow[];
+  networks: DockerNetworkRow[];
+  compose_projects: DockerComposeProjectRow[];
+}
+
+export interface DockerMountRow {
+  kind: string;
+  source: string;
+  destination: string;
+  mode: string;
+  rw: boolean;
+}
+
+export interface DockerContainerNetworkRow {
+  name: string;
+  ip_address: string;
+}
+
+export interface DockerContainerDetails {
+  stats: DockerContainerStatsRow | null;
+  started_at: string;
+  finished_at: string;
+  restart_count: number;
+  entrypoint: string;
+  command: string;
+  mounts: DockerMountRow[];
+  networks: DockerContainerNetworkRow[];
+}
+
 // RDP 远程桌面运行时状态（独立弹窗，随会话存续；画面由原生 GL 渲染器直出，
 // ArkTS 侧不再持有帧数据）
 @Observed
@@ -142,6 +307,19 @@ export class TermTab {
   procUser: string = '';
   procQuerying: boolean = false;
   lastProcQuery: number = 0;
+
+  // 加速卡 / 容器监控（监控栏展开或 Docker 面板打开时每 10s 轮询）
+  gpu: GpuOverview | null = null;
+  npu: NpuOverview | null = null;
+  docker: DockerOverview | null = null;
+  lastAccelQuery: number = 0;
+  // 镜像/卷/网络/Compose：仅在 Docker 面板切页时按需拉取，不参与轮询
+  dockerRes: DockerResources | null = null;
+  dockerResQuerying: boolean = false;
+  // 容器详情（点击容器后拉取，containerId 用于丢弃过期响应）
+  dockerInspect: DockerContainerDetails | null = null;
+  dockerInspectId: string = '';
+  dockerInspectQuerying: boolean = false;
 
   // 本地终端历史（滚入 scrollback 的行，段式带颜色，仅内存，关标签随对象释放）
   histSegs: ScreenSegment[][] = [];

@@ -45,6 +45,12 @@ else()
         "安装 rustup 后会自动恢复按源码增量重建。")
 endif()
 
+# 依赖必须覆盖 src 下全部 .rs。此前只列了 lib.rs/ssh.rs/sftp.rs，改动其它模块
+# （例如 core/monitoring/gpu.rs）时 ninja 认为 libquickcore.a 仍是最新的，cargo
+# 根本不会执行，产物静默停留在旧版本。
+file(GLOB_RECURSE RUST_CORE_SOURCES
+    ${NATIVERENDER_ROOT_PATH}/rust/src/*.rs)
+
 if(RUST_CARGO_AVAILABLE)
     add_custom_command(
         OUTPUT ${RUST_OUT_LIB}
@@ -52,9 +58,7 @@ if(RUST_CARGO_AVAILABLE)
         WORKING_DIRECTORY ${NATIVERENDER_ROOT_PATH}/rust
         DEPENDS
             ${NATIVERENDER_ROOT_PATH}/rust/Cargo.toml
-            ${NATIVERENDER_ROOT_PATH}/rust/src/lib.rs
-            ${NATIVERENDER_ROOT_PATH}/rust/src/ssh.rs
-            ${NATIVERENDER_ROOT_PATH}/rust/src/sftp.rs
+            ${RUST_CORE_SOURCES}
             ${NATIVERENDER_ROOT_PATH}/rust/.cargo/config.toml
         COMMENT "Building quickcore (Rust) for ${RUST_TARGET}"
         VERBATIM
@@ -75,6 +79,11 @@ endif()
 set(QUICKTERM_OUT_LIB ${NATIVERENDER_ROOT_PATH}/rust/quickterm/target_quickterm/${RUST_TARGET}/release/libquickterm.a)
 message(STATUS "quickterm rust lib: ${QUICKTERM_OUT_LIB}")
 
+# 同上：依赖覆盖 src 下全部 .rs（约 200 个模块）。只列 lib.rs/ffi.rs 会让
+# 子模块改动（如 core/monitoring/gpu.rs）无法触发 cargo 重建。
+file(GLOB_RECURSE QUICKTERM_RUST_SOURCES
+    ${NATIVERENDER_ROOT_PATH}/rust/quickterm/src/*.rs)
+
 if(RUST_CARGO_AVAILABLE)
     add_custom_command(
         OUTPUT ${QUICKTERM_OUT_LIB}
@@ -82,8 +91,7 @@ if(RUST_CARGO_AVAILABLE)
         WORKING_DIRECTORY ${NATIVERENDER_ROOT_PATH}/rust/quickterm
         DEPENDS
             ${NATIVERENDER_ROOT_PATH}/rust/quickterm/Cargo.toml
-            ${NATIVERENDER_ROOT_PATH}/rust/quickterm/src/lib.rs
-            ${NATIVERENDER_ROOT_PATH}/rust/quickterm/src/ffi.rs
+            ${QUICKTERM_RUST_SOURCES}
             ${NATIVERENDER_ROOT_PATH}/rust/quickterm/.cargo/config.toml
         COMMENT "Building quickterm (Rust) for ${RUST_TARGET}"
         VERBATIM

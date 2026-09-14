@@ -20,7 +20,8 @@ import { SessionStore } from '../model/SessionStore';
 import { CloudSyncStore } from '../model/cloud/CloudSyncStore';
 import { CloudSyncEngine, SyncPayload } from '../model/cloud/CloudSyncEngine';
 import { CloudCrypto } from '../model/cloud/CloudCrypto';
-import { TermTab, RdpState, SysCpuUsage, SysMemRow, SysSwapRow, SysNetRow, SysFsRow, ProcRow, TunnelInfo } from '../model/TermTab';
+import { TermTab, RdpState, SysCpuUsage, SysMemRow, SysSwapRow, SysNetRow, SysFsRow, ProcRow, TunnelInfo,
+  GpuOverview, NpuOverview, DockerOverview, DockerResources, DockerContainerDetails } from '../model/TermTab';
 import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCounter, idxToColor,
   setTermThemeByKey, termFgColor, TERM_THEMES, TermTheme, HighlightRule, HlSpan,
   defaultHighlightRules, computeHighlights,
@@ -53,6 +54,7 @@ import { MonitorDialog } from '../view/MonitorDialog';
 import { TunnelDialog } from '../view/TunnelDialog';
 import { BatchExecDialog, BatchResult, BatchServerItem } from '../view/BatchExecDialog';
 import { DashboardDialog, DashboardCard } from '../view/DashboardDialog';
+import { DockerDialog, DockerTab } from '../view/DockerDialog';
 import { HlRuleDialog } from '../view/HlRuleDialog';
 import { SnippetsDialog } from '../view/SnippetsDialog';
 import { RecordingDialog } from '../view/RecordingDialog';
@@ -524,6 +526,9 @@ struct Index {
   @State showTerminal: boolean = true;
   @State fileTab: number = 0; // 0=Files 1=收藏 2=Tunnels
   @State showMonitor: boolean = false;
+  // Docker 容器管理弹窗（由监控面板或右键菜单打开）
+  @State showDocker: boolean = false;
+  @State dockerTab: number = DockerTab.CONTAINERS;
   // 隧道（端口转发）添加对话框表单
   @State showTunnelDialog: boolean = false;
   @State tunnelKind: string = 'L';
@@ -1024,8 +1029,8 @@ struct Index {
       if (t.kind !== 'terminal' || !t.connected || t.sessionId === '') {
         return;
       }
-      // 监控栏折叠时不采集（省流量）；系统信息弹窗打开时也需数据，故放行
-      if (this.monitorCollapsed && !this.showSysInfo) {
+      // 监控栏折叠时不采集（省流量）；系统信息 / Docker 弹窗打开时也需数据，故放行
+      if (this.monitorCollapsed && !this.showSysInfo && !this.showDocker) {
         return;
       }
       const now = Date.now();
@@ -1036,6 +1041,14 @@ struct Index {
       if (now - t.lastProcQuery >= 3000) {
         t.lastProcQuery = now;
         testNapi.quickProcQuery(t.sessionId);
+      }
+      // 加速卡/容器：采集脚本较重（nvidia-smi / npu-smi / docker ps -a），
+      // 折叠期间只在 Docker 弹窗打开时才继续轮询。
+      if ((!this.monitorCollapsed || this.showDocker) && now - t.lastAccelQuery >= 10000) {
+        t.lastAccelQuery = now;
+        testNapi.quickGpuQuery(t.sessionId);
+        testNapi.quickNpuQuery(t.sessionId);
+        testNapi.quickDockerQuery(t.sessionId);
       }
     }, 1000);
   }
@@ -2345,6 +2358,27 @@ struct Index {
         this.onQuickProc(payload);
         return;
       }
+      // 9.1 加速卡 / 容器采集结果
+      if (event === 'quick-gpu') {
+        this.onQuickGpu(payload);
+        return;
+      }
+      if (event === 'quick-npu') {
+        this.onQuickNpu(payload);
+        return;
+      }
+      if (event === 'quick-docker') {
+        this.onQuickDocker(payload);
+        return;
+      }
+      if (event === 'quick-docker-res') {
+        this.onQuickDockerRes(payload);
+        return;
+      }
+      if (event === 'quick-docker-inspect') {
+        this.onQuickDockerInspect(payload);
+        return;
+      }
       // 10. 会话录制状态（payload 含 session_id + recording + file_path）
       if (event === 'quick-rec-state') {
         this.onQuickRecState(payload);
@@ -3253,6 +3287,121 @@ struct Index {
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'quick proc parse err');
     }
+  }
+
+  // ── 加速卡 / 容器采集结果 ────────────────────────────────────────────────
+  // 三者 payload 统一为 { session_id, ok, data }，data 是 parse_* 输出的 JSON 串。
+  // 采集失败（SSH 通道异常）时静默保留上一次数据，避免面板闪成空态。
+
+  private onQuickGpu(payload: string): void {
+    this.applyAccelData(payload, (tab: TermTab, data: string): void => {
+      tab.gpu = JSON.parse(data) as GpuOverview;
+    });
+  }
+
+  private onQuickNpu(payload: string): void {
+    this.applyAccelData(payload, (tab: TermTab, data: string): void => {
+      tab.npu = JSON.parse(data) as NpuOverview;
+    });
+  }
+
+  private onQuickDocker(payload: string): void {
+    this.applyAccelData(payload, (tab: TermTab, data: string): void => {
+      tab.docker = JSON.parse(data) as DockerOverview;
+    });
+  }
+
+  private applyAccelData(payload: string, assign: (tab: TermTab, data: string) => void): void {
+    try {
+      const p = JSON.parse(payload) as Record<string, Object>;
+      const sid = p['session_id'] as string;
+      const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === sid);
+      if (!tab || p['ok'] !== true) {
+        return;
+      }
+      assign(tab, p['data'] as string);
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'quick accel parse err');
+    }
+  }
+
+  private onQuickDockerRes(payload: string): void {
+    try {
+      const p = JSON.parse(payload) as Record<string, Object>;
+      const sid = p['session_id'] as string;
+      const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === sid);
+      if (!tab) {
+        return;
+      }
+      tab.dockerResQuerying = false;
+      if (p['ok'] === true) {
+        tab.dockerRes = JSON.parse(p['data'] as string) as DockerResources;
+      }
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'quick docker resources parse err');
+    }
+  }
+
+  private onQuickDockerInspect(payload: string): void {
+    try {
+      const p = JSON.parse(payload) as Record<string, Object>;
+      const sid = p['session_id'] as string;
+      const cid = p['container_id'] as string;
+      const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === sid);
+      if (!tab) {
+        return;
+      }
+      // 丢弃已切走容器的迟到响应（用户可能连点了两个容器）
+      if (tab.dockerInspectId !== cid) {
+        return;
+      }
+      tab.dockerInspectQuerying = false;
+      if (p['ok'] === true) {
+        tab.dockerInspect = JSON.parse(p['data'] as string) as DockerContainerDetails;
+      } else {
+        tab.dockerInspect = null;
+        this.getUIContext().getPromptAction().showToast({
+          message: '容器详情读取失败: ' + (p['error'] as string).substring(0, 80)
+        });
+      }
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'quick docker inspect parse err');
+    }
+  }
+
+  // 打开 Docker 弹窗：立即拉一次容器列表，镜像/卷/网络/Compose 由弹窗按页请求
+  private openDocker(): void {
+    const tab = this.activeTab;
+    if (tab.sessionId === '') {
+      this.getUIContext().getPromptAction().showToast({ message: '当前会话未连接' });
+      return;
+    }
+    this.dockerTab = DockerTab.CONTAINERS;
+    this.showDocker = true;
+    tab.dockerInspect = null;
+    tab.dockerInspectId = '';
+    testNapi.quickDockerQuery(tab.sessionId);
+  }
+
+  // 按需拉取镜像/卷/网络/Compose（同一会话 3s 内不重复请求）
+  private requestDockerResources(): void {
+    const tab = this.activeTab;
+    if (tab.sessionId === '' || tab.dockerResQuerying) {
+      return;
+    }
+    tab.dockerResQuerying = true;
+    testNapi.quickDockerResourcesQuery(tab.sessionId);
+  }
+
+  private requestDockerInspect(containerId: string): void {
+    const tab = this.activeTab;
+    if (tab.sessionId === '' || containerId === '') {
+      return;
+    }
+    tab.dockerInspect = null;
+    tab.dockerInspectId = containerId;
+    tab.dockerInspectQuerying = true;
+    testNapi.quickDockerInspectQuery(tab.sessionId, containerId);
   }
 
   // ── 连接后的初始目录 ──────────────────────────────────────────────────────
@@ -9274,6 +9423,9 @@ struct Index {
             onAbout: (): void => {
               this.showAbout = true;
             },
+            onDocker: (): void => {
+              this.openDocker();
+            },
           })
           }
         .layoutWeight(1)
@@ -10441,6 +10593,37 @@ struct Index {
           },
           onAbout: (): void => {
             this.showAbout = true;
+          },
+          onDocker: (): void => {
+            this.openDocker();
+          },
+        })
+      }
+      if (this.showDocker) {
+        DockerDialog({
+          tab: this.activeTab,
+          dialogOpacity: $dialogOpacity,
+          pageIndex: $dockerTab,
+          onClose: (): void => {
+            this.showDocker = false;
+            this.activeTab.dockerInspectId = '';
+          },
+          onRefreshContainers: (): void => {
+            if (this.activeTab.sessionId !== '') {
+              testNapi.quickDockerQuery(this.activeTab.sessionId);
+            }
+          },
+          onLoadResources: (): void => {
+            this.requestDockerResources();
+          },
+          onInspect: (containerId: string): void => {
+            if (containerId === '') {
+              this.activeTab.dockerInspect = null;
+              this.activeTab.dockerInspectId = '';
+              this.activeTab.dockerInspectQuerying = false;
+              return;
+            }
+            this.requestDockerInspect(containerId);
           },
         })
       }

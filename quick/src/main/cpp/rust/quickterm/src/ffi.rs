@@ -19,6 +19,14 @@ use serde_json::{Value, json};
 use crate::bridge::{self, AppHandle, EventEmitter};
 use crate::config::TunnelConfig;
 use crate::core::rdp::{RdpConnectConfig, RdpInputEvent, RdpSessionManager};
+use crate::core::monitoring::ascend_npu::{ASCEND_NPU_OVERVIEW_SCRIPT, parse_npu_overview_output};
+use crate::core::monitoring::docker::{
+    docker_compose_projects_script, docker_container_details_script, docker_images_script,
+    docker_networks_script, docker_overview_script, docker_volumes_script, parse_compose_projects,
+    parse_docker_container_details_output, parse_docker_images_output, parse_docker_networks_output,
+    parse_docker_overview_output, parse_docker_volumes_output,
+};
+use crate::core::monitoring::gpu::{GPU_OVERVIEW_SCRIPT, parse_gpu_overview_output};
 use crate::core::monitoring::stats::{RemoteStatsSampler, build_stats_script, parse_stats_output};
 use crate::core::remote_exec::exec_ssh_session_command;
 use crate::core::sftp::{
@@ -1306,6 +1314,187 @@ pub extern "C" fn quick_proc_query(session_id: *const c_char) -> i32 {
             .map(|o| o.stdout)
             .map_err(|e| e.to_string());
         emit_query("quick-proc", &session_id, result);
+    });
+    0
+}
+
+// ── 加速卡 / 容器采集（GPU / NPU / Docker）─────────────────────────────────
+//
+// 三者共用同一套模式：core::monitoring 下的脚本常量走远端 exec，stdout 交给
+// 纯函数 parse_* 转为结构化 JSON 回传。脚本在缺少硬件或工具时会打印
+// AVAILABLE\t0 并正常退出，因此「没有 GPU / 没装 docker」表现为
+// available=false，只有 SSH 通道本身失败才会走 ok=false 分支。
+//
+// 容器列表的 `docker ps -a` 带 Size 列，比镜像/卷/网络查询慢一个量级，故拆分：
+// 容器列表随监控面板轮询，镜像/卷/网络/Compose 只在 Docker 面板切页时按需拉取。
+
+/// 远端 docker 可执行名（由脚本内的 PATH 解析，不支持自定义路径）。
+const DOCKER_BIN: &str = "docker";
+
+/// 执行一段采集脚本并只取 stdout，错误统一转字符串以便回传前端。
+async fn exec_script_stdout(
+    manager: &Arc<SessionManager>,
+    session_id: &str,
+    script: &str,
+    timeout: Duration,
+) -> Result<String, String> {
+    exec_ssh_session_command(manager, session_id, script.as_bytes(), timeout)
+        .await
+        .map(|output| output.stdout)
+        .map_err(|error| error.to_string())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_gpu_query(session_id: *const c_char) -> i32 {
+    let session_id = cstr(session_id);
+    if session_id.is_empty() {
+        return -1;
+    }
+    let manager = manager();
+    crate::runtime::spawn(async move {
+        let result = match exec_script_stdout(
+            &manager,
+            &session_id,
+            GPU_OVERVIEW_SCRIPT,
+            Duration::from_secs(15),
+        )
+        .await
+        {
+            Ok(stdout) => serde_json::to_string(&parse_gpu_overview_output(&stdout))
+                .map_err(|error| error.to_string()),
+            Err(error) => Err(error),
+        };
+        emit_query("quick-gpu", &session_id, result);
+    });
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_npu_query(session_id: *const c_char) -> i32 {
+    let session_id = cstr(session_id);
+    if session_id.is_empty() {
+        return -1;
+    }
+    let manager = manager();
+    crate::runtime::spawn(async move {
+        let result = match exec_script_stdout(
+            &manager,
+            &session_id,
+            ASCEND_NPU_OVERVIEW_SCRIPT,
+            Duration::from_secs(15),
+        )
+        .await
+        {
+            Ok(stdout) => serde_json::to_string(&parse_npu_overview_output(&stdout))
+                .map_err(|error| error.to_string()),
+            Err(error) => Err(error),
+        };
+        emit_query("quick-npu", &session_id, result);
+    });
+    0
+}
+
+/// 容器列表 + docker/compose 版本（监控面板与 Docker 面板轮询用）。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_docker_query(session_id: *const c_char) -> i32 {
+    let session_id = cstr(session_id);
+    if session_id.is_empty() {
+        return -1;
+    }
+    let manager = manager();
+    crate::runtime::spawn(async move {
+        let script = docker_overview_script(DOCKER_BIN);
+        let result =
+            match exec_script_stdout(&manager, &session_id, &script, Duration::from_secs(15)).await {
+                Ok(stdout) => serde_json::to_string(&parse_docker_overview_output(&stdout))
+                    .map_err(|error| error.to_string()),
+                Err(error) => Err(error),
+            };
+        emit_query("quick-docker", &session_id, result);
+    });
+    0
+}
+
+/// 镜像 / 卷 / 网络 / Compose 项目（Docker 面板切页时按需拉取）。
+///
+/// 前三者输出带 `IMAGE` / `VOLUME` / `NETWORK` 前缀的制表符行，拼进一次 exec 不会
+/// 互相干扰；Compose 输出的是裸 JSON，混入会破坏整体 serde 解析，故单独一次 exec。
+/// Compose 拉取失败不算整体失败，降级为空列表。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_docker_resources_query(session_id: *const c_char) -> i32 {
+    let session_id = cstr(session_id);
+    if session_id.is_empty() {
+        return -1;
+    }
+    let manager = manager();
+    crate::runtime::spawn(async move {
+        let tabbed_script = format!(
+            "{}\n{}\n{}\n",
+            docker_images_script(DOCKER_BIN),
+            docker_volumes_script(DOCKER_BIN),
+            docker_networks_script(DOCKER_BIN),
+        );
+        let result = async {
+            let tabbed =
+                exec_script_stdout(&manager, &session_id, &tabbed_script, Duration::from_secs(15))
+                    .await?;
+            let compose_script = docker_compose_projects_script(DOCKER_BIN);
+            let compose =
+                exec_script_stdout(&manager, &session_id, &compose_script, Duration::from_secs(10))
+                    .await
+                    .unwrap_or_default();
+            let payload = json!({
+                "images": parse_docker_images_output(&tabbed),
+                "volumes": parse_docker_volumes_output(&tabbed),
+                "networks": parse_docker_networks_output(&tabbed),
+                "compose_projects": parse_compose_projects(&compose),
+            });
+            Ok::<String, String>(payload.to_string())
+        }
+        .await;
+        emit_query("quick-docker-res", &session_id, result);
+    });
+    0
+}
+
+/// 单个容器详情（inspect + 一次 stats 快照）。
+///
+/// 额外回带 container_id：详情弹窗可能在前一个容器的响应到达前被切走，
+/// 前端据此丢弃过期结果。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_docker_inspect_query(
+    session_id: *const c_char,
+    container_id: *const c_char,
+) -> i32 {
+    let session_id = cstr(session_id);
+    let container_id = cstr(container_id);
+    if session_id.is_empty() || container_id.is_empty() {
+        return -1;
+    }
+    let manager = manager();
+    crate::runtime::spawn(async move {
+        let script = docker_container_details_script(DOCKER_BIN, &container_id);
+        let result =
+            match exec_script_stdout(&manager, &session_id, &script, Duration::from_secs(15)).await {
+                Ok(stdout) => serde_json::to_string(&parse_docker_container_details_output(&stdout))
+                    .map_err(|error| error.to_string()),
+                Err(error) => Err(error),
+            };
+        let payload = match result {
+            Ok(data) => json!({
+                "session_id": session_id,
+                "container_id": container_id,
+                "ok": true,
+                "data": data,
+            }),
+            Err(error) => json!({
+                "session_id": session_id,
+                "container_id": container_id,
+                "ok": false,
+                "error": error,
+            }),
+        };
+        emit_str("quick-docker-inspect", &payload.to_string());
     });
     0
 }

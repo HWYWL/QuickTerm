@@ -115,6 +115,14 @@ extern "C" {
     int32_t quick_monitor_query(const char* session_id);
     int32_t quick_sysinfo_query(const char* session_id);
     int32_t quick_proc_query(const char* session_id);
+
+    // 加速卡 / 容器采集（结果经 quick-gpu / quick-npu / quick-docker /
+    // quick-docker-res / quick-docker-inspect 事件返回）
+    int32_t quick_gpu_query(const char* session_id);
+    int32_t quick_npu_query(const char* session_id);
+    int32_t quick_docker_query(const char* session_id);
+    int32_t quick_docker_resources_query(const char* session_id);
+    int32_t quick_docker_inspect_query(const char* session_id, const char* container_id);
 }
 
 // ── 事件上行：TSFN ─────────────────────────────────────────────────────────
@@ -666,6 +674,48 @@ static napi_value QuickProcQuery(napi_env env, napi_callback_info info) {
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     std::string sid = QuickGetStr(env, args[0]);
     return QuickMakeInt(env, quick_proc_query(sid.c_str()));
+}
+
+// 加速卡 / 容器采集：单会话参数（sessionId）
+static napi_value QuickSessionQueryOneArg(
+    napi_env env,
+    napi_callback_info info,
+    int32_t (*query)(const char*)) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    return QuickMakeInt(env, query(sid.c_str()));
+}
+
+// ArkTS: quickGpuQuery(sessionId): number —— 触发一轮 NVIDIA GPU 采集
+static napi_value QuickGpuQuery(napi_env env, napi_callback_info info) {
+    return QuickSessionQueryOneArg(env, info, quick_gpu_query);
+}
+
+// ArkTS: quickNpuQuery(sessionId): number —— 触发一轮昇腾 NPU 采集
+static napi_value QuickNpuQuery(napi_env env, napi_callback_info info) {
+    return QuickSessionQueryOneArg(env, info, quick_npu_query);
+}
+
+// ArkTS: quickDockerQuery(sessionId): number —— 触发一轮容器列表采集
+static napi_value QuickDockerQuery(napi_env env, napi_callback_info info) {
+    return QuickSessionQueryOneArg(env, info, quick_docker_query);
+}
+
+// ArkTS: quickDockerResourcesQuery(sessionId): number —— 镜像/卷/网络/Compose 采集
+static napi_value QuickDockerResourcesQuery(napi_env env, napi_callback_info info) {
+    return QuickSessionQueryOneArg(env, info, quick_docker_resources_query);
+}
+
+// ArkTS: quickDockerInspectQuery(sessionId, containerId): number —— 单个容器详情
+static napi_value QuickDockerInspectQuery(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    std::string cid = QuickGetStr(env, args[1]);
+    return QuickMakeInt(env, quick_docker_inspect_query(sid.c_str(), cid.c_str()));
 }
 
 // ── SSH 会话接口 ───────────────────────────────────────────────────────────
@@ -1359,7 +1409,12 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickTunnelStop", nullptr, QuickTunnelStop, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickMonitorQuery", nullptr, QuickMonitorQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSysinfoQuery", nullptr, QuickSysinfoQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "quickProcQuery", nullptr, QuickProcQuery, nullptr, nullptr, nullptr, napi_default, nullptr }
+        { "quickProcQuery", nullptr, QuickProcQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickGpuQuery", nullptr, QuickGpuQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickNpuQuery", nullptr, QuickNpuQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickDockerQuery", nullptr, QuickDockerQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickDockerResourcesQuery", nullptr, QuickDockerResourcesQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickDockerInspectQuery", nullptr, QuickDockerInspectQuery, nullptr, nullptr, nullptr, napi_default, nullptr }
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
 

@@ -110,6 +110,18 @@ export const quickMonitorQuery: (sessionId: string) => number;
 export const quickSysinfoQuery: (sessionId: string) => number;
 export const quickProcQuery: (sessionId: string) => number;
 
+// 加速卡 / 容器采集
+// quick-gpu            → { session_id, ok, data: GpuOverview }
+// quick-npu            → { session_id, ok, data: NpuOverview }
+// quick-docker         → { session_id, ok, data: DockerOverview }（容器列表）
+// quick-docker-res     → { session_id, ok, data: DockerResources }（镜像/卷/网络/Compose）
+// quick-docker-inspect → { session_id, container_id, ok, data: DockerContainerDetails }
+export const quickGpuQuery: (sessionId: string) => number;
+export const quickNpuQuery: (sessionId: string) => number;
+export const quickDockerQuery: (sessionId: string) => number;
+export const quickDockerResourcesQuery: (sessionId: string) => number;
+export const quickDockerInspectQuery: (sessionId: string, containerId: string) => number;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // RDP（FreeRDP 3.x 原生后端，实现见 extensions/rdp_napi.cpp）
 // 会话身份 = {sessionId, generation, ownerToken}；逐帧数据不经 ArkTS：

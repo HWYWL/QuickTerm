@@ -5,10 +5,52 @@
 // 避免父 @Builder 传值参数导致的刷新失效
 import { pasteboard } from '@kit.BasicServicesKit';
 import { DiskInfo } from '../model/Types';
-import { TermTab, ProcRow } from '../model/TermTab';
+import { TermTab, ProcRow, GpuRow, NpuRow } from '../model/TermTab';
 import { T_BG_ROOT, T_BG_PANEL, T_BORDER_SUBTLE,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_WARNING, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD } from '../model/Theme';
+
+// 加速卡面板最多同时铺开的卡片数（GPU / NPU 各一张，其余折叠为计数行）
+const ACCEL_CARD_LIMIT: number = 1;
+
+// MB → 紧凑容量文本（<1G 保留 MB，避免 "0.0G"）
+function fmtMb(mb: number): string {
+  return mb >= 1024 ? (Math.round(mb / 102.4) / 10).toFixed(1) + 'G' : mb + 'M';
+}
+
+// 百分比文本：null 表示该指标在本次采集中不可用（驱动版本差异）
+function fmtPercent(v: number | null): string {
+  return v === null ? '-' : Math.round(v) + '%';
+}
+
+function fmtTemp(v: number | null): string {
+  return v === null ? '' : Math.round(v) + '°C';
+}
+
+// 加速卡内存文本：核显用的是共享系统内存，与独显的独立显存区分开；
+// 核显拿不到内存计数时（Intel iGPU 无此导出）只提示是共享内存。
+function fmtAccelMem(usedMb: number, totalMb: number, shared: boolean): string {
+  if (shared) {
+    return totalMb > 0 ? '共享 ' + fmtMb(usedMb) + '/' + fmtMb(totalMb) : '共享内存';
+  }
+  return fmtMb(usedMb) + '/' + fmtMb(totalMb);
+}
+
+// 负载配色：越高越告警
+function loadColor(v: number | null): string {
+  if (v === null) {
+    return T_TEXT_MUTED;
+  }
+  return v >= 90 ? T_DANGER : (v >= 70 ? T_WARNING : T_SUCCESS);
+}
+
+// uname -m 的 ARM 取值集合：ARM 上的核显基本是 SoC 平台设备，
+// sysfs 只能给出设备树名字，装了 inxi 才拿得到厂商型号/显存。
+const ARM_ARCHS: string[] = ['aarch64', 'arm64', 'armv7l', 'armv6l', 'armv8l', 'arm'];
+
+function isArmArch(arch: string): boolean {
+  return ARM_ARCHS.indexOf(arch.trim().toLowerCase()) >= 0;
+}
 
 // 单行资源统计：标签 + 进度条（百分比叠在条上）+ 右侧用量
 @Component
@@ -162,11 +204,66 @@ export struct MonitorPanel {
   onCollapse: () => void = () => {};
   onSysInfo: () => void = () => {};
   onAbout: () => void = () => {};
+  onDocker: () => void = () => {};
 
   // 安全读取系统信息 KV（未采集返回空串，避免 Text 显示 undefined）
   private sysKvOf(key: string): string {
     const v: string | undefined = this.tab.sysKv[key] as string | undefined;
     return (v === undefined || v === '') ? '' : v;
+  }
+
+  // ── 加速卡 / 容器数据视图（未采集时返回空，避免空态占位）──────────────
+  private gpus(): GpuRow[] {
+    return this.tab.gpu === null ? [] : this.tab.gpu.gpus;
+  }
+
+  private npus(): NpuRow[] {
+    return this.tab.npu === null ? [] : this.tab.npu.npus;
+  }
+
+  private dockerReady(): boolean {
+    return this.tab.docker !== null && this.tab.docker.available;
+  }
+
+  private accelVisible(): boolean {
+    return this.gpus().length > 0 || this.npus().length > 0 || this.dockerReady();
+  }
+
+  // ARM 平台且远端没装 inxi：核显型号/显存只能靠设备树凑，提示装上 inxi 补齐。
+  // 其余情况（x86、已装 inxi、没识别到核显）不需要这行提示。
+  private gpuInxiHint(): string {
+    const gpu = this.tab.gpu;
+    if (gpu === null || gpu.inxi_available || this.gpus().length === 0) {
+      return '';
+    }
+    return isArmArch(gpu.arch) ? 'ARM 平台：安装 inxi 可补齐核显数据' : '';
+  }
+
+  // 容器计数：运行中状态以 "Up" 开头，与 docker ps 的 STATUS 列一致
+  private dockerRunning(): number {
+    const d = this.tab.docker;
+    if (d === null) {
+      return 0;
+    }
+    let n = 0;
+    for (const c of d.containers) {
+      if (c.state === 'running' || c.status.indexOf('Up') === 0) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  private dockerTail(): string {
+    const d = this.tab.docker;
+    if (d === null) {
+      return '0/0';
+    }
+    return this.dockerRunning() + '/' + d.containers.length;
+  }
+
+  private dockerVersion(): string {
+    return this.tab.docker === null ? '' : this.tab.docker.version;
   }
 
   build() {
@@ -348,8 +445,56 @@ export struct MonitorPanel {
       }
       .width('100%')
       .align(Alignment.Top) // Scroll 默认居中对齐：内容少时上方会留大片空白
-      .constraintSize({ maxHeight: 168 }) // 最多 8 条 × 21px，剩余空间让给进程模块
+      // 加速卡区块出现时磁盘区收窄，把空间让给新增的 GPU/NPU/容器行
+      .constraintSize({ maxHeight: this.accelVisible() ? 105 : 168 })
       .scrollBar(BarState.Off)
+
+      // ── 加速卡 / 容器（quick-gpu / quick-npu / quick-docker，10s 轮询）──
+      // 三者都靠脚本探测，无对应硬件/工具时 available=false 或列表为空，
+      // 整个区块不渲染，普通服务器上不占版面。
+      if (this.accelVisible()) {
+        Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
+
+        Scroll() {
+          Column() {
+            ForEach(this.gpus().slice(0, ACCEL_CARD_LIMIT), (g: GpuRow) => {
+              // 核显标成「核显」并与 NPU/独显区分；内存栏显示为共享内存
+              this.AccelCard(g.integrated ? '核显' + g.index : 'GPU' + g.index, g.name,
+                g.utilization_gpu_percent, g.memory_used_mb, g.memory_total_mb, g.temperature_c,
+                g.integrated)
+            }, (g: GpuRow): string => 'g' + g.uuid + '_' + g.utilization_gpu_percent + '_'
+              + g.memory_used_mb + '_' + g.temperature_c)
+            if (this.gpus().length > ACCEL_CARD_LIMIT) {
+              this.AccelMore('GPU', this.gpus().length)
+            }
+            if (this.gpuInxiHint() !== '') {
+              Text(this.gpuInxiHint())
+                .fontSize(FS_XS)
+                .fontColor(T_TEXT_MUTED)
+                .width('100%')
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .padding({ left: 6, top: 2, bottom: 2 })
+            }
+            ForEach(this.npus().slice(0, ACCEL_CARD_LIMIT), (n: NpuRow) => {
+              this.AccelCard('NPU' + n.index, n.name, n.utilization_aicore_percent,
+                n.memory_used_mb, n.memory_total_mb, n.temperature_c, false)
+            }, (n: NpuRow): string => 'n' + n.device_key + '_' + n.utilization_aicore_percent + '_'
+              + n.memory_used_mb + '_' + n.temperature_c)
+            if (this.npus().length > ACCEL_CARD_LIMIT) {
+              this.AccelMore('NPU', this.npus().length)
+            }
+            if (this.dockerReady()) {
+              this.DockerLine()
+            }
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .align(Alignment.Top)
+        .constraintSize({ maxHeight: 112 })
+        .scrollBar(BarState.Off)
+      }
 
       Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
 
@@ -436,6 +581,117 @@ export struct MonitorPanel {
     .borderRadius(RADIUS_MD)
     .border({ width: 1, color: T_BORDER_SUBTLE })
     .alignItems(HorizontalAlign.Start)
+  }
+
+  // 加速卡卡片：首行 类型 + 型号（型号独占剩余宽度、超长省略），
+  // 次行 利用率条 + 百分比 + 显存 + 温度。指标不参与 @Builder 传值刷新，
+  // 因此 ForEach 的 key 里带上利用率/显存/温度，数值变化即整卡重建。
+  // sharedMem 为核显：内存栏改标「共享」，与独显的独立显存区分。
+  @Builder
+  AccelCard(tag: string, name: string, util: number | null, usedMb: number,
+    totalMb: number, temp: number | null, sharedMem: boolean) {
+    Column() {
+      Row() {
+        Text(tag)
+          .fontSize(FS_XS)
+          .fontColor(T_ACCENT)
+          .maxLines(1)
+        Text(name)
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_PRIMARY)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .margin({ left: 4 })
+      }
+      .width('100%')
+      .height(16)
+      .alignItems(VerticalAlign.Center)
+      .padding({ left: 6, right: 6 })
+
+      Row() {
+        // 利用率色块条：宽度即利用率，颜色按阈值告警（绿/黄/红）
+        Stack({ alignContent: Alignment.Start }) {
+          Row()
+            .width(Math.min(100, Math.max(0, util === null ? 0 : util)) + '%')
+            .height('100%')
+            .backgroundColor(loadColor(util))
+        }
+        .width(70)
+        .height(6)
+        .borderRadius(2)
+        .backgroundColor('#33888888')
+        .clip(true)
+
+        Text(fmtPercent(util))
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_PRIMARY)
+          .width(32)
+          .textAlign(TextAlign.End)
+          .margin({ left: 4 })
+        Text(fmtAccelMem(usedMb, totalMb, sharedMem))
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_SECONDARY)
+          .layoutWeight(1)
+          .textAlign(TextAlign.End)
+          .maxLines(1)
+        Text(fmtTemp(temp))
+          .fontSize(FS_XS)
+          .fontColor(T_TEXT_MUTED)
+          .width(28)
+          .textAlign(TextAlign.End)
+      }
+      .width('100%')
+      .height(18)
+      .alignItems(VerticalAlign.Center)
+      .padding({ left: 6, right: 6 })
+    }
+    .width('100%')
+    .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
+  }
+
+  // 同类加速卡超过展示上限时的折叠提示（详细清单用更高层级的界面查看）
+  @Builder
+  AccelMore(tag: string, total: number) {
+    Text('另有 ' + (total - ACCEL_CARD_LIMIT) + ' 张 ' + tag + ' 未展开')
+      .fontSize(FS_XS)
+      .fontColor(T_TEXT_MUTED)
+      .width('100%')
+      .height(16)
+      .padding({ left: 6 })
+  }
+
+  // 容器摘要行：运行/总数 + docker 版本，点击进入容器管理
+  @Builder
+  DockerLine() {
+    Row() {
+      Text('Docker')
+        .fontSize(FS_XS)
+        .fontColor(T_ACCENT)
+      Text(this.dockerTail() + ' 容器')
+        .fontSize(FS_XS)
+        .fontColor(T_TEXT_PRIMARY)
+        .margin({ left: 4 })
+      Text(this.dockerVersion())
+        .fontSize(FS_XS)
+        .fontColor(T_TEXT_MUTED)
+        .layoutWeight(1)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .textAlign(TextAlign.End)
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(12)
+        .fontColor([T_TEXT_MUTED])
+        .width(16)
+        .height(16)
+    }
+    .width('100%')
+    .height(20)
+    .alignItems(VerticalAlign.Center)
+    .padding({ left: 6, right: 6 })
+    .onClick((): void => {
+      this.onDocker();
+    })
   }
 
   // 进程行：单行 CPU%/MEM%/命令（超长省略号），行底为 CPU 负载色块（统一蓝色）
