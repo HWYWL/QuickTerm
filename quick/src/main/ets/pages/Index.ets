@@ -61,6 +61,11 @@ import { SnippetsDialog } from '../view/SnippetsDialog';
 import { RecordingDialog } from '../view/RecordingDialog';
 import { RecStartReq, RecRotationReq, RecContextReq, REC_ROT_SIZE, REC_MODE_RAW,
   REC_MODE_TRANSCRIPT } from '../model/RecConfig';
+import { AiResultDialog } from '../view/AiResultDialog';
+import { AiStore } from '../model/ai/AiStore';
+import { AiCustomAction, AiHistoryEntry, AiSettings, enabledAiActions, findAiAction } from '../model/ai/AiTypes';
+import { AiClient, AiChatMessage } from '../model/ai/AiClient';
+import { HttpStream } from '../model/cloud/HttpUtil';
 
 const DOMAIN = 0x0000;
 // RDP 右侧工具条（滑出面板）宽度（vp）
@@ -75,6 +80,13 @@ const ALERT_STREAK = 2;
 const ALERT_DEDUP_MS = 900000;
 // 阈值告警的通知 id（长命令完成用 9001，区分开避免互相覆盖）
 const ALERT_NOTIFY_ID = 9002;
+
+// AI 流式刷新：每 AI_FLUSH_MS 毫秒内的多次增量合并成一次 UI 更新。
+// 必须是「纯时间节流」。曾在这里额外加过「单批攒够 N 字符立即刷」的捷径，
+// 但服务端推流通常是每几毫秒一片小包，那条捷径会被反复命中，实际刷新率反而
+// 飙到每秒几十次 —— 长文本重排把主线程占满，现象就是整个弹窗连「停止生成 /
+// 关闭 / 右上角 X」都点不动。刷新频率必须只由时间决定。
+const AI_FLUSH_MS: number = 200;
 
 // quick-exec 事件负载：进程操作类一次性命令（kill / renice / 查端口）的执行回执
 interface QuickExecResult {
@@ -219,6 +231,13 @@ interface QuickSshConfig {
   reconnect_max_attempts?: number;      // 最大连续重连次数
   reconnect_tmux?: boolean;             // 连接后自动附着远端 tmux 会话
   reconnect_tmux_session?: string;      // tmux 会话名，空串 = 使用会话名称
+  post_login?: QuickPostLogin;          // 登录后自动执行一次命令（不传 = 不执行）
+}
+
+// quickterm 登录后自动执行（SshConfig.post_login，snake_case）
+interface QuickPostLogin {
+  command: string;
+  delay_ms: number;
 }
 
 // quickterm Telnet 配置（QuickTerm TelnetSessionConfig JSON，snake_case 字段）
@@ -567,6 +586,23 @@ struct Index {
   // 界面设置弹窗（左侧分类列表 + 右侧内容区，内容开发中）
   @State showUIPrefs: boolean = false;
   @State uiPrefSel: number = 0;
+  // AI 助手（终端选中内容 → 大模型）
+  private aiSettings: AiSettings = new AiSettings();
+  @State aiMenuActions: AiCustomAction[] = [];
+  @State showAiResult: boolean = false;
+  @State aiBusy: boolean = false;
+  @State aiActionName: string = '';
+  @State aiQuestion: string = '';
+  @State aiAnswer: string = '';
+  @State aiReasoning: string = '';  // 推理模型的思考过程（弹窗里默认折叠）
+  @State aiError: string = '';
+  @State aiModelLabel: string = '';
+  private aiLastActionId: string = '';
+  private aiStream: HttpStream | null = null;   // 当前流式请求，关闭面板时中断
+  private aiReqSeq: number = 0;                 // 请求序号：丢弃过期回调
+  private aiPending: string = '';               // 待刷入界面的正文增量
+  private aiReasoningPending: string = '';      // 待刷入界面的思考增量
+  private aiFlushTimer: number = -1;            // 刷新节流定时器
   @State prefsOffX: number = 0;   // 弹窗拖动偏移（标题栏拖拽）
   @State prefsOffY: number = 0;
   @State tmOffX: number = 0;      // 片段面板拖动偏移
@@ -959,6 +995,9 @@ struct Index {
     testNapi.setEventCallback((sid: number, type: number, data: Uint8Array): void => {
       this.onEvent(sid, type, data);
     });
+    // 载入 AI 助手配置（决定终端右键菜单是否显示 AI 动作）；
+    // 菜单每次打开时也会刷新一次，见右键/长按处理。
+    this.reloadAiSettings();
     // quickterm 后端事件回调（真机验证）：(event, payload) 字符串对
     testNapi.quickSetEventCallback((event: string, payload: string): void => {
       this.onQuickEvent(event, payload);
@@ -1446,6 +1485,13 @@ struct Index {
       reconnect_tmux: s.sshTmuxAttach,
       reconnect_tmux_session: s.sshTmuxSession,
     };
+    // 登录后自动执行：命令非空才下发，否则不带该字段（Rust 侧即不执行）
+    if (s.postLoginEnabled && s.postLoginCommand.trim().length > 0) {
+      cfg.post_login = {
+        command: s.postLoginCommand,
+        delay_ms: s.postLoginDelayMs > 0 ? s.postLoginDelayMs : 1000,
+      };
+    }
     return cfg;
   }
 
@@ -7382,9 +7428,10 @@ struct Index {
     this.draw();
   }
 
-  copySelection(): void {
+  // 取当前选区文本（无选区返回空串）。AI 动作与复制共用。
+  selectedText(): string {
     if (!this.hasActiveSelection()) {
-      return;
+      return '';
     }
     const box = this.selNormalized();
     const r1 = box[0]; const c1 = box[1]; const r2 = box[2]; const c2 = box[3];
@@ -7397,7 +7444,11 @@ struct Index {
         lines.push(line.substring(from, to).trimEnd());
       }
     }
-    const text = lines.join('\n');
+    return lines.join('\n');
+  }
+
+  copySelection(): void {
+    const text = this.selectedText();
     if (text.length === 0) {
       return;
     }
@@ -7410,6 +7461,210 @@ struct Index {
       hilog.error(DOMAIN, 'quickcore', 'copy err %{public}d %{public}s', e.code, e.message);
       this.getUIContext().getPromptAction().showToast({ message: '复制失败' });
     });
+  }
+
+  // ── AI 助手（终端选中内容 → 大模型）──────────────────────
+  // 配置来自 设置 → AI 助手；动作列表在启用时缓存，供右键菜单渲染。
+  reloadAiSettings(): void {
+    const ctx = this.getUIContext().getHostContext();
+    if (!ctx) {
+      return;
+    }
+    this.aiSettings = AiStore.loadSettings(ctx);
+    this.aiMenuActions = this.aiSettings.enabled ? enabledAiActions(this.aiSettings) : [];
+  }
+
+  // 选区文本；超过上下文行数上限时只保留末尾（报错多出现在末尾）
+  private aiContextText(): string {
+    const text = this.selectedText();
+    const limit = this.aiSettings.contextLineLimit;
+    if (limit <= 0) {
+      return text;
+    }
+    const lines = text.split('\n');
+    if (lines.length <= limit) {
+      return text;
+    }
+    return lines.slice(lines.length - limit).join('\n');
+  }
+
+  runAiAction(actionId: string): void {
+    if (!this.aiSettings.enabled) {
+      this.getUIContext().getPromptAction().showToast({ message: 'AI 助手未启用，请在设置中开启' });
+      return;
+    }
+    const action = findAiAction(this.aiSettings, actionId);
+    if (action === null) {
+      return;
+    }
+    const context = this.aiContextText();
+    if (context.length === 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先选中要处理的文本' });
+      return;
+    }
+    const targetErr = AiClient.targetError(this.aiSettings);
+    if (targetErr.length > 0) {
+      this.getUIContext().getPromptAction().showToast({ message: targetErr });
+      return;
+    }
+    this.aiLastActionId = actionId;
+    this.aiActionName = action.name;
+    this.aiQuestion = context;
+    this.aiAnswer = '';
+    this.aiReasoning = '';
+    this.aiError = '';
+    this.aiModelLabel = AiClient.describeTarget(this.aiSettings);
+    this.aiBusy = true;
+    this.showAiResult = true;
+    this.requestAi(action.prompt, context);
+  }
+
+  // 中断当前流式请求；clearBusy=true 时同时复位「生成中」状态
+  private cancelAiRequest(clearBusy: boolean): void {
+    // 先把已收到但还没刷进界面的增量落下来，再作废后续回调
+    this.flushAiPending(this.aiReqSeq);
+    this.aiReqSeq++;
+    this.aiPending = '';
+    this.aiReasoningPending = '';
+    if (this.aiStream !== null) {
+      this.aiStream.cancel();
+      this.aiStream = null;
+    }
+    if (clearBusy) {
+      this.aiBusy = false;
+    }
+  }
+
+  // 把节流缓冲里的增量刷进界面（正文与思考过程各刷各的）
+  private flushAiPending(seq: number): void {
+    // 先判序号再动定时器：过期回调不能把新请求的定时器误清掉
+    if (seq !== this.aiReqSeq) {
+      return;
+    }
+    if (this.aiFlushTimer !== -1) {
+      clearTimeout(this.aiFlushTimer);
+      this.aiFlushTimer = -1;
+    }
+    if (this.aiReasoningPending.length > 0) {
+      this.aiReasoning += this.aiReasoningPending;
+      this.aiReasoningPending = '';
+    }
+    if (this.aiPending.length > 0) {
+      this.aiAnswer += this.aiPending;
+      this.aiPending = '';
+    }
+  }
+
+  // 合并刷新：窗口内的多次增量只触发一次 UI 更新。
+  // Text 的重排成本随内容增长，逐 token 刷新会把主线程占满——现象就是整个弹窗
+  // 彻底点不动（连关闭、X 都没反应），所以必须节流。
+  private scheduleAiFlush(seq: number): void {
+    if (this.aiFlushTimer !== -1) {
+      return;
+    }
+    this.aiFlushTimer = setTimeout((): void => {
+      this.aiFlushTimer = -1;
+      this.flushAiPending(seq);
+    }, AI_FLUSH_MS);
+  }
+
+  // 流式请求：增量文本节流后刷到 aiAnswer，界面边收边显示。
+  // seq 用于丢弃过期回调——用户点「重新生成」或关闭面板后，旧请求的结果不再回写。
+  private async requestAi(prompt: string, context: string): Promise<void> {
+    this.cancelAiRequest(false);
+    const stream = new HttpStream();
+    this.aiStream = stream;
+    const seq = ++this.aiReqSeq;
+
+    const messages: AiChatMessage[] = [];
+    if (this.aiSettings.systemPrompt.length > 0) {
+      messages.push({ role: 'system', content: this.aiSettings.systemPrompt });
+    }
+    messages.push({ role: 'user', content: prompt + '\n\n---\n' + context });
+
+    const onDelta = (delta: string): void => {
+      if (seq !== this.aiReqSeq) {
+        return;
+      }
+      this.aiPending += delta;
+      // 只按时间节流：任何「攒够多少字符就立即刷」的旁路都会让高频推流下
+      // 的刷新频率失控，进而占满主线程（见 AI_FLUSH_MS 注释）。
+      this.scheduleAiFlush(seq);
+    };
+
+    // 推理模型的思考过程单独走一条流，界面上折叠展示
+    const onReasoning = (delta: string): void => {
+      if (seq !== this.aiReqSeq) {
+        return;
+      }
+      this.aiReasoningPending += delta;
+      this.scheduleAiFlush(seq);
+    };
+
+    const r = await AiClient.chatStream(this.aiSettings, messages, onDelta, stream, onReasoning);
+    if (seq !== this.aiReqSeq) {
+      return;
+    }
+    this.flushAiPending(seq);
+    if (this.aiStream === stream) {
+      this.aiStream = null;
+    }
+    this.aiBusy = false;
+    if (r.text.length > 0) {
+      this.aiAnswer = r.text;
+    }
+    this.aiError = r.error;
+    const ctx = this.getUIContext().getHostContext();
+    if (ctx) {
+      const entry: AiHistoryEntry = {
+        timestampMs: Date.now(),
+        actionName: this.aiActionName,
+        model: r.model.length > 0 ? r.model : this.aiModelLabel,
+        question: this.aiQuestion,
+        answer: r.text.length > 0 ? r.text : this.aiAnswer,
+        ok: r.ok,
+      };
+      AiStore.appendHistory(ctx, entry);
+    }
+  }
+
+  private regenerateAi(): void {
+    const action = findAiAction(this.aiSettings, this.aiLastActionId);
+    if (action === null) {
+      return;
+    }
+    this.aiAnswer = '';
+    this.aiReasoning = '';
+    this.aiError = '';
+    this.aiBusy = true;
+    this.requestAi(action.prompt, this.aiQuestion);
+  }
+
+  private copyAiAnswer(text: string): void {
+    if (text.length === 0) {
+      return;
+    }
+    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+    pasteboard.getSystemPasteboard().setData(data).then((): void => {
+      this.getUIContext().getPromptAction().showToast({ message: '已复制到剪贴板' });
+    }).catch((e: BusinessError): void => {
+      hilog.error(DOMAIN, 'quickcore', 'ai copy err %{public}d %{public}s', e.code, e.message);
+    });
+  }
+
+  // 把 AI 结果写入终端：不追加回车，由用户确认后手动执行
+  private insertAiText(text: string): void {
+    if (!this.isTerminalActive() || !this.activeTab.connected) {
+      this.getUIContext().getPromptAction().showToast({ message: '未连接，无法写入终端' });
+      return;
+    }
+    const clean = text.replace(/\r/g, '').trim();
+    if (clean.length === 0) {
+      return;
+    }
+    this.sendTermBytes(this.strBytes(clean.replace(/\n/g, '\r')));
+    this.showAiResult = false;
+    this.getUIContext().getPromptAction().showToast({ message: '已写入终端，确认后按回车执行' });
   }
 
   // 双击选词：从命中格向两侧扩展单词字符
@@ -8982,6 +9237,7 @@ struct Index {
               this.menuOpenedAt = Date.now();
               this.menuMode = 'term';
               this.setMenuPos(e.windowX, e.windowY);
+              this.reloadAiSettings();
               this.showTermMenu = true;
               }
             // 鼠标中键粘贴（设置-输入：额外粘贴快捷键，X11 惯例）
@@ -9001,6 +9257,7 @@ struct Index {
               const p = this.gestureWindowPos(g);
               this.menuMode = 'term';
               this.setMenuPos(p[0], p[1]);
+              this.reloadAiSettings();
               this.showTermMenu = true;
             }))
           .gesture(PanGesture({ fingers: 2, direction: PanDirection.Vertical, distance: 8 })
@@ -11319,6 +11576,42 @@ struct Index {
           onExportLog: (): void => {
             this.exportTerminalLog();
           },
+          aiActions: this.aiMenuActions,
+          onAiAction: (id: string): void => {
+            this.runAiAction(id);
+          },
+        })
+      }
+      if (this.showAiResult) {
+        AiResultDialog({
+          title: this.aiActionName,
+          question: this.aiQuestion,
+          answer: this.aiAnswer,
+          error: this.aiError,
+          reasoning: this.aiReasoning,
+          modelLabel: this.aiModelLabel,
+          busy: this.aiBusy,
+          dialogOpacity: $dialogOpacity,
+          onClose: (): void => {
+            // 关闭面板即中断流式请求，避免后台继续跑
+            this.cancelAiRequest(true);
+            this.showAiResult = false;
+          },
+          onInsert: (t: string): void => {
+            this.insertAiText(t);
+          },
+          onRegenerate: (): void => {
+            this.regenerateAi();
+          },
+          onStop: (): void => {
+            this.cancelAiRequest(true);
+            // 中断后给个明确反馈：此时按钮已切回「重新生成」，
+            // 没有任何提示的话用户会以为还在生成，再点一下就等于又开了一轮。
+            this.getUIContext().getPromptAction().showToast({ message: '已停止生成' });
+          },
+          onCopy: (t: string): void => {
+            this.copyAiAnswer(t);
+          },
         })
       }
       if (this.fileMenuEntry !== null || this.blankMenuOpen) {
@@ -11471,6 +11764,8 @@ struct Index {
           },
           onClose: (): void => {
             this.showUIPrefs = false;
+            // 设置面板可能刚改过 AI 配置，回到终端后刷新右键菜单动作
+            this.reloadAiSettings();
           },
           onSaveTermPrefs: (): void => {
             this.saveTermPrefs();

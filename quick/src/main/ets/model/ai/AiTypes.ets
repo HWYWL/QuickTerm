@@ -1,0 +1,263 @@
+// AI 助手数据类型：Provider 配置、模型、终端 AI 动作。
+// 字段语义对齐 Rust 侧 config/settings/ai.rs 的 AiSettings（provider_credentials /
+// models / terminal_ai_actions），便于后续与桌面端配置互通。
+// 说明：鸿蒙端 AI 走 ArkTS 直连 OpenAI 兼容 HTTP 接口，不依赖 Rust 侧 genai 运行时
+// （core/ai 未参与编译，见 core/mod.rs）。
+
+export const AI_SCHEMA_VERSION: number = 1;
+
+// ── Provider（OpenAI 兼容端点）──────────────────────────────────────────
+export interface AiProviderProfile {
+  id: string;
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  enabled: boolean;
+}
+
+// ── 模型（归属某个 Provider）────────────────────────────────────────────
+export interface AiModelItem {
+  id: string;        // `${profileId}:${name}`
+  profileId: string;
+  name: string;
+}
+
+// ── 终端 AI 动作（对齐 AiCustomActionConfig）────────────────────────────
+export interface AiCustomAction {
+  id: string;
+  name: string;
+  prompt: string;
+  enabled: boolean;
+}
+
+// ── 问答历史（对齐 Rust 侧 record_history）──────────────────────────────
+export interface AiHistoryEntry {
+  timestampMs: number;
+  actionName: string;
+  model: string;
+  question: string;
+  answer: string;
+  ok: boolean;
+}
+
+export const DEFAULT_SYSTEM_PROMPT: string =
+  '你是终端运维助手。回答简洁直接，可执行的命令请放在代码块中，并说明风险。';
+
+export function defaultAiProfiles(): AiProviderProfile[] {
+  return [
+    { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', enabled: true },
+    { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', apiKey: '', enabled: true },
+    { id: 'moonshot', name: '月之暗面 Kimi', baseUrl: 'https://api.moonshot.cn/v1', apiKey: '', enabled: true },
+    { id: 'zhipu', name: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', apiKey: '', enabled: true },
+    { id: 'siliconflow', name: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', apiKey: '', enabled: true },
+    { id: 'ollama', name: 'Ollama（本地）', baseUrl: 'http://127.0.0.1:11434/v1', apiKey: '', enabled: true },
+  ];
+}
+
+export function defaultAiModels(): AiModelItem[] {
+  return [
+    { id: 'deepseek:deepseek-v4-flash', profileId: 'deepseek', name: 'deepseek-v4-flash' },
+    { id: 'deepseek:deepseek-v4-pro', profileId: 'deepseek', name: 'deepseek-v4-pro' },
+    { id: 'openai:gpt-4o-mini', profileId: 'openai', name: 'gpt-4o-mini' },
+    { id: 'moonshot:kimi-k2-turbo-preview', profileId: 'moonshot', name: 'kimi-k2-turbo-preview' },
+    { id: 'zhipu:glm-4-flash', profileId: 'zhipu', name: 'glm-4-flash' },
+    { id: 'siliconflow:Qwen/Qwen3-8B', profileId: 'siliconflow', name: 'Qwen/Qwen3-8B' },
+    { id: 'ollama:qwen2.5:7b-instruct', profileId: 'ollama', name: 'qwen2.5:7b-instruct' },
+  ];
+}
+
+export function defaultAiActions(): AiCustomAction[] {
+  return [
+    {
+      id: 'explain-selected', name: '解释选中内容',
+      prompt: '请解释终端中选中的内容：说明它的含义，若为报错则指出可能原因和下一步排查建议。',
+      enabled: true,
+    },
+    {
+      id: 'generate-fix-command', name: '生成修复命令',
+      prompt: '请根据终端选中内容生成可执行的修复命令。把命令放在代码块中，并简要说明风险。',
+      enabled: true,
+    },
+    {
+      id: 'summarize-output', name: '总结输出要点',
+      prompt: '请用要点总结这段终端输出的关键信息，不要遗漏错误与警告。',
+      enabled: true,
+    },
+  ];
+}
+
+// ── 设置 ───────────────────────────────────────────────────────────────
+export class AiSettings {
+  schemaVersion: number = AI_SCHEMA_VERSION;
+  enabled: boolean = false;
+  // 当前选中的 Provider / 模型
+  activeProfileId: string = 'deepseek';
+  defaultModelId: string = 'deepseek:deepseek-v4-flash';
+  // 随请求发送的终端上下文行数上限
+  contextLineLimit: number = 200;
+  timeoutMs: number = 60000;
+  systemPrompt: string = DEFAULT_SYSTEM_PROMPT;
+  profiles: AiProviderProfile[] = defaultAiProfiles();
+  models: AiModelItem[] = defaultAiModels();
+  actions: AiCustomAction[] = defaultAiActions();
+
+  static fromObject(o: Record<string, Object>): AiSettings {
+    const s = new AiSettings();
+    s.schemaVersion = (o['schemaVersion'] as number) ?? AI_SCHEMA_VERSION;
+    s.enabled = (o['enabled'] as boolean) ?? false;
+    s.activeProfileId = (o['activeProfileId'] as string) ?? 'deepseek';
+    s.defaultModelId = (o['defaultModelId'] as string) ?? '';
+    s.contextLineLimit = (o['contextLineLimit'] as number) ?? 200;
+    s.timeoutMs = (o['timeoutMs'] as number) ?? 60000;
+    s.systemPrompt = (o['systemPrompt'] as string) ?? DEFAULT_SYSTEM_PROMPT;
+    s.profiles = mergeProfiles(o['profiles']);
+    s.models = mergeModels(o['models']);
+    s.actions = mergeActions(o['actions']);
+    if (s.profiles.length === 0) {
+      s.profiles = defaultAiProfiles();
+    }
+    if (s.actions.length === 0) {
+      s.actions = defaultAiActions();
+    }
+    return s;
+  }
+}
+
+function mergeProfiles(raw: Object | undefined): AiProviderProfile[] {
+  if (raw === undefined || raw === null) {
+    return defaultAiProfiles();
+  }
+  const list = raw as AiProviderProfile[];
+  if (!Array.isArray(list)) {
+    return defaultAiProfiles();
+  }
+  const out: AiProviderProfile[] = [];
+  for (const p of list) {
+    out.push({
+      id: (p.id as string) ?? '',
+      name: (p.name as string) ?? '',
+      baseUrl: (p.baseUrl as string) ?? '',
+      apiKey: (p.apiKey as string) ?? '',
+      enabled: (p.enabled as boolean) ?? true,
+    });
+  }
+  return out;
+}
+
+function mergeModels(raw: Object | undefined): AiModelItem[] {
+  if (raw === undefined || raw === null) {
+    return defaultAiModels();
+  }
+  const list = raw as AiModelItem[];
+  if (!Array.isArray(list)) {
+    return defaultAiModels();
+  }
+  const out: AiModelItem[] = [];
+  for (const m of list) {
+    out.push({
+      id: (m.id as string) ?? aiModelIdFor((m.profileId as string) ?? '', (m.name as string) ?? ''),
+      profileId: (m.profileId as string) ?? '',
+      name: (m.name as string) ?? '',
+    });
+  }
+  return out;
+}
+
+function mergeActions(raw: Object | undefined): AiCustomAction[] {
+  if (raw === undefined || raw === null) {
+    return defaultAiActions();
+  }
+  const list = raw as AiCustomAction[];
+  if (!Array.isArray(list)) {
+    return defaultAiActions();
+  }
+  const out: AiCustomAction[] = [];
+  for (const a of list) {
+    out.push({
+      id: (a.id as string) ?? '',
+      name: (a.name as string) ?? '',
+      prompt: (a.prompt as string) ?? '',
+      enabled: (a.enabled as boolean) ?? true,
+    });
+  }
+  return out;
+}
+
+// ── 查询辅助 ───────────────────────────────────────────────────────────
+export function aiModelIdFor(profileId: string, name: string): string {
+  return `${profileId}:${name}`;
+}
+
+export function findAiProfile(settings: AiSettings, profileId: string): AiProviderProfile | null {
+  for (const p of settings.profiles) {
+    if (p.id === profileId) {
+      return p;
+    }
+  }
+  return null;
+}
+
+export function findAiModel(settings: AiSettings, modelId: string): AiModelItem | null {
+  for (const m of settings.models) {
+    if (m.id === modelId) {
+      return m;
+    }
+  }
+  return null;
+}
+
+export function modelsOfProfile(settings: AiSettings, profileId: string): AiModelItem[] {
+  const out: AiModelItem[] = [];
+  for (const m of settings.models) {
+    if (m.profileId === profileId) {
+      out.push(m);
+    }
+  }
+  return out;
+}
+
+export function enabledAiActions(settings: AiSettings): AiCustomAction[] {
+  const out: AiCustomAction[] = [];
+  for (const a of settings.actions) {
+    if (a.enabled && a.name.length > 0 && a.prompt.length > 0) {
+      out.push(a);
+    }
+  }
+  return out;
+}
+
+export function findAiAction(settings: AiSettings, actionId: string): AiCustomAction | null {
+  for (const a of settings.actions) {
+    if (a.id === actionId) {
+      return a;
+    }
+  }
+  return null;
+}
+
+// 当前生效的 Provider + 模型；任一缺失或未配 Key（本地 Ollama 可免）时返回 null。
+export interface AiResolvedTarget {
+  profile: AiProviderProfile;
+  model: AiModelItem;
+}
+
+export function resolveAiTarget(settings: AiSettings): AiResolvedTarget | null {
+  const model = findAiModel(settings, settings.defaultModelId);
+  if (model === null) {
+    return null;
+  }
+  const profile = findAiProfile(settings, model.profileId);
+  if (profile === null || profile.baseUrl.length === 0) {
+    return null;
+  }
+  if (profile.apiKey.length === 0 && !isLocalEndpoint(profile.baseUrl)) {
+    return null;
+  }
+  return { profile: profile, model: model };
+}
+
+// 本机地址（Ollama / LM Studio 等）允许无 Key
+export function isLocalEndpoint(baseUrl: string): boolean {
+  const u = baseUrl.toLowerCase();
+  return u.indexOf('127.0.0.1') >= 0 || u.indexOf('localhost') >= 0 || u.indexOf('0.0.0.0') >= 0;
+}

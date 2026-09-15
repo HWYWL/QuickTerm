@@ -9,6 +9,7 @@ import { HighlightRule, TERM_THEMES, TermTheme, ShortcutGroup, ShortcutRowData, 
   setTermThemeByKey } from '../model/Types';
 import { AboutContent } from './AboutDialog';
 import { CloudSyncPanel } from './CloudSyncPanel';
+import { AiPanel } from './AiPanel';
 import { Session } from '../model/Session';
 import { SyncPayload } from '../model/cloud/CloudSyncEngine';
 
@@ -110,6 +111,7 @@ export struct UIPrefsDialog {
     { icon: $r('sys.symbol.square_grid_2x2'), label: '侧栏' },
     { icon: $r('sys.symbol.record_circle'), label: '录制' },
     { icon: $r('sys.symbol.icloud'), label: '会话同步' },
+    { icon: $r('sys.symbol.square_and_pencil'), label: 'AI 助手' },
     { icon: $r('sys.symbol.arrow_down'), label: '下载' },
     { icon: $r('sys.symbol.info_circle'), label: '关于' },
   ];
@@ -1642,13 +1644,16 @@ export struct UIPrefsDialog {
                 onUnlocked: this.onSyncUnlocked,
               })
             } else if (this.uiPrefSel === 9) {
+              // AI 助手：服务商 / 模型 / 密钥 / 终端动作 / 参数 / 历史
+              AiPanel()
+            } else if (this.uiPrefSel === 10) {
               // 下载分类：内容与文件模块传输记录一致
               Column() {
                 this.transferBody()
                 }
               .layoutWeight(1)
               .width('100%')
-            } else if (this.uiPrefSel === 10) {
+            } else if (this.uiPrefSel === 11) {
               // 关于分类：内容与关于弹窗一致
               Scroll() {
                 Column() {

@@ -1,10 +1,37 @@
 // HTTP 辅助：统一 @ohos.net.http 调用、超时与错误信息提取。
 import { http } from '@kit.NetworkKit';
+import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 
 export interface HttpResult {
   status: number;
   body: string;
+}
+
+// 流式请求句柄：调用方可在面板关闭等时机 cancel()，主动中断底层连接。
+export class HttpStream {
+  private cancelled: boolean = false;
+  private abortFn: (() => void) | null = null;
+
+  // 由 sendStream 内部绑定真正的中断动作
+  bindAbort(fn: () => void): void {
+    this.abortFn = fn;
+    if (this.cancelled) {
+      fn();
+    }
+  }
+
+  cancel(): void {
+    this.cancelled = true;
+    if (this.abortFn !== null) {
+      this.abortFn();
+      this.abortFn = null;
+    }
+  }
+
+  isCancelled(): boolean {
+    return this.cancelled;
+  }
 }
 
 export class HttpUtil {
@@ -37,6 +64,130 @@ export class HttpUtil {
     } finally {
       req.destroy();
     }
+  }
+
+  // 流式请求：每收到一段数据就回调 onChunk（已按 UTF-8 解码，跨分片的多字节字符不会乱码）。
+  // onChunk 返回 false 表示「已经拿全了」，此时主动断开连接并立即 resolve。
+  //
+  // 这一点很关键：SSE 服务端发完 `data: [DONE]` 后普遍不会关闭连接（keep-alive），
+  // 而 requestInStream 的回调只在连接结束时才触发——如果只等它，请求会一直挂着，
+  // 界面就永远停在「生成中」。所以必须由调用方根据 [DONE] 主动收尾。
+  //
+  // 另有两道兜底：空闲超时（长时间无新数据视为结束）、调用方 cancel()。
+  static sendStream(
+    method: http.RequestMethod,
+    url: string,
+    headers: Record<string, string>,
+    body: string | null,
+    onChunk: (text: string) => boolean,
+    timeoutMs: number = 30000,
+    stream: HttpStream = new HttpStream(),
+  ): Promise<HttpResult> {
+    const req = http.createHttp();
+    const options: http.HttpRequestOptions = {
+      method: method,
+      header: headers,
+      connectTimeout: Math.min(timeoutMs, 30000),
+      readTimeout: Math.max(timeoutMs, 30000),
+      expectDataType: http.HttpDataType.STRING,
+    };
+    if (body !== null) {
+      options.extraData = body;
+    }
+    const decoder = util.TextDecoder.create('utf-8', { fatal: false, ignoreBOM: true });
+    // 空闲多久没有任何数据就认为流已结束。
+    // 服务端可能既不关连接、也不发 [DONE]、也不给 finish_reason（部分网关如此），
+    // 没有这道兜底，Promise 永不结算，界面就一直停在「仍在生成…」。
+    // 20s 足以覆盖正常长回答的停顿，SSE 心跳同样会重置这个计时。
+    const idleMs = 20000;
+    // raw 只在「服务端忽略 stream、直接返回整包 JSON」这条兜底路径上被读取
+    // （见 AiClient.chatStream：SSE 正常路径下 full 非空，body 不会再被用到）。
+    // 给它设上限，避免长回答流式过程中 `raw += text` 反复整串拷贝，白白占用
+    // 主线程——这段回调是跑在 UI 线程上的。
+    const rawLimit = 1024 * 1024;
+    let raw = '';
+    return new Promise<HttpResult>((resolve, reject) => {
+      let settled = false;
+      let idleTimer = -1;
+      const clearIdle = (): void => {
+        if (idleTimer !== -1) {
+          clearTimeout(idleTimer);
+          idleTimer = -1;
+        }
+      };
+      // 统一收尾：只允许结算一次，然后立刻释放连接与监听
+      const settle = (status: number, error: string): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearIdle();
+        try {
+          req.off('dataReceive');
+          req.destroy();
+        } catch (e) {
+          // 连接可能已释放，忽略
+        }
+        if (error.length > 0) {
+          reject(new Error(error));
+        } else {
+          resolve({ status: status, body: raw });
+        }
+      };
+      const armIdle = (): void => {
+        clearIdle();
+        idleTimer = setTimeout((): void => {
+          idleTimer = -1;
+          settle(200, '');
+        }, idleMs);
+      };
+      stream.bindAbort((): void => {
+        settle(-1, '');
+      });
+      // 从请求发出就开始计时：服务端若连上后迟迟不吐数据（或无 [DONE] 也不关连接），
+      // 同样需要这道兜底把 Promise 结算掉，否则界面会一直停在「生成中」。
+      armIdle();
+
+      req.on('dataReceive', (data: ArrayBuffer): void => {
+        if (settled) {
+          return;
+        }
+        armIdle();
+        const text = decoder.decodeWithStream(new Uint8Array(data), { stream: true });
+        if (raw.length < rawLimit) {
+          raw += text;
+        }
+        if (text.length === 0) {
+          return;
+        }
+        if (!onChunk(text)) {
+          // 尾部可能还有解码器没吐出的字节，先冲干净再收尾
+          const tail = decoder.decodeWithStream(new Uint8Array(0), { stream: false });
+          if (tail.length > 0) {
+            if (raw.length < rawLimit) {
+              raw += tail;
+            }
+            onChunk(tail);
+          }
+          settle(200, '');
+        }
+      });
+      req.requestInStream(url, options, (err: BusinessError, code: number): void => {
+        if (err !== undefined && err !== null) {
+          settle(code, `网络请求失败（${err.code}）：${err.message}`);
+          return;
+        }
+        // 冲掉解码器里可能残留的尾部字节
+        const tail = decoder.decodeWithStream(new Uint8Array(0), { stream: false });
+        if (tail.length > 0) {
+          if (raw.length < rawLimit) {
+            raw += tail;
+          }
+          onChunk(tail);
+        }
+        settle(code, '');
+      });
+    });
   }
 
   static get(url: string, headers: Record<string, string> = {}, timeoutMs: number = 30000): Promise<HttpResult> {

@@ -83,6 +83,10 @@ export class Session {
   sshReconnectMaxAttempts: number = 5;    // 最大连续重连次数
   sshTmuxAttach: boolean = false;         // 连接后自动附着远端 tmux 会话
   sshTmuxSession: string = '';            // tmux 会话名，'' = 使用会话名称
+  // 登录后自动执行（SSH）：shell 就绪并等待 postLoginDelayMs 后自动发送一次命令
+  postLoginEnabled: boolean = false;
+  postLoginCommand: string = '';
+  postLoginDelayMs: number = 1000;
 
   // ── 串口设置（proto === 'serial'）──────────────────────────────────
   portPath: string = '';        // 设备节点，如 /dev/ttyS0、/dev/ttyUSB0
@@ -138,6 +142,9 @@ export class Session {
     s.sshReconnectMaxAttempts = this.sshReconnectMaxAttempts;
     s.sshTmuxAttach = this.sshTmuxAttach;
     s.sshTmuxSession = this.sshTmuxSession;
+    s.postLoginEnabled = this.postLoginEnabled;
+    s.postLoginCommand = this.postLoginCommand;
+    s.postLoginDelayMs = this.postLoginDelayMs;
     s.tunnels = this.tunnels.map((t: TunnelRule): TunnelRule => {
       return { kind: t.kind, name: t.name, localHost: t.localHost,
         listenPort: t.listenPort, targetHost: t.targetHost, targetPort: t.targetPort };
@@ -209,6 +216,9 @@ export class Session {
     s.sshReconnectMaxAttempts = (o['sshReconnectMaxAttempts'] as number) ?? 5;
     s.sshTmuxAttach = (o['sshTmuxAttach'] as boolean) ?? false;
     s.sshTmuxSession = (o['sshTmuxSession'] as string) ?? '';
+    s.postLoginEnabled = (o['postLoginEnabled'] as boolean) ?? false;
+    s.postLoginCommand = (o['postLoginCommand'] as string) ?? '';
+    s.postLoginDelayMs = (o['postLoginDelayMs'] as number) ?? 1000;
     s.portPath = (o['portPath'] as string) ?? '';
     s.baudRate = (o['baudRate'] as number) ?? 115200;
     s.dataBits = (o['dataBits'] as number) ?? 8;

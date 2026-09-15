@@ -3,6 +3,10 @@
     {
       "name": "app_name",
       "value": "QuickTerm"
+    },
+    {
+      "name": "read_pasteboard_reason",
+      "value": "远程桌面需要复制粘贴内容到远端连接的主机上"
     }
   ]
 }

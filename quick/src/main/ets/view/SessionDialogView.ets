@@ -46,6 +46,9 @@ export struct SessionDialogView {
   @State sshReconnectMaxAttempts: string = '5'; // 最大连续重连次数
   @State sshTmuxAttach: boolean = false;        // 连接后自动附着 tmux
   @State sshTmuxSession: string = '';           // tmux 会话名，'' = 使用会话名称
+  @State postLoginEnabled: boolean = false;     // 登录后自动执行命令
+  @State postLoginCommand: string = '';         // 待执行命令
+  @State postLoginDelayMs: string = '1000';     // 延迟（毫秒）
   @State tunnels: TunnelRule[] = [];
   @State charsetOpen: boolean = false;
   @State jumpOpen: boolean = false;
@@ -114,6 +117,9 @@ export struct SessionDialogView {
       this.sshReconnectMaxAttempts = s.sshReconnectMaxAttempts > 0 ? String(s.sshReconnectMaxAttempts) : '5';
       this.sshTmuxAttach = s.sshTmuxAttach;
       this.sshTmuxSession = s.sshTmuxSession;
+      this.postLoginEnabled = s.postLoginEnabled;
+      this.postLoginCommand = s.postLoginCommand;
+      this.postLoginDelayMs = s.postLoginDelayMs > 0 ? String(s.postLoginDelayMs) : '1000';
       this.tunnels = s.tunnels.map((t: TunnelRule): TunnelRule => {
         return { kind: t.kind, name: t.name, localHost: t.localHost,
           listenPort: t.listenPort, targetHost: t.targetHost, targetPort: t.targetPort };
@@ -214,6 +220,10 @@ export struct SessionDialogView {
     s.sshReconnectMaxAttempts = isNaN(maxAttempts) ? 5 : Math.max(1, Math.min(50, maxAttempts));
     s.sshTmuxAttach = this.sshTmuxAttach;
     s.sshTmuxSession = this.sshTmuxSession.trim();
+    s.postLoginEnabled = this.postLoginEnabled;
+    s.postLoginCommand = this.postLoginCommand;
+    const postDelay = parseInt(this.postLoginDelayMs);
+    s.postLoginDelayMs = isNaN(postDelay) ? 1000 : Math.max(0, Math.min(60000, postDelay));
     s.tunnels = this.tunnels;
     s.portPath = this.portPath.trim();
     s.baudRate = parseInt(this.baudRate) || 115200;
@@ -981,6 +991,75 @@ export struct SessionDialogView {
         .width('100%')
         .alignItems(HorizontalAlign.Start)
         .margin({ top: 10 })
+
+        // ── 登录后自动执行 ──
+        Column() {
+          Row() {
+            Row() {
+              if (this.postLoginEnabled) {
+                Text('✓')
+                  .fontSize(FS_XS)
+                  .fontColor(Color.White)
+              }
+            }
+            .width(18)
+            .height(18)
+            .borderRadius(3)
+            .backgroundColor(this.postLoginEnabled ? T_ACCENT : Color.Transparent)
+            .border({ width: 1, color: this.postLoginEnabled ? T_ACCENT : T_BORDER_STRONG })
+            .alignItems(VerticalAlign.Center)
+            .justifyContent(FlexAlign.Center)
+            Text('登录后自动执行命令')
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_PRIMARY)
+              .margin({ left: 8 })
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .onClick((): void => {
+            this.postLoginEnabled = !this.postLoginEnabled;
+          })
+          if (this.postLoginEnabled) {
+            TextArea({ text: this.postLoginCommand, placeholder: '例如：cd /opt/app && tail -f logs/app.log' })
+              .width('100%')
+              .height(64)
+              .margin({ top: 6 })
+              .fontSize(FS_SM)
+              .fontColor(T_TEXT_PRIMARY)
+              .placeholderColor(T_TEXT_MUTED)
+              .backgroundColor('#33FFFFFF')
+              .borderRadius(RADIUS_SM)
+              .onChange((v: string): void => {
+                this.postLoginCommand = v;
+              })
+            Row({ space: 8 }) {
+              Text('延迟')
+                .fontSize(FS_SM)
+                .fontColor(T_TEXT_SECONDARY)
+              TextInput({ text: this.postLoginDelayMs, placeholder: '1000' })
+                .layoutWeight(1)
+                .height(32)
+                .borderRadius(RADIUS_SM)
+                .backgroundColor('#33FFFFFF')
+                .fontColor(T_TEXT_PRIMARY)
+                .placeholderColor(T_TEXT_MUTED)
+                .type(InputType.Number)
+                .onChange((v: string): void => {
+                  this.postLoginDelayMs = v;
+                })
+              Text('毫秒后发送')
+                .fontSize(FS_SM)
+                .fontColor(T_TEXT_SECONDARY)
+            }
+            .width('100%')
+            .margin({ top: 6 })
+            .alignItems(VerticalAlign.Center)
+          }
+          this.advNote('连接就绪后自动发送一次，多条命令用 ; 或 && 连接；命令留空则不下发。')
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
 
         // ── 端口转发 ──
         Column() {
