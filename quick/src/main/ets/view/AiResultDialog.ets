@@ -1,10 +1,12 @@
 // AI 结果面板：展示多轮问答（提问 / 回答 / 思考过程），支持继续追问、复制、插入终端、重新生成。
 // 面板只做展示与触发，网络请求与终端写入由父组件（Index.ets）负责。
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BORDER_SUBTLE, T_BORDER_STRONG,
-  T_ACCENT, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_LG, T_BG_ELEVATED, T_TERM_BG } from '../model/Theme';
+import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BORDER_SUBTLE,
+  T_ACCENT, T_DANGER, FS_XS, FS_SM, RADIUS_SM, T_BG_ELEVATED, T_TERM_BG,
+  DIALOG_BLUR } from '../model/Theme';
 import { AiTurn } from '../model/ai/AiTypes';
 import { extractInsertableText, isMultiLineCommand } from '../model/ai/AiClient';
+import { DialogShell } from './DialogShell';
 
 const COL_FG: string = T_TEXT_PRIMARY;
 const COL_FG_DIM: string = T_TEXT_MUTED;
@@ -66,26 +68,16 @@ export struct AiResultDialog {
   onStop: () => void = (): void => {};
   onAsk: (question: string) => void = (_q: string): void => {};
 
-  // 标题栏拖拽（与 设置 / 监控 等弹窗保持一致的交互）
-  @State offX: number = 0;
-  @State offY: number = 0;
   // 追问输入框内容（$$ 双向绑定）
   @State draft: string = '';
   // 思考过程折叠态：同一时刻最多展开一个（手风琴），-1 表示全部收起。
   // 全部展开既遮挡正文，也让多段超长文本同时参与重排。
   @State openReasoning: number = -1;
-  private dragStart: number[] = [0, 0];
   private scrollPending: boolean = false;
   private scroller: Scroller = new Scroller();
   // extractInsertableText 的解析成本随文本增大，按内容缓存一次
   private insertCacheKey: string = '';
   private insertCache: string = '';
-
-  private panelBlur(hex: string): string {
-    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
-      .toString(16).padStart(2, '0');
-    return '#' + a + hex.substring(1);
-  }
 
   // 流式追加时自动跟到底部；生成结束后不再打扰，方便用户往上翻看。
   // scrollPending 用于合并请求：上一次滚动还没落地时不再排队新的滚动。
@@ -252,53 +244,50 @@ export struct AiResultDialog {
   }
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .onClick((): void => {
-          hilog.info(0x0000, 'aidlg', '[AIQ] backdrop tapped -> onClose');
-          this.onClose();
-        })
-      Column({ space: 10 }) {
-        // ── 标题栏 ──────────────────────────────────────────────
-        Row() {
-          // 拖动手柄：提示标题栏可拖拽
-          Column({ space: 3 }) {
-            Row().width(13).height(2).borderRadius(1).backgroundColor(T_TEXT_MUTED)
-            Row().width(13).height(2).borderRadius(1).backgroundColor(T_TEXT_MUTED)
-            Row().width(13).height(2).borderRadius(1).backgroundColor(T_TEXT_MUTED)
-          }
-          .margin({ right: 10 })
+    DialogShell({
+      title: this.title,
+      panelWidth: 560,
+      widthRatio: '92%',
+      panelFixedHeight: '76%',
+      panelBase: COL_PANEL,
+      // 标题栏拖动（原组件自持的 offX/offY + PanGesture 收进外壳）
+      panelDraggable: true,
+      // 流式期间关掉背景模糊：backdropBlur 要对整块弹窗背后的内容做高斯采样，
+      // 而流式刷新会让这块区域持续重绘，等于每次刷新都重算一遍全屏模糊。
+      // 面板本身已经是带透明度的底色，关掉后观感差异很小。
+      panelBlurAmount: this.busy ? 0 : DIALOG_BLUR,
+      dialogOpacity: this.dialogOpacity,
+      // 原实现点蒙层即关闭
+      maskClosable: true,
+      onClose: (): void => {
+        hilog.info(0x0000, 'aidlg', '[AIQ] dialog close');
+        this.onClose();
+      },
+      headerExtra: (): void => {
+        this.HeaderExtra();
+      },
+      content: (): void => {
+        this.body();
+      },
+    })
+  }
 
-          Text(this.title)
-            .fontSize(FS_MD + 2)
-            .fontColor(COL_FG)
-            .layoutWeight(1)
-          if (this.modelLabel.length > 0) {
-            Text(this.modelLabel)
-              .fontSize(FS_XS)
-              .fontColor(COL_FG_DIM)
-              .margin({ right: 12 })
-          }
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(FS_MD)
-            .fontColor([T_TEXT_SECONDARY])
-            .onClick((): void => {
-              this.onClose();
-            })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-        .gesture(PanGesture({ direction: PanDirection.All, distance: 3 })
-          .onActionStart((_e: GestureEvent): void => {
-            this.dragStart = [this.offX, this.offY];
-          })
-          .onActionUpdate((e: GestureEvent): void => {
-            this.offX = this.dragStart[0] + e.offsetX;
-            this.offY = this.dragStart[1] + e.offsetY;
-          }))
+  // 标题栏右侧：当前模型标签
+  @Builder
+  HeaderExtra() {
+    if (this.modelLabel.length > 0) {
+      Text(this.modelLabel)
+        .fontSize(FS_XS)
+        .fontColor(COL_FG_DIM)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 160 })
+    }
+  }
 
+  @Builder
+  body() {
+    Column({ space: 10 }) {
         // ── 会话区（历史轮次 + 当前轮）───────────────────────────
         Scroll(this.scroller) {
           Column({ space: 18 }) {
@@ -454,25 +443,7 @@ export struct AiResultDialog {
             .width('100%')
         }
       }
-      .width(560)
-      .height('76%')
-      .constraintSize({ maxWidth: '92%' })
+      .width('100%')
       .padding(18)
-      .backgroundColor(this.panelBlur(COL_PANEL))
-      // 流式期间关掉背景模糊：backdropBlur 要对整块弹窗背后的内容做高斯采样，
-      // 而流式刷新会让这块区域持续重绘，等于每次刷新都重算一遍全屏模糊。
-      // 面板本身已经是带透明度的底色，关掉后观感差异很小。
-      .backdropBlur(this.busy ? 0 : 24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .clip(true)
-      // 标题栏拖拽偏移（相对居中位置）
-      .translate({ x: this.offX, y: this.offY })
-      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
-    }
-    .width('100%')
-    .height('100%')
   }
 }

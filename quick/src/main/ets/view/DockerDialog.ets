@@ -4,12 +4,13 @@
 //
 // 拉取策略：容器列表随监控轮询自动刷新，镜像/卷/网络/Compose 只在首次切到对应页时拉取
 // （docker ps -a 带 Size 列，比资源列表慢一个量级）。
-import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_SUBTLE, T_BORDER_STRONG,
-  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_LG,
+import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_SUBTLE,
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FS_XS, FS_SM, RADIUS_SM,
   T_BG_ELEVATED } from '../model/Theme';
 import { TermTab, DockerContainerRow, DockerImageRow, DockerVolumeRow,
   DockerNetworkRow, DockerComposeProjectRow, DockerMountRow,
   DockerContainerNetworkRow, DockerContainerStatsRow, DockerContainerDetails } from '../model/TermTab';
+import { DialogShell } from './DialogShell';
 
 const COL_FG: string = T_TEXT_PRIMARY;
 const COL_FG_DIM: string = T_TEXT_MUTED;
@@ -62,12 +63,6 @@ export struct DockerDialog {
   onLoadResources: () => void = (): void => {};
   // 拉取单个容器详情；containerId 为空表示退出详情视图（不发请求）
   onInspect: (containerId: string) => void = (containerId: string): void => {};
-
-  private panelBlur(hex: string): string {
-    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
-      .toString(16).padStart(2, '0');
-    return '#' + a + hex.substring(1);
-  }
 
   // ── 数据视图（未采集时返回空数组，避免 undefined 参与渲染）────────────
   private docker(): boolean {
@@ -156,73 +151,65 @@ export struct DockerDialog {
   }
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#000000E6')
-        .onClick((): void => {
-          this.onClose();
-        })
-        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
-
-      Column() {
-        this.Header()
-        this.TabBar()
-        Divider().color(COL_BORDER)
-
-        Scroll() {
-          Column() {
-            if (this.inspecting()) {
-              this.InspectBody()
-            } else if (this.pageIndex === DockerTab.CONTAINERS) {
-              this.ContainersBody()
-            } else if (this.pageIndex === DockerTab.IMAGES) {
-              this.ImagesBody()
-            } else if (this.pageIndex === DockerTab.VOLUMES) {
-              this.VolumesBody()
-            } else if (this.pageIndex === DockerTab.NETWORKS) {
-              this.NetworksBody()
-            } else {
-              this.ComposeBody()
-            }
-          }
-          .width('100%')
-          .padding({ left: 12, right: 12, top: 8, bottom: 12 })
-        }
-        .layoutWeight(1)
-        .scrollBar(BarState.Auto)
-        .align(Alignment.Top)
-      }
-      .width(560)
-      .constraintSize({ maxWidth: '94%', maxHeight: '86%' })
-      .height(560)
-      .backgroundColor(this.panelBlur(COL_PANEL))
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .clip(true)
-      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
-    }
-    .width('100%')
-    .height('100%')
+    DialogShell({
+      title: '容器管理',
+      panelWidth: 560,
+      widthRatio: '94%',
+      maxHeightRatio: '86%',
+      panelFixedHeight: 560,
+      panelBase: COL_PANEL,
+      dialogOpacity: this.dialogOpacity,
+      onClose: (): void => {
+        this.onClose();
+      },
+      headerExtra: (): void => {
+        this.HeaderExtra();
+      },
+      content: (): void => {
+        this.body();
+      },
+    })
   }
 
   @Builder
-  Header() {
+  body() {
+    this.TabBar()
+    Divider().color(COL_BORDER)
+
+    Scroll() {
+      Column() {
+        if (this.inspecting()) {
+          this.InspectBody()
+        } else if (this.pageIndex === DockerTab.CONTAINERS) {
+          this.ContainersBody()
+        } else if (this.pageIndex === DockerTab.IMAGES) {
+          this.ImagesBody()
+        } else if (this.pageIndex === DockerTab.VOLUMES) {
+          this.VolumesBody()
+        } else if (this.pageIndex === DockerTab.NETWORKS) {
+          this.NetworksBody()
+        } else {
+          this.ComposeBody()
+        }
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 8, bottom: 12 })
+    }
+    .layoutWeight(1)
+    .scrollBar(BarState.Auto)
+    .align(Alignment.Top)
+  }
+
+  // 标题栏右侧附加区：版本号 + 运行概览 + 刷新（关闭按钮由外壳提供）
+  @Builder
+  HeaderExtra() {
     Row({ space: 6 }) {
-      Text('容器管理')
-        .fontSize(FS_MD)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(COL_FG)
       Text(this.versionText())
         .fontSize(FS_XS)
         .fontColor(COL_FG_DIM)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .layoutWeight(1)
+        .constraintSize({ maxWidth: 180 })
       // 容器运行数快速概览（不占页签宽度）
       if (this.docker()) {
         Text(this.runningCount() + '/' + this.containers().length)
@@ -238,17 +225,7 @@ export struct DockerDialog {
         .onClick((): void => {
           this.refresh();
         })
-      SymbolGlyph($r('sys.symbol.xmark'))
-        .fontSize(14)
-        .fontColor([COL_FG_DIM])
-        .width(24)
-        .height(24)
-        .onClick((): void => {
-          this.onClose();
-        })
     }
-    .width('100%')
-    .padding({ left: 12, right: 8, top: 8, bottom: 6 })
     .alignItems(VerticalAlign.Center)
   }
 

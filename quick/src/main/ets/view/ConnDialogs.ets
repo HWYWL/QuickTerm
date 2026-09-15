@@ -1,8 +1,9 @@
 // 连接 / 认证相关弹窗（从 Index.ets 抽出）
 // 这类弹窗由原生事件驱动，数据由父组件传入、动作走回调。
-import { T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT, T_BORDER_STRONG,
-  T_BG_ELEVATED, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_LG, T_DANGER } from '../model/Theme';
+import { T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
+  T_BG_ELEVATED, FS_XS, FS_SM, FS_MD, RADIUS_SM, T_DANGER } from '../model/Theme';
 import { QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpPrompt, QuickOtpItem } from '../model/Types';
+import { DialogShell } from './DialogShell';
 
 const COL_FG: string = '#c9d1d9';
 const COL_PANEL: string = T_BG_ELEVATED;
@@ -16,20 +17,25 @@ export struct QuickHostKeyDialog {
   @Link dialogOpacity: number;
   onSubmit: (trust: boolean) => void = (): void => {};
 
-  private panelBlur(hex: string): string {
-    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
-      .toString(16).padStart(2, '0');
-    return '#' + a + hex.substring(1);
+  build() {
+    DialogShell({
+      // 无标题栏：这类弹窗没有独立关闭按钮，走各自的取消 / 确定回调
+      title: '',
+      panelWidth: 340,
+      widthRatio: '90%',
+      panelBase: COL_PANEL,
+      dialogOpacity: this.dialogOpacity,
+      // 原实现蒙层不可点关闭（避免误关认证 / 连接流程），保持原行为
+      maskClosable: false,
+      content: (): void => {
+        this.body();
+      },
+    })
   }
 
-  build() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#000000E6')
-        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
-      Column({ space: 14 }) {
+  @Builder
+  body() {
+    Column({ space: 14 }) {
         Text(this.info.is_key_changed ? '主机密钥已变更' : '首次连接 · 验证主机密钥')
           .fontSize(FS_MD)
           .fontWeight(FontWeight.Medium)
@@ -70,20 +76,9 @@ export struct QuickHostKeyDialog {
         }
         .width('100%')
       }
-      .width(340)
-      .constraintSize({ maxWidth: '90%' })
+      .width('100%')
       .padding(20)
-      .backgroundColor(this.panelBlur(COL_PANEL))
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .transition(TransitionEffect.scale({ x: 0.92, y: 0.92 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
       .alignItems(HorizontalAlign.Center)
-    }
-    .width('100%')
-    .height('100%')
   }
 
   // quickterm SSH 认证弹窗（密码 / 密钥口令）
@@ -98,20 +93,25 @@ export struct QuickAuthDialog {
   onSubmit: () => void = (): void => {};
   onCancel: () => void = (): void => {};
 
-  private panelBlur(hex: string): string {
-    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
-      .toString(16).padStart(2, '0');
-    return '#' + a + hex.substring(1);
+  build() {
+    DialogShell({
+      // 无标题栏：这类弹窗没有独立关闭按钮，走各自的取消 / 确定回调
+      title: '',
+      panelWidth: 340,
+      widthRatio: '90%',
+      panelBase: COL_PANEL,
+      dialogOpacity: this.dialogOpacity,
+      // 原实现蒙层不可点关闭（避免误关认证 / 连接流程），保持原行为
+      maskClosable: false,
+      content: (): void => {
+        this.body();
+      },
+    })
   }
 
-  build() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#000000E6')
-        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
-      Column({ space: 14 }) {
+  @Builder
+  body() {
+    Column({ space: 14 }) {
         Text('需要认证')
           .fontSize(FS_MD)
           .fontWeight(FontWeight.Medium)
@@ -166,20 +166,9 @@ export struct QuickAuthDialog {
         }
         .width('100%')
       }
-      .width(340)
-      .constraintSize({ maxWidth: '90%' })
+      .width('100%')
       .padding(20)
-      .backgroundColor(this.panelBlur(COL_PANEL))
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .transition(TransitionEffect.scale({ x: 0.92, y: 0.92 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
       .alignItems(HorizontalAlign.Center)
-    }
-    .width('100%')
-    .height('100%')
   }
 }
 
@@ -192,20 +181,25 @@ export struct QuickOtpDialog {
   onSubmit: () => void = (): void => {};
   onCancel: () => void = (): void => {};
 
-  private panelBlur(hex: string): string {
-    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
-      .toString(16).padStart(2, '0');
-    return '#' + a + hex.substring(1);
+  build() {
+    DialogShell({
+      // 无标题栏：这类弹窗没有独立关闭按钮，走各自的取消 / 确定回调
+      title: '',
+      panelWidth: 340,
+      widthRatio: '90%',
+      panelBase: COL_PANEL,
+      dialogOpacity: this.dialogOpacity,
+      // 原实现蒙层不可点关闭（避免误关认证 / 连接流程），保持原行为
+      maskClosable: false,
+      content: (): void => {
+        this.body();
+      },
+    })
   }
 
-  build() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#000000E6')
-        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
-      Column({ space: 14 }) {
+  @Builder
+  body() {
+    Column({ space: 14 }) {
         Text('两步验证')
           .fontSize(FS_MD)
           .fontWeight(FontWeight.Medium)
@@ -260,20 +254,9 @@ export struct QuickOtpDialog {
         }
         .width('100%')
       }
-      .width(340)
-      .constraintSize({ maxWidth: '90%' })
+      .width('100%')
       .padding(20)
-      .backgroundColor(this.panelBlur(COL_PANEL))
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .transition(TransitionEffect.scale({ x: 0.92, y: 0.92 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
       .alignItems(HorizontalAlign.Center)
-    }
-    .width('100%')
-    .height('100%')
   }
 }
 
@@ -289,20 +272,25 @@ export struct MfaDialog {
   onSubmit: () => void = (): void => {};
   onCancel: () => void = (): void => {};
 
-  private panelBlur(hex: string): string {
-    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
-      .toString(16).padStart(2, '0');
-    return '#' + a + hex.substring(1);
+  build() {
+    DialogShell({
+      // 无标题栏：这类弹窗没有独立关闭按钮，走各自的取消 / 确定回调
+      title: '',
+      panelWidth: 340,
+      widthRatio: '90%',
+      panelBase: COL_PANEL,
+      dialogOpacity: this.dialogOpacity,
+      // 原实现蒙层不可点关闭（避免误关认证 / 连接流程），保持原行为
+      maskClosable: false,
+      content: (): void => {
+        this.body();
+      },
+    })
   }
 
-  build() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#000000E6')
-        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
-      Column({ space: 14 }) {
+  @Builder
+  body() {
+    Column({ space: 14 }) {
         Text('需要验证')
           .fontSize(FS_MD)
           .fontWeight(FontWeight.Medium)
@@ -357,20 +345,9 @@ export struct MfaDialog {
         }
         .width('100%')
       }
-      .width(340)
-      .constraintSize({ maxWidth: '90%' })
+      .width('100%')
       .padding(20)
-      .backgroundColor(this.panelBlur(COL_PANEL))
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .transition(TransitionEffect.scale({ x: 0.92, y: 0.92 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
       .alignItems(HorizontalAlign.Center)
-    }
-    .width('100%')
-    .height('100%')
   }
 }
 
@@ -385,20 +362,25 @@ export struct ConnectingDialog {
   onCancelConnect: () => void = (): void => {};
   onDismissFail: () => void = (): void => {};
 
-  private panelBlur(hex: string): string {
-    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
-      .toString(16).padStart(2, '0');
-    return '#' + a + hex.substring(1);
+  build() {
+    DialogShell({
+      // 无标题栏：这类弹窗没有独立关闭按钮，走各自的取消 / 确定回调
+      title: '',
+      panelWidth: 340,
+      widthRatio: '90%',
+      panelBase: COL_PANEL,
+      dialogOpacity: this.dialogOpacity,
+      // 原实现蒙层不可点关闭（避免误关认证 / 连接流程），保持原行为
+      maskClosable: false,
+      content: (): void => {
+        this.body();
+      },
+    })
   }
 
-  build() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#000000E6')
-        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
-      Column({ space: 14 }) {
+  @Builder
+  body() {
+    Column({ space: 14 }) {
         if (this.connecting) {
           LoadingProgress()
             .width(52)
@@ -451,19 +433,8 @@ export struct ConnectingDialog {
             })
         }
       }
-      .width(340)
-      .constraintSize({ maxWidth: '90%' })
+      .width('100%')
       .padding(20)
-      .backgroundColor(this.panelBlur(COL_PANEL))
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .transition(TransitionEffect.scale({ x: 0.92, y: 0.92 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
       .alignItems(HorizontalAlign.Center)
-    }
-    .width('100%')
-    .height('100%')
   }
 }

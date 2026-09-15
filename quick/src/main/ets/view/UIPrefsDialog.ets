@@ -3,7 +3,7 @@
 // 与终端/壁纸/全局外观共享的设置项由父组件以 @Link 传入，动作走回调。
 import { T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED, T_BORDER_SUBTLE,
   T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD, RADIUS_LG,
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD,
   T_TERM_BG } from '../model/Theme';
 import { HighlightRule, TERM_THEMES, TermTheme, ShortcutGroup, ShortcutRowData, UIPrefItem,
   setTermThemeByKey } from '../model/Types';
@@ -12,6 +12,7 @@ import { CloudSyncPanel } from './CloudSyncPanel';
 import { AiPanel } from './AiPanel';
 import { Session } from '../model/Session';
 import { SyncPayload } from '../model/cloud/CloudSyncEngine';
+import { DialogShell } from './DialogShell';
 
 const COL_BG: string = T_TERM_BG;
 const COL_SIDEBAR: string = T_BG_PANEL_ALT;
@@ -86,12 +87,8 @@ export struct UIPrefsDialog {
   @BuilderParam hlRuleCardBuilder: (r: HighlightRule) => void;
   // ── 弹窗私有状态 ───────────────────────────────────────────────────
   @State uiPrefSel: number = 0;
-  @State prefsOffX: number = 0;
-  @State prefsOffY: number = 0;
   @State cursorPickerOpen: boolean = false;
   @StorageProp('dialogPanel') dialogPanel: string = COL_PANEL;
-
-  private prefsDragStart: number[] = [0, 0];
 
   private presetColors: string[] = [
     '#9E9E9E', '#FFFFFF', '#F44336', '#FF9800', '#FFEB3B', '#4CAF50',
@@ -132,13 +129,6 @@ export struct UIPrefsDialog {
         this.recRotation = value;
         this.onSaveTermPrefs();
       })
-  }
-
-  // 面板底色：按全局弹窗透明度合成 alpha（原 Index.panelBlur）
-  private panelBlur(hex: string): string {
-    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
-      .toString(16).padStart(2, '0');
-    return '#' + a + hex.substring(1);
   }
 
   // ── 设置-字体分类的内容表单（大小/行距/加粗/光标类型/颜色/预览）──
@@ -542,46 +532,27 @@ export struct UIPrefsDialog {
   }
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#000000E6')
-        .onClick((): void => {
-          this.onClose();
-        })
-        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
-      Column() {
-        // 标题栏（可拖动移动整个弹窗）
-        Row() {
-          Text('设置')
-            .fontSize(FS_MD + 2)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(COL_FG)
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(16)
-            .fontColor([COL_FG_DIM])
-            .onClick((): void => {
-              this.onClose();
-            })
-          }
-        .width('100%')
-        .height(44)
-        .padding({ left: 16, right: 12 })
-        .border({ width: { bottom: 1 }, color: COL_BORDER })
-        .alignItems(VerticalAlign.Center)
-        .hoverEffect(HoverEffect.None)
-        .gesture(PanGesture({ direction: PanDirection.All, distance: 3 })
-          .onActionStart((_e: GestureEvent): void => {
-            this.prefsDragStart = [this.prefsOffX, this.prefsOffY];
-          })
-          .onActionUpdate((e: GestureEvent): void => {
-            this.prefsOffX = this.prefsDragStart[0] + e.offsetX;
-            this.prefsOffY = this.prefsDragStart[1] + e.offsetY;
-          }))
+    DialogShell({
+      title: '设置',
+      panelWidth: 730,
+      widthRatio: '94%',
+      panelFixedHeight: '86%',
+      panelBase: this.dialogPanel,
+      // 标题栏拖动（原组件自持的 prefsOffX/prefsOffY + PanGesture 收进外壳）
+      panelDraggable: true,
+      dialogOpacity: this.dialogOpacity,
+      onClose: (): void => {
+        this.onClose();
+      },
+      content: (): void => {
+        this.body();
+      },
+    })
+  }
 
-        Row() {
+  @Builder
+  body() {
+    Row() {
           // 左侧分类列表
           Column() {
             ForEach(this.uiPrefItems, (item: UIPrefItem, i: number) => {
@@ -1683,24 +1654,6 @@ export struct UIPrefsDialog {
           }
         .layoutWeight(1)
         .width('100%')
-      }
-      .width(730)
-      .height('86%')
-      .constraintSize({ maxWidth: '94%' })
-      .backgroundColor(this.panelBlur(this.dialogPanel))
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .clip(true)
-      // 标题栏拖拽偏移（相对居中位置）
-      .translate({ x: this.prefsOffX, y: this.prefsOffY })
-      // 弹窗转场：缩放 + 淡入淡出
-      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
-    }
-    .width('100%')
-    .height('100%')
   }
 
   // ── 快捷键弹窗（键位 chip + 说明 + 分组）──

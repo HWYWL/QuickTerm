@@ -7,13 +7,17 @@
 //
 // 动作一律用已解析出的数字 PID 现场拼装命令，界面上没有任何自由输入能进到这里；
 // 执行结果经 quick-exec 事件回到 Index 再写回 tab，本组件只负责发起与展示。
+//
+// P2：外壳交给 DialogShell。原实现的蒙层 Column 没设 backgroundColor，背后终端
+// 完全不压暗；标题栏关闭按钮是裸 SymbolGlyph(24×24)，没有热区与点击反馈。二者一并修掉。
 import { pasteboard } from '@kit.BasicServicesKit';
 import { promptAction } from '@kit.ArkUI';
 import testNapi from 'libquick.so';
 import { TermTab, ProcRow } from '../model/TermTab';
-import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, T_BORDER_SUBTLE, T_BORDER_STRONG,
-  T_SUCCESS, T_DANGER, FS_XS, FS_SM, RADIUS_SM, RADIUS_MD, T_BG_ELEVATED,
-  T_BTN_SECONDARY } from '../model/Theme';
+import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, T_BORDER_SUBTLE,
+  T_SUCCESS, T_DANGER, FS_XS, FS_SM, RADIUS_SM, T_BG_ELEVATED,
+  T_BTN_SECONDARY, withAlpha } from '../model/Theme';
+import { DialogShell } from './DialogShell';
 
 const COL_FG: string = T_TEXT_PRIMARY;
 const COL_FG_DIM: string = T_TEXT_MUTED;
@@ -27,21 +31,19 @@ const EXEC_FALLBACK_MS = 15000;
 // 内容区最大高度：命令行与 ss 回执都可能很长，超出部分交给内部 Scroll
 const BODY_MAX_H = 440;
 
+// 面板宽度上限（vp）与原实现一致：比例宽 + 数值封顶
+const PANEL_MAX_W = 520;
+
 @Component
 export struct ProcActionDialog {
   @ObjectLink row: ProcRow;
   @ObjectLink tab: TermTab;
   // 标题栏主机名后缀（父组件由 activeTab 计算后传入）
   host: string = '';
-  @Link dialogOpacity: number;
+  // 卡片标题底色由外壳经 withAlpha 按本值合成，故改单向传值（原为 @Link）
+  @Prop dialogOpacity: number = 30;
   @StorageProp('dialogPanel') dialogPanel: string = COL_PANEL;
   onClose: () => void = (): void => {};
-
-  private panelBlur(hex: string): string {
-    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
-      .toString(16).padStart(2, '0');
-    return '#' + a + hex.substring(1);
-  }
 
   // 动作 → 远端命令；返回空串表示 PID 非法
   private buildCmd(action: string): string {
@@ -125,7 +127,7 @@ export struct ProcActionDialog {
       .fontColor(COL_FG)
       .width('100%')
       .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-      .backgroundColor(this.panelBlur(this.dialogPanel))
+      .backgroundColor(withAlpha(this.dialogPanel, this.dialogOpacity))
       .border({ width: { bottom: 1 }, color: COL_BORDER })
   }
 
@@ -149,196 +151,169 @@ export struct ProcActionDialog {
     .alignItems(VerticalAlign.Center)
   }
 
-  build() {
-    Stack({ alignContent: Alignment.Center }) {
-      // 遮罩：点击空白处关闭
-      Column()
-        .width('100%')
-        .height('100%')
-        .onClick((): void => {
-          this.onClose();
-        })
+  @Builder
+  procBody() {
+    Scroll() {
       Column() {
-        // ── 标题栏 ──
-        Row() {
-          Text('进程操作' + this.host)
-            .fontSize(FS_SM)
-            .fontColor(COL_FG_DIM)
-            .layoutWeight(1)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(14)
-            .fontColor([COL_FG_DIM])
-            .width(24)
-            .height(24)
-            .onClick((): void => {
-              this.onClose();
-            })
-          }
+        // ── 进程信息 ──
+        Column() {
+          this.procCardHead('进程')
+          this.procKvRow('PID', this.row.pid)
+          this.procKvRow('用户', this.row.user)
+          this.procKvRow('CPU', this.row.cpu + '%')
+          this.procKvRow('内存', this.row.mem + '%')
+        }
         .width('100%')
-        .padding({ left: 14, right: 10, top: 10, bottom: 8 })
+        .backgroundColor(Color.Transparent)
+        .borderRadius(RADIUS_SM)
+        .border({ width: 1, color: COL_BORDER })
+        .clip(true)
 
-        Scroll() {
-          Column() {
-            // ── 进程信息 ──
-            Column() {
-              this.procCardHead('进程')
-              this.procKvRow('PID', this.row.pid)
-              this.procKvRow('用户', this.row.user)
-              this.procKvRow('CPU', this.row.cpu + '%')
-              this.procKvRow('内存', this.row.mem + '%')
-            }
+        // ── 命令行（完整铺开；行内只有单行会截断，这里可读可选中复制）──
+        Column() {
+          this.procCardHead('命令行')
+          Text(this.row.command)
+            .fontSize(FS_XS)
+            .fontColor(COL_FG)
+            .copyOption(CopyOptions.LocalDevice)
             .width('100%')
-            .backgroundColor(Color.Transparent)
-            .borderRadius(RADIUS_SM)
-            .border({ width: 1, color: COL_BORDER })
-            .clip(true)
+            .padding(12)
+        }
+        .width('100%')
+        .margin({ top: 10 })
+        .backgroundColor(Color.Transparent)
+        .borderRadius(RADIUS_SM)
+        .border({ width: 1, color: COL_BORDER })
+        .clip(true)
 
-            // ── 命令行（完整铺开；行内只有单行会截断，这里可读可选中复制）──
-            Column() {
-              this.procCardHead('命令行')
-              Text(this.row.command)
-                .fontSize(FS_XS)
-                .fontColor(COL_FG)
-                .copyOption(CopyOptions.LocalDevice)
-                .width('100%')
-                .padding(12)
-            }
-            .width('100%')
-            .margin({ top: 10 })
-            .backgroundColor(Color.Transparent)
-            .borderRadius(RADIUS_SM)
-            .border({ width: 1, color: COL_BORDER })
-            .clip(true)
-
-            // ── 操作（与原先行菜单一一对应，危险动作靠右红色）──
-            Column() {
-              this.procCardHead('操作')
-              Column({ space: 8 }) {
-                Button('复制命令行')
-                  .width('100%')
-                  .height(34)
-                  .fontSize(FS_SM)
-                  .backgroundColor(T_BTN_SECONDARY)
-                  .fontColor(COL_FG)
-                  .onClick((): void => {
-                    this.copyCommand();
-                  })
-                Button('查看监听端口')
-                  .width('100%')
-                  .height(34)
-                  .fontSize(FS_SM)
-                  .backgroundColor(T_BTN_SECONDARY)
-                  .fontColor(COL_FG)
-                  .onClick((): void => {
-                    this.runAction('ports', '监听端口');
-                  })
-                Button('降低优先级 (nice 10)')
-                  .width('100%')
-                  .height(34)
-                  .fontSize(FS_SM)
-                  .backgroundColor(T_BTN_SECONDARY)
-                  .fontColor(COL_FG)
-                  .onClick((): void => {
-                    this.runAction('nice', '降低优先级');
-                  })
-                Button('终止进程 (SIGTERM)')
-                  .width('100%')
-                  .height(34)
-                  .fontSize(FS_SM)
-                  .backgroundColor(T_DANGER)
-                  .fontColor(Color.White)
-                  .onClick((): void => {
-                    this.confirmAction('term', '终止进程',
-                      '向 PID ' + this.row.pid + ' 发送 SIGTERM，进程可自行清理后退出。\n\n'
-                        + this.row.command);
-                  })
-                Button('强制终止 (SIGKILL)')
-                  .width('100%')
-                  .height(34)
-                  .fontSize(FS_SM)
-                  .backgroundColor(T_DANGER)
-                  .fontColor(Color.White)
-                  .onClick((): void => {
-                    this.confirmAction('kill', '强制终止',
-                      '向 PID ' + this.row.pid + ' 发送 SIGKILL，进程无法拦截，可能丢失未落盘数据。\n\n'
-                        + this.row.command);
-                  })
-              }
+        // ── 操作（与原先行菜单一一对应，危险动作靠右红色）──
+        Column() {
+          this.procCardHead('操作')
+          Column({ space: 8 }) {
+            Button('复制命令行')
               .width('100%')
-              .padding(12)
-            }
-            .width('100%')
-            .margin({ top: 10 })
-            .backgroundColor(Color.Transparent)
-            .borderRadius(RADIUS_SM)
-            .border({ width: 1, color: COL_BORDER })
-            .clip(true)
-
-            // ── 回执：查端口 / kill 的输出就地显示，不必再回监控栏找 ──
-            if (this.tab.execOut.length > 0) {
-              Column() {
-                Row() {
-                  Text(this.tab.execTitle.length > 0 ? this.tab.execTitle : '执行结果')
-                    .fontSize(FS_SM)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(this.tab.execOk ? T_SUCCESS : T_DANGER)
-                    .layoutWeight(1)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  SymbolGlyph($r('sys.symbol.xmark'))
-                    .fontSize(12)
-                    .fontColor([COL_FG_DIM])
-                    .width(22)
-                    .height(22)
-                    .onClick((): void => {
-                      this.tab.execOut = '';
-                      this.tab.execTitle = '';
-                    })
-                  }
-                .width('100%')
-                .padding({ left: 12, right: 8, top: 6, bottom: 6 })
-                .alignItems(VerticalAlign.Center)
-                .backgroundColor(this.panelBlur(this.dialogPanel))
-                .border({ width: { bottom: 1 }, color: COL_BORDER })
-
-                Text(this.tab.execOut)
-                  .fontSize(FS_XS)
-                  .fontColor(T_TEXT_SECONDARY)
-                  .copyOption(CopyOptions.LocalDevice)
-                  .width('100%')
-                  .padding(12)
-              }
+              .height(34)
+              .fontSize(FS_SM)
+              .backgroundColor(T_BTN_SECONDARY)
+              .fontColor(COL_FG)
+              .onClick((): void => {
+                this.copyCommand();
+              })
+            Button('查看监听端口')
               .width('100%')
-              .margin({ top: 10 })
-              .backgroundColor(Color.Transparent)
-              .borderRadius(RADIUS_SM)
-              .border({ width: 1, color: COL_BORDER })
-              .clip(true)
-            }
+              .height(34)
+              .fontSize(FS_SM)
+              .backgroundColor(T_BTN_SECONDARY)
+              .fontColor(COL_FG)
+              .onClick((): void => {
+                this.runAction('ports', '监听端口');
+              })
+            Button('降低优先级 (nice 10)')
+              .width('100%')
+              .height(34)
+              .fontSize(FS_SM)
+              .backgroundColor(T_BTN_SECONDARY)
+              .fontColor(COL_FG)
+              .onClick((): void => {
+                this.runAction('nice', '降低优先级');
+              })
+            Button('终止进程 (SIGTERM)')
+              .width('100%')
+              .height(34)
+              .fontSize(FS_SM)
+              .backgroundColor(T_DANGER)
+              .fontColor(Color.White)
+              .onClick((): void => {
+                this.confirmAction('term', '终止进程',
+                  '向 PID ' + this.row.pid + ' 发送 SIGTERM，进程可自行清理后退出。\n\n'
+                    + this.row.command);
+              })
+            Button('强制终止 (SIGKILL)')
+              .width('100%')
+              .height(34)
+              .fontSize(FS_SM)
+              .backgroundColor(T_DANGER)
+              .fontColor(Color.White)
+              .onClick((): void => {
+                this.confirmAction('kill', '强制终止',
+                  '向 PID ' + this.row.pid + ' 发送 SIGKILL，进程无法拦截，可能丢失未落盘数据。\n\n'
+                    + this.row.command);
+              })
           }
           .width('100%')
-          .alignItems(HorizontalAlign.Start)
           .padding(12)
-          }
-        .align(Alignment.Top)
+        }
         .width('100%')
-        .constraintSize({ maxHeight: BODY_MAX_H })
-        .scrollBar(BarState.Auto)
+        .margin({ top: 10 })
+        .backgroundColor(Color.Transparent)
+        .borderRadius(RADIUS_SM)
+        .border({ width: 1, color: COL_BORDER })
+        .clip(true)
+
+        // ── 回执：查端口 / kill 的输出就地显示，不必再回监控栏找 ──
+        if (this.tab.execOut.length > 0) {
+          Column() {
+            Row() {
+              Text(this.tab.execTitle.length > 0 ? this.tab.execTitle : '执行结果')
+                .fontSize(FS_SM)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.tab.execOk ? T_SUCCESS : T_DANGER)
+                .layoutWeight(1)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              SymbolGlyph($r('sys.symbol.xmark'))
+                .fontSize(12)
+                .fontColor([COL_FG_DIM])
+                .width(22)
+                .height(22)
+                .onClick((): void => {
+                  this.tab.execOut = '';
+                  this.tab.execTitle = '';
+                })
+            }
+            .width('100%')
+            .padding({ left: 12, right: 8, top: 6, bottom: 6 })
+            .alignItems(VerticalAlign.Center)
+            .backgroundColor(withAlpha(this.dialogPanel, this.dialogOpacity))
+            .border({ width: { bottom: 1 }, color: COL_BORDER })
+
+            Text(this.tab.execOut)
+              .fontSize(FS_XS)
+              .fontColor(T_TEXT_SECONDARY)
+              .copyOption(CopyOptions.LocalDevice)
+              .width('100%')
+              .padding(12)
+          }
+          .width('100%')
+          .margin({ top: 10 })
+          .backgroundColor(Color.Transparent)
+          .borderRadius(RADIUS_SM)
+          .border({ width: 1, color: COL_BORDER })
+          .clip(true)
+        }
       }
-      .constraintSize({ maxWidth: 520 })
-      .width('88%')
-      .backgroundColor(this.panelBlur(this.dialogPanel))
-      .backdropBlur(24)
-      .borderRadius(RADIUS_MD)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .clip(true)
-      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding(12)
     }
+    .align(Alignment.Top)
     .width('100%')
-    .height('100%')
+    .constraintSize({ maxHeight: BODY_MAX_H })
+    .scrollBar(BarState.Auto)
+  }
+
+  build() {
+    DialogShell({
+      title: '进程操作' + this.host,
+      maxWidthCap: PANEL_MAX_W,
+      panelBase: this.dialogPanel,
+      dialogOpacity: this.dialogOpacity,
+      onClose: (): void => {
+        this.onClose();
+      },
+      content: (): void => {
+        this.procBody()
+      },
+    })
   }
 }

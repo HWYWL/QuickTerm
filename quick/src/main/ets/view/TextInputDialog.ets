@@ -1,12 +1,16 @@
 // 通用单行文本输入弹窗（新建分组 / 重命名分组 / 标签重命名）
-import { T_BG_PANEL, T_BORDER_SUBTLE, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_ACCENT,
-  FS_MD, RADIUS_LG } from '../model/Theme';
+// 外壳（蒙层 + 面板 + 标题栏 + 进场动效 + 透明度合成）统一走 DialogShell（P2）
+import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_ACCENT, T_INPUT_BG, T_BTN_NEUTRAL,
+  FS_MD, RAD_XS, SP_S, SP_M, SP_L, DIALOG_W_S } from '../model/Theme';
+import { DialogShell } from './DialogShell';
 
 @Component
 export struct TextInputDialog {
   title: string = '';
   initial: string = '';
   placeholder: string = '';
+  // 弹窗面板不透明度（%），由 Index 传入
+  @Prop dialogOpacity: number = 30;
   onOk: (v: string) => void = (_v: string) => {};
   onCancel: () => void = () => {};
 
@@ -16,71 +20,67 @@ export struct TextInputDialog {
     this.text = this.initial;
   }
 
-  build() {
-    Stack() {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#00000080')
-        .onClick((): void => {
-          this.onCancel();
-        })
-      Column({ space: 12 }) {
-        Text(this.title)
-          .fontSize(FS_MD + 2)
-          .fontColor(T_TEXT_PRIMARY)
-          .width('100%')
-        TextInput({ text: this.text, placeholder: this.placeholder })
-          .width('100%')
-          .height(38)
-          .borderRadius(6)
-          .backgroundColor('#1b1d23')
-          .fontColor(T_TEXT_PRIMARY)
-          .placeholderColor(T_TEXT_SECONDARY)
-          .defaultFocus(true)
-          .onChange((v: string): void => {
-            this.text = v;
-          })
-          .onSubmit((_k: EnterKeyType, _e: SubmitEvent): void => {
-            if (this.text.trim() !== '') {
-              this.onOk(this.text.trim());
-            }
-          })
-        Row({ space: 10 }) {
-          Button('取消')
-            .layoutWeight(1)
-            .height(34)
-            .fontSize(FS_MD)
-            .backgroundColor('#30333c')
-            .fontColor(T_TEXT_PRIMARY)
-            .onClick((): void => {
-              this.onCancel();
-            })
-          Button('确定')
-            .layoutWeight(1)
-            .height(34)
-            .fontSize(FS_MD)
-            .backgroundColor(T_ACCENT)
-            .fontColor(Color.White)
-            .onClick((): void => {
-              if (this.text.trim() !== '') {
-                this.onOk(this.text.trim());
-              }
-            })
-        }
-        .width('100%')
-      }
-      .padding(18)
-      .width('80%')
-      .backgroundColor(T_BG_PANEL)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_SUBTLE })
-      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
+  // 原实现在「确定按钮」和「回车提交」两处各写了一遍空值校验，合并为一处
+  private submit(): void {
+    const v = this.text.trim();
+    if (v !== '') {
+      this.onOk(v);
     }
-    .width('100%')
-    .height('100%')
-    .alignContent(Alignment.Center)
+  }
+
+  build() {
+    DialogShell({
+      title: this.title,
+      panelWidth: DIALOG_W_S,
+      dialogOpacity: this.dialogOpacity,
+      onClose: (): void => {
+        this.onCancel();
+      },
+      content: (): void => {
+        this.body()
+      },
+    })
+  }
+
+  @Builder
+  body() {
+    Column({ space: SP_M }) {
+      TextInput({ text: this.text, placeholder: this.placeholder })
+        .width('100%')
+        .height(38)
+        .borderRadius(RAD_XS)
+        .backgroundColor(T_INPUT_BG)
+        .fontColor(T_TEXT_PRIMARY)
+        .placeholderColor(T_TEXT_SECONDARY)
+        .defaultFocus(true)
+        .onChange((v: string): void => {
+          this.text = v;
+        })
+        .onSubmit((_k: EnterKeyType, _e: SubmitEvent): void => {
+          this.submit();
+        })
+      Row({ space: SP_S }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(34)
+          .fontSize(FS_MD)
+          .backgroundColor(T_BTN_NEUTRAL)
+          .fontColor(T_TEXT_PRIMARY)
+          .onClick((): void => {
+            this.onCancel();
+          })
+        Button('确定')
+          .layoutWeight(1)
+          .height(34)
+          .fontSize(FS_MD)
+          .backgroundColor(T_ACCENT)
+          .fontColor(Color.White)
+          .onClick((): void => {
+            this.submit();
+          })
+      }
+      .width('100%')
+    }
+    .padding(SP_L)
   }
 }

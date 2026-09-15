@@ -1,7 +1,9 @@
 // 高亮规则编辑弹窗（从 Index.ets 抽出）
 // 表单字段（name/pattern/color/ignoreCase）经 @Link 写回父组件；保存/关闭走回调。
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
-  T_BORDER_SUBTLE, T_BORDER_STRONG, T_BG_ELEVATED, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_LG } from '../model/Theme';
+  T_BORDER_SUBTLE, T_BORDER_STRONG, T_BG_ELEVATED, FS_XS, FS_SM, FS_MD, RADIUS_SM,
+  SP_L, SP_M } from '../model/Theme';
+import { DialogShell } from './DialogShell';
 
 const COL_FG: string = T_TEXT_PRIMARY;
 const COL_FG_DIM: string = T_TEXT_MUTED;
@@ -27,12 +29,6 @@ export struct HlRuleDialog {
   onSubmit: () => void = (): void => {};
   onClose: () => void = (): void => {};
 
-  private panelBlur(hex: string): string {
-    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
-      .toString(16).padStart(2, '0');
-    return '#' + a + hex.substring(1);
-  }
-
   private hslToHex(h: number, s: number, l: number): string {
     const a = s * Math.min(l, 1 - l);
     const f = (n: number): number => {
@@ -44,34 +40,24 @@ export struct HlRuleDialog {
   }
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#000000E6')
-        .onClick((): void => {
-          this.onClose();
-        })
-        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
-      Column({ space: 12 }) {
-        Row() {
-          Text(this.editId.length > 0 ? '编辑高亮规则' : '添加高亮规则')
-            .fontSize(FS_MD)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(COL_FG)
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(14)
-            .fontColor([COL_FG_DIM])
-            .width(24)
-            .height(24)
-            .onClick((): void => {
-              this.onClose();
-            })
-          }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
+    DialogShell({
+      title: this.editId.length > 0 ? '编辑高亮规则' : '添加高亮规则',
+      panelWidth: 400,
+      widthRatio: '92%',
+      panelBase: COL_PANEL,
+      dialogOpacity: this.dialogOpacity,
+      onClose: (): void => {
+        this.onClose();
+      },
+      content: (): void => {
+        this.body();
+      },
+    })
+  }
 
+  @Builder
+  body() {
+    Column({ space: 12 }) {
         Column() {
           Text('规则名称')
             .fontSize(FS_SM)
@@ -238,18 +224,7 @@ export struct HlRuleDialog {
         .width('100%')
         .margin({ top: 4 })
       }
-      .width(400)
-      .constraintSize({ maxWidth: '92%' })
-      .padding(16)
-      .backgroundColor(this.panelBlur(COL_PANEL))
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
-    }
     .width('100%')
-    .height('100%')
+    .padding({ left: SP_L, right: SP_L, bottom: SP_L, top: SP_M })
   }
 }

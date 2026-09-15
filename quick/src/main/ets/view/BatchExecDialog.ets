@@ -2,7 +2,8 @@
 // 服务器多选逻辑操作 @Link selected，分组展示用只读 @Prop servers；执行走回调。
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
   T_BORDER_SUBTLE, T_BORDER_STRONG, T_BG_ELEVATED, T_SUCCESS, T_DANGER,
-  FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_LG } from '../model/Theme';
+  FS_XS, FS_SM, FS_MD, RADIUS_SM, SP_L, SP_M } from '../model/Theme';
+import { DialogShell } from './DialogShell';
 
 const COL_FG: string = T_TEXT_PRIMARY;
 const COL_FG_DIM: string = T_TEXT_MUTED;
@@ -37,12 +38,6 @@ export struct BatchExecDialog {
   onExec: () => void = (): void => {};
   onClose: () => void = (): void => {};
   onDone: () => void = (): void => {};
-
-  private panelBlur(hex: string): string {
-    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
-      .toString(16).padStart(2, '0');
-    return '#' + a + hex.substring(1);
-  }
 
   // 分组列表（按 servers 首次出现顺序）
   private groups(): string[] {
@@ -107,40 +102,29 @@ export struct BatchExecDialog {
   }
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#000000E6')
-        .onClick((): void => {
-          if (!this.running) {
-            this.onClose();
-            }
-        })
-        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
-      Column() {
-        Row() {
-          Text('批量命令执行')
-            .fontSize(FS_MD)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(COL_FG)
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(14)
-            .fontColor([COL_FG_DIM])
-            .width(24)
-            .height(24)
-            .onClick((): void => {
-              if (!this.running) {
-                this.onClose();
-                }
-            })
-          }
-        .width('100%')
-        .padding({ left: 12, right: 8, top: 8, bottom: 6 })
-        .border({ width: { bottom: 1 }, color: COL_BORDER })
-        .alignItems(VerticalAlign.Center)
+    DialogShell({
+      title: '批量命令执行',
+      panelWidth: 460,
+      widthRatio: '94%',
+      maxHeightRatio: '86%',
+      panelFixedHeight: this.running ? 480 : 560,
+      panelBase: COL_PANEL,
+      dialogOpacity: this.dialogOpacity,
+      onClose: (): void => {
+        // 原本蒙层与关闭按钮都带 !running 守卫，统一在这里收口
+        if (!this.running) {
+          this.onClose();
+        }
+      },
+      content: (): void => {
+        this.body();
+      },
+    })
+  }
 
+  @Builder
+  body() {
+    Column() {
         if (!this.running) {
           // 服务器多选列表（按分组）
           Row() {
@@ -290,20 +274,7 @@ export struct BatchExecDialog {
               this.onDone();
             })
           }
-      }
-      .width(460)
-      .constraintSize({ maxWidth: '94%', maxHeight: '86%' })
-      .height(this.running ? 480 : 560)
-      .backgroundColor(this.panelBlur(COL_PANEL))
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .clip(true)
-      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
     }
     .width('100%')
-    .height('100%')
   }
 }

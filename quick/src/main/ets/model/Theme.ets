@@ -94,3 +94,50 @@ export const FONT_TITLE: number = 30;
 // ── 触控 ──────────────────────────────────────────────────────────────────
 export const TOUCH_MIN: number = 48;    // 最小触控热区（系统建议值）
 export const TOUCH_ICON: number = 28;   // 工具栏图标视觉盒尺寸
+
+// ============================================================================
+// 弹窗 / 浮层（P2）
+//
+// P2 之前，弹窗的骨架在各文件里重复实现，且细节互不一致：
+//   蒙层 34 处硬编码、4 种 alpha（#00000080 / 88 / E6 / 01）；
+//   进场动画 25 处手写、3 种 scale（0.94 / 0.96 / 0.92）；
+//   面板圆角 RADIUS_LG(10) 与 RADIUS_MD(6) 混用；
+//   面板宽度 '80%' / 340 / 380 / 520 混用；
+//   「面板底色按弹窗透明度合成」这段逻辑在 4 处各写了一份副本。
+// 以下 token 与 withAlpha() 用于收敛上述分歧，新弹窗一律经 DialogShell 渲染。
+// ============================================================================
+
+// 蒙层：取历史用法中的多数派（15+ 文件），替代 #00000080 / #00000088 / #00000001
+export const DIALOG_MASK: string = '#000000E6';
+
+// 输入框底色：弹窗输入框与终端搜索栏此前各自硬编码 '#1b1d23'
+export const T_INPUT_BG: string = '#1b1d23';
+// 中性按钮底色：弹窗取消键与搜索栏翻页键此前各自硬编码 '#30333c'
+export const T_BTN_NEUTRAL: string = '#30333c';
+
+// 面板卡片
+export const DIALOG_RADIUS: number = RAD_M;      // 12：替代 RAADIUS_LG(10)/RADIUS_MD(6) 混用
+export const DIALOG_BLUR: number = 24;           // backdropBlur 半径（沿用既有值）
+export const DIALOG_MAX_H: string = '88%';       // 面板最大高度占比
+
+// 宽度档位：替代散落的 '80%' / 340 / 380 / 520
+export const DIALOG_W_S: number = 340;           // 单列表单、属性查看
+export const DIALOG_W_M: number = 380;           // 多行内容确认
+export const DIALOG_W_L: number = 520;           // 图文并排（关于页）
+export const DIALOG_W_RATIO: string = '90%';     // 随窗口自适应（窄屏兜底）
+
+// 进场：缩放起点取历史多数派 0.94（个例 0.92 / 0.96 一并收敛）
+export const DIALOG_ENTER_SCALE: number = 0.94;
+
+/**
+ * 面板 / 蒙层底色合成：把 '#RRGGBB' 按不透明度百分比（0-100）转成 '#AARRGGBB'。
+ *
+ * 收敛前这段逻辑在 Index.ets、PasteConfirmDialog、MonitorDialog、FilePropsDialog
+ * 等 4 处各有一份同名 panelBlur() 副本，行为一致但维护分散。
+ * 此处为唯一实现，弹窗透明度偏好统一经它生效。
+ */
+export function withAlpha(hex: string, opacityPct: number): string {
+  const p = Math.min(100, Math.max(0, opacityPct));
+  const a = Math.round(p * 2.55).toString(16).padStart(2, '0');
+  return '#' + a + hex.substring(1);
+}

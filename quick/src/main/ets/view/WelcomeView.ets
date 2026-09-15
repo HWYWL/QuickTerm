@@ -8,7 +8,7 @@ import { Session, envLabel, envColor } from '../model/Session';
 import { WelcomeRow } from '../model/Types';
 import { T_BG_ROOT, T_BG_PANEL, T_BG_ELEVATED, T_BG_HOVER, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DELETE_RED, T_SUCCESS, T_DANGER,
-  FS_XS, FS_SM, FS_MD, FS_LG, RADIUS_SM, RADIUS_MD } from '../model/Theme';
+  FS_XS, FS_SM, FS_MD, FS_LG, RADIUS_SM, RADIUS_MD, withAlpha } from '../model/Theme';
 import { hitRegion } from './Pressable';
 
 const ROW_H: number = 36;
@@ -46,8 +46,10 @@ export struct WelcomeView {
   private menuOpenedAt: number = 0;
   // 壁纸蒙层色（Index 按壁纸/遮罩写入 AppStorage）
   @StorageProp('wallpaperTint') wallpaperTint: string = T_BG_ROOT;
-  // 弹窗毛玻璃面板半透明色（alpha 跟随「弹窗透明度」设置，由 Index syncWallpaperTint 写入）
-  @StorageProp('dialogPanelBlur') dialogPanelBlur: string = T_BG_PANEL;
+  // 弹窗面板底色基准（由 Index syncWallpaperTint 下发壁纸派生色）与
+  // 「弹窗透明度」设置；两者在此现场合成，不再依赖 Index 预合成的 dialogPanelBlur
+  @StorageProp('dialogPanel') dialogPanel: string = T_BG_PANEL;
+  @StorageProp('dialogOpacity') dialogOpacity: number = 30;
   // 菜单弹出位置（组件坐标，跟随鼠标；长按打开时保持居中）
   @StorageProp('topAvoidVp') topAvoidVp: number = 0;
   @State ctxMenuX: number = 8;
@@ -304,7 +306,7 @@ export struct WelcomeView {
       }
       .width(220)
       .padding(6)
-      .backgroundColor(this.dialogPanelBlur)
+      .backgroundColor(withAlpha(this.dialogPanel, this.dialogOpacity))
       .backdropBlur(24)
       .borderRadius(RADIUS_SM)
       .border({ width: 1, color: T_BORDER_STRONG })

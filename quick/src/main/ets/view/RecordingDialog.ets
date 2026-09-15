@@ -4,17 +4,23 @@ import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { T_BG_PANEL_ALT, T_BG_ELEVATED, T_BORDER_STRONG, T_BORDER_SUBTLE,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DANGER,
-  FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_LG } from '../model/Theme';
+  FS_XS, FS_SM, FS_MD, RADIUS_SM, SP_L, SP_M } from '../model/Theme';
 import { RecFileEntry } from '../model/RecConfig';
+import { DialogShell } from './DialogShell';
 
 // 预览读入上限：录制文件可能很大，只取前 256 KB 展示
 const PREVIEW_BYTES: number = 256 * 1024;
 
+// 面板尺寸：原实现固定 820×520
+const PANEL_W: number = 820;
+const PANEL_H: number = 520;
+
 @Component
 export struct RecordingDialog {
-  // 录制根目录（沙箱绝对路径）与卡片背景（父组件按全局弹窗透明度预算好）
+  // 录制根目录（沙箱绝对路径）
   @Prop recDir: string = '';
-  @Prop panelBg: string = '';
+  // 弹窗面板不透明度（%），由 Index 传入；底色合成统一交给 DialogShell
+  @Prop dialogOpacity: number = 30;
   onClose: () => void = (): void => {};
 
   @State files: RecFileEntry[] = [];
@@ -24,10 +30,7 @@ export struct RecordingDialog {
   @State renaming: boolean = false;
   @State renameText: string = '';
   @State confirmClear: boolean = false;
-  // 弹窗私有：标题栏拖拽偏移
-  @State offX: number = 0;
-  @State offY: number = 0;
-  private dragStart: number[] = [0, 0];
+  // 标题栏拖拽偏移已收进 DialogShell（draggable），不再由本组件持有
 
   aboutToAppear(): void {
     this.refresh();
@@ -227,57 +230,41 @@ export struct RecordingDialog {
   }
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
-      // 暗色遮罩
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#000000E6')
-        .onClick((): void => {
-          this.onClose();
-        })
+    DialogShell({
+      title: '录制文件',
+      panelWidth: PANEL_W,
+      panelFixedHeight: PANEL_H,
+      panelDraggable: true,
+      dialogOpacity: this.dialogOpacity,
+      onClose: (): void => {
+        this.onClose();
+      },
+      headerExtra: (): void => {
+        this.headerExtra();
+      },
+      content: (): void => {
+        this.body();
+      },
+    })
+  }
 
-      Column() {
-        // ── 标题栏 ──────────────────────────────────────────────────
-        Row() {
-          Text('录制文件')
-            .fontSize(FS_MD + 2)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(T_TEXT_PRIMARY)
-            .layoutWeight(1)
-          Text('刷新')
-            .fontSize(FS_SM)
-            .fontColor(T_TEXT_SECONDARY)
-            .padding({ left: 10, right: 10, top: 3, bottom: 3 })
-            .borderRadius(RADIUS_SM)
-            .border({ width: 1, color: T_BORDER_SUBTLE })
-            .onClick((): void => {
-              this.refresh();
-            })
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(14)
-            .fontColor([T_TEXT_MUTED])
-            .width(26)
-            .height(26)
-            .margin({ left: 10 })
-            .onClick((): void => {
-              this.onClose();
-            })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-        .margin({ bottom: 12 })
-        .hoverEffect(HoverEffect.None)
-        // 标题栏拖动弹窗（偏移相对居中位置）
-        .gesture(PanGesture({ direction: PanDirection.All, distance: 3 })
-          .onActionStart((_e: GestureEvent): void => {
-            this.dragStart = [this.offX, this.offY];
-          })
-          .onActionUpdate((e: GestureEvent): void => {
-            this.offX = this.dragStart[0] + e.offsetX;
-            this.offY = this.dragStart[1] + e.offsetY;
-          }))
+  // 标题栏右侧的刷新按钮（原实现自绘在标题行里）
+  @Builder
+  headerExtra() {
+    Text('刷新')
+      .fontSize(FS_SM)
+      .fontColor(T_TEXT_SECONDARY)
+      .padding({ left: 10, right: 10, top: 3, bottom: 3 })
+      .borderRadius(RADIUS_SM)
+      .border({ width: 1, color: T_BORDER_SUBTLE })
+      .onClick((): void => {
+        this.refresh();
+      })
+  }
 
+  @Builder
+  body() {
+    Column() {
         // ── 主体：左侧列表 + 右侧预览 ───────────────────────────────
         Row() {
           Column() {
@@ -470,18 +457,9 @@ export struct RecordingDialog {
         .width('100%')
         .alignItems(VerticalAlign.Center)
         .margin({ top: 10 })
-      }
-      .width(820)
-      .height(520)
-      .padding(18)
-      .backgroundColor(this.panelBg)
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      // 标题栏拖拽偏移（相对居中位置）
-      .translate({ x: this.offX, y: this.offY })
     }
     .width('100%')
     .height('100%')
+    .padding({ left: SP_L, right: SP_L, bottom: SP_L, top: SP_M })
   }
 }

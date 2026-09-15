@@ -2,11 +2,17 @@
 // 数据整体封装在 SysInfoState（@Observed）中，由父组件以 @ObjectLink 传入。
 // 注意：UI 中一律直接访问 this.info.xxx，不要再用方法包一层读取，否则 ArkUI
 // 无法追踪依赖、数据到达后不会刷新。
+//
+// P2：外壳（蒙层 / 面板 / 标题栏 / 关闭按钮 / 进场动效）交给 DialogShell，
+// 本组件只保留「标题栏以下」的信息卡片。
+// 原实现的两处问题随之修掉：
+//   1. 蒙层 Column 没有设 backgroundColor，背后终端完全不压暗，视觉上不像模态；
+//   2. 标题栏关闭按钮是裸 SymbolGlyph(24×24)，没有热区与点击反馈（与 P1 基线不符）。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, T_BORDER_SUBTLE,
-  T_BORDER_STRONG, T_ACCENT, T_SUCCESS, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD,
-  T_BG_ELEVATED } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, FS_XS, FS_SM, RADIUS_SM, T_BG_ELEVATED, withAlpha } from '../model/Theme';
 import { SysInfoState } from '../model/SysInfoState';
 import { SysCpuUsage, SysMemRow, SysSwapRow, SysNetRow, SysFsRow } from '../model/TermTab';
+import { DialogShell } from './DialogShell';
 
 const COL_FG: string = T_TEXT_PRIMARY;
 const COL_FG_DIM: string = T_TEXT_MUTED;
@@ -15,20 +21,18 @@ const COL_GREEN: string = T_SUCCESS;
 const COL_BORDER: string = T_BORDER_SUBTLE;
 const COL_PANEL: string = T_BG_ELEVATED;
 
+// 面板宽度上限（vp）与原实现一致：比例宽 + 数值封顶
+const PANEL_MAX_W = 720;
+
 @Component
 export struct SysInfoDialog {
   @ObjectLink info: SysInfoState;
   // 标题栏主机名后缀（父组件由 activeTab 计算后传入）
   host: string = '';
-  @Link dialogOpacity: number;
+  // 面板与卡片标题底色由外壳经 withAlpha 按本值合成，故改单向传值（原为 @Link）
+  @Prop dialogOpacity: number = 30;
   @StorageProp('dialogPanel') dialogPanel: string = COL_PANEL;
   onClose: () => void = (): void => {};
-
-  private panelBlur(hex: string): string {
-    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
-      .toString(16).padStart(2, '0');
-    return '#' + a + hex.substring(1);
-  }
 
   @Builder
   sysInfoCardHead(title: string) {
@@ -38,7 +42,7 @@ export struct SysInfoDialog {
       .fontColor(COL_FG)
       .width('100%')
       .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-      .backgroundColor(this.panelBlur(this.dialogPanel))
+      .backgroundColor(withAlpha(this.dialogPanel, this.dialogOpacity))
       .border({ width: { bottom: 1 }, color: COL_BORDER })
   }
 
@@ -89,7 +93,7 @@ export struct SysInfoDialog {
     }
     .width('100%')
     .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-    .backgroundColor(header ? this.panelBlur(this.dialogPanel) : Color.Transparent)
+    .backgroundColor(header ? withAlpha(this.dialogPanel, this.dialogOpacity) : Color.Transparent)
     .border({ width: { bottom: 1 }, color: COL_BORDER })
   }
 
@@ -192,7 +196,7 @@ export struct SysInfoDialog {
         this.sysInfoTableRow(['总计', '已用', '空闲', '占用', '缓存'], [1, 1, 1, 1, 1], true)
         if (this.info.mem !== null) {
           this.sysInfoMemRows(this.info.mem as SysMemRow)
-          }
+        }
       }
       .layoutWeight(1)
       .backgroundColor(Color.Transparent)
@@ -204,7 +208,7 @@ export struct SysInfoDialog {
         this.sysInfoTableRow(['总计', '已用', '空闲', '占用'], [1, 1, 1, 1], true)
         if (this.info.swap !== null) {
           this.sysInfoSwapRows(this.info.swap as SysSwapRow)
-          }
+        }
       }
       .layoutWeight(1)
       .margin({ left: 10 })
@@ -268,83 +272,57 @@ export struct SysInfoDialog {
     .clip(true)
   }
 
+  // 面板固定高度（原实现写死 82%），故内容区用 layoutWeight(1) 吃满剩余高度
+  @Builder
+  sysInfoBody() {
+    Scroll() {
+      Column() {
+        this.sysInfoOverviewCard()
+        this.sysInfoCpuCard()
+        this.sysInfoGpuCard()
+        this.sysInfoCpuUsageCard()
+        this.sysInfoMemSwapCard()
+        this.sysInfoNetCard()
+        this.sysInfoFsCard()
+        if (this.info.loading) {
+          Text('采集中...')
+            .fontSize(FS_XS)
+            .fontColor(COL_FG_DIM)
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .padding(12)
+        } else if (Object.keys(this.info.kv).length === 0) {
+          Text('获取失败')
+            .fontSize(FS_XS)
+            .fontColor(COL_FG_DIM)
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .padding(12)
+        }
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding(12)
+    }
+    .align(Alignment.Top)
+    .layoutWeight(1)
+    .width('100%')
+    .scrollBar(BarState.Auto)
+  }
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .onClick((): void => {
-          this.onClose();
-        })
-      Column() {
-        Row() {
-          Text('系统信息' +
-            this.host)
-            .fontSize(FS_SM)
-            .fontColor(COL_FG_DIM)
-            .layoutWeight(1)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(14)
-            .fontColor([COL_FG_DIM])
-            .width(24)
-            .height(24)
-            .onClick((): void => {
-              this.onClose();
-            })
-          }
-        .width('100%')
-        .padding({ left: 14, right: 10, top: 10, bottom: 8 })
-
-        Scroll() {
-          Column() {
-            this.sysInfoOverviewCard()
-            this.sysInfoCpuCard()
-            this.sysInfoGpuCard()
-            this.sysInfoCpuUsageCard()
-            this.sysInfoMemSwapCard()
-            this.sysInfoNetCard()
-            this.sysInfoFsCard()
-            if (this.info.loading) {
-              Text('采集中...')
-                .fontSize(FS_XS)
-                .fontColor(COL_FG_DIM)
-                .width('100%')
-                .textAlign(TextAlign.Center)
-                .padding(12)
-            } else if (Object.keys(this.info.kv).length === 0) {
-              Text('获取失败')
-                .fontSize(FS_XS)
-                .fontColor(COL_FG_DIM)
-                .width('100%')
-                .textAlign(TextAlign.Center)
-                .padding(12)
-              }
-            }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start)
-          .padding(12)
-          }
-        .align(Alignment.Top)
-        .layoutWeight(1)
-        .width('100%')
-        .scrollBar(BarState.Auto)
-      }
-      .constraintSize({ maxWidth: 720 })
-      .width('88%')
-      .height('82%')
-      .backgroundColor(this.panelBlur(this.dialogPanel))
-      .backdropBlur(24)
-      .borderRadius(RADIUS_MD)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .clip(true)
-      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
-    }
-    .width('100%')
-    .height('100%')
+    DialogShell({
+      title: '系统信息' + this.host,
+      maxWidthCap: PANEL_MAX_W,
+      panelFixedHeight: '82%',
+      panelBase: this.dialogPanel,
+      dialogOpacity: this.dialogOpacity,
+      onClose: (): void => {
+        this.onClose();
+      },
+      content: (): void => {
+        this.sysInfoBody()
+      },
+    })
   }
 }

@@ -9,8 +9,9 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import testNapi from 'libquick.so';
 import { T_BG_PANEL, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DANGER,
-  FS_XS, FS_SM, FS_MD, FS_LG, RADIUS_SM, RADIUS_LG } from '../model/Theme';
+  FS_XS, FS_SM, FS_MD, FS_LG, RADIUS_SM } from '../model/Theme';
 import { KeyManagerDialog, SshTarget } from './KeyManagerDialog';
+import { DialogShell } from './DialogShell';
 
 @Component
 export struct SessionDialogView {
@@ -83,13 +84,9 @@ export struct SessionDialogView {
   @State vncCertFingerprint: string = '';       // 已固定的服务器证书指纹（SHA-256）
   @State showVncSettings: boolean = false;
   isEditing: boolean = false;
-  // 弹窗面板/标题栏的最终半透明色（跟随壁纸主色与弹窗透明度设置；由 Index 的 syncWallpaperTint 写入 AppStorage）
-  @StorageProp('dialogPanelBlur') dialogPanel: string = T_BG_PANEL;
-  @StorageProp('dialogHeaderBlur') dialogHeader: string = T_BG_PANEL;
-  // 标题栏拖动偏移
-  @State dlgOffX: number = 0;
-  @State dlgOffY: number = 0;
-  private dlgDragStart: number[] = [0, 0];
+  // 弹窗面板底色 + 不透明度（跟随壁纸主色与「弹窗透明度」设置，由 Index 的 syncWallpaperTint 写入 AppStorage）
+  @StorageProp('dialogPanel') dialogPanel: string = T_BG_PANEL;
+  @StorageProp('dialogOpacity') dialogOpacity: number = 100;
 
   aboutToAppear(): void {
     this.isEditing = this.editing !== null;
@@ -1248,36 +1245,24 @@ export struct SessionDialogView {
   // ── RDP 显示设置子对话框：色深（分辨率固定跟随屏幕自适应）──
   @Builder
   displaySettingsDialog() {
-    Stack() {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#00000080')
-        .onClick((): void => {
-          this.showDisplaySettings = false;
-        })
-      Column() {
-        Row() {
-          Text('显示设置')
-            .fontSize(FS_MD)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(T_TEXT_PRIMARY)
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(16)
-            .fontColor([T_TEXT_SECONDARY])
-            .width(30)
-            .height(30)
-            .onClick((): void => {
-              this.showDisplaySettings = false;
-            })
-        }
-        .width('100%')
-        .height(44)
-        .padding({ left: 16, right: 8 })
-        .backgroundColor(this.dialogHeader)
-        .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
+    DialogShell({
+      title: '显示设置',
+      panelWidth: 420,
+      widthRatio: '80%',
+      panelBase: this.dialogPanel,
+      dialogOpacity: this.dialogOpacity,
+      onClose: (): void => {
+        this.showDisplaySettings = false;
+      },
+      content: (): void => {
+        this.displaySettingsBody();
+      },
+    })
+  }
 
+  // 显示设置内容区（蒙层 / 标题栏 / 卡片骨架交给 DialogShell）
+  @Builder
+  displaySettingsBody() {
         Column({ space: 12 }) {
           // 色深（分辨率固定跟随屏幕自适应，无手动设置）
           Column() {
@@ -1333,21 +1318,6 @@ export struct SessionDialogView {
         }
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 16 })
-      }
-      .width('80%')
-      .constraintSize({ maxWidth: 420 })
-      .backgroundColor(this.dialogPanel)
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .clip(true)
-      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 200, curve: Curve.Friction }))
-    }
-    .width('100%')
-    .height('100%')
-    .alignContent(Alignment.Center)
   }
 
   // ── VNC 连接选项入口（会话弹窗内一行摘要，点击打开子对话框）──
@@ -1391,36 +1361,24 @@ export struct SessionDialogView {
   // ── VNC 连接选项子对话框：编码 / 色深 / 帧率 + 只读 / 剪贴板 / TLS ──
   @Builder
   vncSettingsDialog() {
-    Stack() {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#00000080')
-        .onClick((): void => {
-          this.showVncSettings = false;
-        })
-      Column() {
-        Row() {
-          Text('连接选项')
-            .fontSize(FS_MD)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(T_TEXT_PRIMARY)
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(16)
-            .fontColor([T_TEXT_SECONDARY])
-            .width(30)
-            .height(30)
-            .onClick((): void => {
-              this.showVncSettings = false;
-            })
-        }
-        .width('100%')
-        .height(44)
-        .padding({ left: 16, right: 8 })
-        .backgroundColor(this.dialogHeader)
-        .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
+    DialogShell({
+      title: '连接选项',
+      panelWidth: 420,
+      widthRatio: '80%',
+      panelBase: this.dialogPanel,
+      dialogOpacity: this.dialogOpacity,
+      onClose: (): void => {
+        this.showVncSettings = false;
+      },
+      content: (): void => {
+        this.vncSettingsBody();
+      },
+    })
+  }
 
+  // 连接选项内容区（蒙层 / 标题栏 / 卡片骨架交给 DialogShell）
+  @Builder
+  vncSettingsBody() {
         Column({ space: 12 }) {
           // 安全策略：决定明文是否被允许（secure_only 会在未启用 TLS 时直接拒绝连接）
           Column() {
@@ -1636,66 +1594,54 @@ export struct SessionDialogView {
         }
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 16 })
-      }
-      .width('80%')
-      .constraintSize({ maxWidth: 420 })
-      .backgroundColor(this.dialogPanel)
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .clip(true)
-      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 200, curve: Curve.Friction }))
-    }
-    .width('100%')
-    .height('100%')
-    .alignContent(Alignment.Center)
   }
 
   build() {
-    Stack() {
-      // 遮罩
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#00000080')
-        .onClick((): void => {
+    Stack({ alignContent: Alignment.Center }) {
+      DialogShell({
+        title: this.isEditing ? '编辑会话' : '新建会话',
+        panelWidth: 560,
+        widthRatio: '86%',
+        maxHeightRatio: '88%',
+        panelBase: this.dialogPanel,
+        // 标题栏拖动（原组件自持的 dlgOffX/dlgOffY + PanGesture 收进外壳）
+        panelDraggable: true,
+        dialogOpacity: this.dialogOpacity,
+        onClose: (): void => {
           this.onCancel();
-        })
-      Column() {
-        // 标题栏
-        Row() {
-          Text(this.isEditing ? '编辑会话' : '新建会话')
-            .fontSize(FS_LG)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(T_TEXT_PRIMARY)
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(16)
-            .fontColor([T_TEXT_SECONDARY])
-            .width(30)
-            .height(30)
-            .onClick((): void => {
-              this.onCancel();
-            })
-        }
-        .width('100%')
-        .height(46)
-        .padding({ left: 16, right: 8 })
-        // 半透明：透出面板毛玻璃，随壁纸/弹窗透明度设置融合
-        .backgroundColor(this.dialogHeader)
-        .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
-        .hoverEffect(HoverEffect.None)
-        .gesture(PanGesture({ direction: PanDirection.All, distance: 3 })
-          .onActionStart((_e: GestureEvent): void => {
-            this.dlgDragStart = [this.dlgOffX, this.dlgOffY];
-          })
-          .onActionUpdate((e: GestureEvent): void => {
-            this.dlgOffX = this.dlgDragStart[0] + e.offsetX;
-            this.dlgOffY = this.dlgDragStart[1] + e.offsetY;
-          }))
+        },
+        content: (): void => {
+          this.mainBody();
+        },
+      })
 
+      // ── 子对话框：叠在主对话框之上，各自带蒙层，形成栈式返回 ──
+      if (this.showDisplaySettings) {
+        this.displaySettingsDialog()
+      }
+      if (this.showVncSettings) {
+        this.vncSettingsDialog()
+      }
+      if (this.showKeyManager) {
+        KeyManagerDialog({
+          selectedPath: this.keyPath,
+          connected: this.connectedTargets,
+          onPick: (p: string): void => {
+            this.keyPath = p;
+          },
+          onClose: (): void => {
+            this.showKeyManager = false;
+          },
+        })
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // 主对话框内容区（蒙层 / 标题栏 / 卡片骨架交给 DialogShell）
+  @Builder
+  mainBody() {
         Scroll() {
           Column({ space: 12 }) {
             // 连接方式切换（SSH / Telnet / 串口 / RDP / VNC）
@@ -2314,41 +2260,5 @@ export struct SessionDialogView {
         .scrollBar(BarState.Auto)
         // 高度自适应内容（弹窗矮时比例协调）；内容超 560vp 后 Scroll 内部滚动，
         // 保证展开高级区后底部按钮仍可通过滚动到达
-      }
-      .width('86%')
-      .constraintSize({ maxWidth: 560, maxHeight: '88%' })
-      .backgroundColor(this.dialogPanel)
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .clip(true)
-      // 标题栏拖拽偏移（相对居中位置）
-      .translate({ x: this.dlgOffX, y: this.dlgOffY })
-      .transition(TransitionEffect.scale({ x: 0.94, y: 0.94 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
-
-    if (this.showDisplaySettings) {
-      this.displaySettingsDialog()
-    }
-    if (this.showVncSettings) {
-      this.vncSettingsDialog()
-    }
-    if (this.showKeyManager) {
-      KeyManagerDialog({
-        selectedPath: this.keyPath,
-        connected: this.connectedTargets,
-        onPick: (p: string): void => {
-          this.keyPath = p;
-        },
-        onClose: (): void => {
-          this.showKeyManager = false;
-        },
-      })
-    }
-    }
-    .width('100%')
-    .height('100%')
-    .alignContent(Alignment.Center)
   }
 }

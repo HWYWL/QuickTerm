@@ -18,8 +18,9 @@ import { SshKeyEntry, SshKeyStore } from '../model/SshKey';
 import {
   T_BG_PANEL, T_BG_ELEVATED, T_BORDER_SUBTLE, T_BORDER_STRONG, T_TEXT_PRIMARY,
   T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DANGER, T_SUCCESS, T_WARNING,
-  T_BTN_SECONDARY, FS_XS, FS_SM, FS_MD, FS_LG, RADIUS_SM, RADIUS_MD, RADIUS_LG
+  T_BTN_SECONDARY, FS_XS, FS_SM, FS_MD, FS_LG, RADIUS_SM, RADIUS_MD
 } from '../model/Theme';
+import { DialogShell } from './DialogShell';
 
 /** 「装到服务器」的目标：必须是已连接的会话 */
 export interface SshTarget {
@@ -68,8 +69,8 @@ export struct KeyManagerDialog {
   onPick: (keyPath: string) => void = (): void => {};
   onClose: () => void = (): void => {};
 
-  @StorageProp('dialogPanelBlur') dialogPanel: string = T_BG_PANEL;
-  @StorageProp('dialogHeaderBlur') dialogHeader: string = T_BG_PANEL;
+  @StorageProp('dialogPanel') dialogPanel: string = T_BG_PANEL;
+  @StorageProp('dialogOpacity') dialogOpacity: number = 100;
 
   @State keys: SshKeyEntry[] = [];
 
@@ -100,9 +101,6 @@ export struct KeyManagerDialog {
   @State renameText: string = '';
   private renameTarget: SshKeyEntry | null = null;
 
-  @State dlgOffX: number = 0;
-  @State dlgOffY: number = 0;
-  private dlgDragStart: number[] = [0, 0];
 
   aboutToAppear(): void {
     this.refresh();
@@ -496,39 +494,6 @@ export struct KeyManagerDialog {
   }
 
   @Builder
-  header() {
-    Row() {
-      Text('SSH 密钥')
-        .fontSize(15)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(T_TEXT_PRIMARY)
-        .layoutWeight(1)
-      SymbolGlyph($r('sys.symbol.xmark'))
-        .fontSize(16)
-        .fontColor([T_TEXT_SECONDARY])
-        .width(30)
-        .height(30)
-        .onClick((): void => {
-          this.onClose();
-        })
-    }
-    .width('100%')
-    .height(46)
-    .padding({ left: 16, right: 8 })
-    .backgroundColor(this.dialogHeader)
-    .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
-    .hoverEffect(HoverEffect.None)
-    .gesture(PanGesture({ direction: PanDirection.All, distance: 3 })
-      .onActionStart((_e: GestureEvent): void => {
-        this.dlgDragStart = [this.dlgOffX, this.dlgOffY];
-      })
-      .onActionUpdate((e: GestureEvent): void => {
-        this.dlgOffX = this.dlgDragStart[0] + e.offsetX;
-        this.dlgOffY = this.dlgDragStart[1] + e.offsetY;
-      }))
-  }
-
-  @Builder
   body() {
     Scroll() {
       Column({ space: 12 }) {
@@ -588,7 +553,23 @@ export struct KeyManagerDialog {
 
   @Builder
   promptLayer() {
-    Column() {
+    DialogShell({
+      // 无标题栏：口令补输浮层靠"取消"退出
+      title: '',
+      panelWidth: 380,
+      widthRatio: '80%',
+      panelBase: this.dialogPanel,
+      dialogOpacity: this.dialogOpacity,
+      // 原实现蒙层不可点关闭
+      maskClosable: false,
+      content: (): void => {
+        this.promptLayerBody();
+      },
+    })
+  }
+
+  @Builder
+  promptLayerBody() {
       Column({ space: 10 }) {
         Text(this.promptTitle)
           .fontSize(FS_LG)
@@ -629,23 +610,27 @@ export struct KeyManagerDialog {
         }
         .width('100%')
       }
-      .width('80%')
-      .constraintSize({ maxWidth: 380 })
+      .width('100%')
       .padding(16)
-      .backgroundColor(this.dialogPanel)
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-    }
-    .width('100%')
-    .height('100%')
-    .justifyContent(FlexAlign.Center)
-    .backgroundColor('#00000080')
   }
 
   @Builder
   targetLayer() {
-    Column() {
+    DialogShell({
+      title: '',
+      panelWidth: 380,
+      widthRatio: '80%',
+      panelBase: this.dialogPanel,
+      dialogOpacity: this.dialogOpacity,
+      maskClosable: false,
+      content: (): void => {
+        this.targetLayerBody();
+      },
+    })
+  }
+
+  @Builder
+  targetLayerBody() {
       Column({ space: 10 }) {
         Text('安装到哪台服务器')
           .fontSize(FS_LG)
@@ -681,23 +666,27 @@ export struct KeyManagerDialog {
             this.targetOpen = false;
           })
       }
-      .width('80%')
-      .constraintSize({ maxWidth: 380 })
+      .width('100%')
       .padding(16)
-      .backgroundColor(this.dialogPanel)
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-    }
-    .width('100%')
-    .height('100%')
-    .justifyContent(FlexAlign.Center)
-    .backgroundColor('#00000080')
   }
 
   @Builder
   renameLayer() {
-    Column() {
+    DialogShell({
+      title: '',
+      panelWidth: 380,
+      widthRatio: '80%',
+      panelBase: this.dialogPanel,
+      dialogOpacity: this.dialogOpacity,
+      maskClosable: false,
+      content: (): void => {
+        this.renameLayerBody();
+      },
+    })
+  }
+
+  @Builder
+  renameLayerBody() {
       Column({ space: 10 }) {
         Text('重命名密钥')
           .fontSize(FS_LG)
@@ -728,42 +717,28 @@ export struct KeyManagerDialog {
         }
         .width('100%')
       }
-      .width('80%')
-      .constraintSize({ maxWidth: 380 })
+      .width('100%')
       .padding(16)
-      .backgroundColor(this.dialogPanel)
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-    }
-    .width('100%')
-    .height('100%')
-    .justifyContent(FlexAlign.Center)
-    .backgroundColor('#00000080')
   }
 
   build() {
     Stack() {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#00000080')
-        .onClick((): void => {
+      DialogShell({
+        title: 'SSH 密钥',
+        panelWidth: 560,
+        widthRatio: '86%',
+        maxHeightRatio: '88%',
+        panelBase: this.dialogPanel,
+        // 标题栏拖动（原组件自持的 dlgOffX/dlgOffY + PanGesture 收进外壳）
+        panelDraggable: true,
+        dialogOpacity: this.dialogOpacity,
+        onClose: (): void => {
           this.onClose();
-        })
-
-      Column() {
-        this.header()
-        this.body()
-      }
-      .width('86%')
-      .constraintSize({ maxWidth: 560, maxHeight: '88%' })
-      .backgroundColor(this.dialogPanel)
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .clip(true)
-      .translate({ x: this.dlgOffX, y: this.dlgOffY })
+        },
+        content: (): void => {
+          this.body();
+        },
+      })
 
       if (this.promptOpen) {
         this.promptLayer()

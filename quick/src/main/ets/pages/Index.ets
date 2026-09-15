@@ -33,8 +33,9 @@ import { FormatUtil } from '../model/FormatUtil';
 import { KeyEncoder } from '../model/KeyEncoder';
 import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED,
   T_BORDER_SUBTLE, T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD, RADIUS_LG,
-  T_BTN_SECONDARY } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD,
+  T_BTN_SECONDARY, T_INPUT_BG, T_BTN_NEUTRAL, DIALOG_W_S, DIALOG_MASK, withAlpha } from '../model/Theme';
+import { DialogShell } from '../view/DialogShell';
 import { WelcomeView } from '../view/WelcomeView';
 import { SessionDialogView } from '../view/SessionDialogView';
 import { KeyManagerDialog, SshTarget } from '../view/KeyManagerDialog';
@@ -712,10 +713,6 @@ struct Index {
   private aiPending: string = '';               // 待刷入界面的正文增量
   private aiReasoningPending: string = '';      // 待刷入界面的思考增量
   private aiFlushTimer: number = -1;            // 刷新节流定时器
-  @State prefsOffX: number = 0;   // 弹窗拖动偏移（标题栏拖拽）
-  @State prefsOffY: number = 0;
-  @State tmOffX: number = 0;      // 片段面板拖动偏移
-  @State tmOffY: number = 0;
   @State cursorPickerOpen: boolean = false; // 光标颜色选择面板
 
   // ── 布局状态 ───────────────────────────────────────────────────────────
@@ -911,13 +908,9 @@ struct Index {
     return '#' + h(ch(1)) + h(ch(3)) + h(ch(5));
   }
 
-  // 弹窗面板色 → 半透明版（alpha 由弹窗透明度设置决定，默认 0.78）：
-  // 叠加 backdropBlur 后与壁纸融合
-  private panelBlur(hex: string): string {
-    const a = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
-      .toString(16).padStart(2, '0');
-    return '#' + a + hex.substring(1);
-  }
+  // 弹窗面板色 → 半透明版：统一走 Theme.withAlpha（原先 Index 自带一份同名副本，
+  // 与 PasteConfirmDialog / MonitorDialog / FilePropsDialog 三处重复，P2 收敛为一份）。
+  // 面板本身的不透明度合成已移进 DialogShell；这里只服务浮层菜单与终端搜索栏。
 
   private syncWallpaperTint(): void {
     let tint = T_BG_ROOT;
@@ -955,18 +948,14 @@ struct Index {
     const base = this.wallpaperBaseColor();
     const panel = base !== '' ? this.derivePanel(base, 0.22, 14) : COL_PANEL;
     const sidebar = base !== '' ? this.derivePanel(base, 0.16, 10) : COL_SIDEBAR;
-    const header = base !== '' ? this.derivePanel(base, 0.16, 10) : COL_PANEL;
     AppStorage.setOrCreate('dialogPanel', panel);
     AppStorage.setOrCreate('dialogSidebar', sidebar);
-    AppStorage.setOrCreate('dialogHeader', header);
-    // 弹窗毛玻璃面板/标题栏的最终半透明色（alpha 跟随弹窗透明度设置）：
-    // 新建会话弹窗等独立组件经 AppStorage 消费
-    const a2 = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55)
-      .toString(16).padStart(2, '0');
-    const aHeader = Math.round(Math.min(100, Math.max(0, this.dialogOpacity)) * 2.55 * 0.7)
-      .toString(16).padStart(2, '0');
-    AppStorage.setOrCreate('dialogPanelBlur', '#' + a2 + panel.substring(1));
-    AppStorage.setOrCreate('dialogHeaderBlur', '#' + aHeader + header.substring(1));
+    // 弹窗面板底色：这里只下发「基准色」，「不透明度」单独下发（dialogOpacity），
+    // 由各弹窗用 withAlpha(base, opacity) 现场合成。
+    // P2 之前此处额外下发过已合成的 dialogPanelBlur / dialogHeaderBlur，
+    // 于是「在 Index 合成」与「在弹窗内合成」两套并行管线长期共存、行为不一致；
+    // 现已统一为「基准色 + 不透明度」一套（外壳 DialogShell 同理）。
+    AppStorage.setOrCreate('dialogOpacity', this.dialogOpacity);
   }
 
   // 当前壁纸是否为图片类（遮罩滑条仅图片壁纸时生效；纯色壁纸无需遮罩）
@@ -7842,6 +7831,187 @@ struct Index {
 
   // ── AI 助手（终端选中内容 → 大模型）──────────────────────
   // 配置来自 设置 → AI 助手；动作列表在启用时缓存，供右键菜单渲染。
+  // ── 系统返回键（P2）────────────────────────────────────────────────────────
+  // P2 之前全项目没有任何 onBackPress 实现。本应用是单页结构，没有二级路由，
+  // 因此「弹窗 / 菜单开着时按返回键」会直接退出应用 —— 用户以为在关弹窗，实际丢了整个会话。
+  // 这里按「浮层从最上层往下」的顺序逐层关闭。
+  // 关闭动作一律复用各浮层自身的 onClose / onCancel，不另写一套，避免两处逻辑分叉。
+  onBackPress(): boolean {
+    return this.closeTopOverlay();
+  }
+
+  private closeTopOverlay(): boolean {
+    // 顺序 = build() 中浮层挂载顺序取反（后挂载者在上层，先关）
+    if (this.showTunnelDialog) {
+      this.showTunnelDialog = false;
+      return true;
+    }
+    if (this.showBatchExec) {
+      // 批量执行进行中不关面板：面板只是结果视图，收起后任务仍在后台跑，
+      // 用返回键收起容易被误解为「已中止」
+      if (this.batchRunning) {
+        return true;
+      }
+      this.showBatchExec = false;
+      return true;
+    }
+    if (this.showDashboard) {
+      this.showDashboard = false;
+      return true;
+    }
+    if (this.showHlDialog) {
+      this.showHlDialog = false;
+      return true;
+    }
+    if (this.showSnippets) {
+      this.showSnippets = false;
+      return true;
+    }
+    if (this.showRdpCert) {
+      // 证书校验提示：返回键等同「拒绝」，取安全侧
+      this.rdpRespondCert(false);
+      return true;
+    }
+    if (this.showQuickOtp) {
+      this.cancelQuickOtp();
+      return true;
+    }
+    if (this.showQuickAuth) {
+      this.cancelQuickAuth();
+      return true;
+    }
+    if (this.showQuickHostKey) {
+      // 主机密钥未知：返回键等同「不接受」
+      this.submitQuickHostKey(false);
+      return true;
+    }
+    if (this.showMfaPrompt) {
+      testNapi.mfaCancel(this.mfaSid);
+      this.showMfaPrompt = false;
+      return true;
+    }
+    if (this.showConnecting) {
+      // 与连接中弹窗的「取消」按钮一致：断开握手并把标签标记为已取消
+      testNapi.quickDisconnect(this.activeTab.sessionId);
+      this.showConnecting = false;
+      if (this.activeTab.kind === 'terminal') {
+        this.activeTab.status = '已取消';
+        this.status = '已取消';
+      }
+      this.tabs = this.tabs.slice();
+      return true;
+    }
+    if (this.showConnectFail) {
+      this.showConnectFail = false;
+      return true;
+    }
+    if (this.showTransferManager) {
+      this.showTransferManager = false;
+      return true;
+    }
+    if (this.pasteConfirmText !== '') {
+      this.pasteConfirmText = '';
+      return true;
+    }
+    if (this.showUIPrefs) {
+      this.showUIPrefs = false;
+      this.reloadAiSettings();
+      return true;
+    }
+    if (this.showRecManager) {
+      this.showRecManager = false;
+      return true;
+    }
+    if (this.showKeys) {
+      this.showKeys = false;
+      return true;
+    }
+    if (this.showAbout) {
+      this.showAbout = false;
+      return true;
+    }
+    if (this.showFileProps) {
+      this.showFileProps = false;
+      return true;
+    }
+    if (this.showSysInfo) {
+      this.showSysInfo = false;
+      return true;
+    }
+    if (this.showSftpImageViewer) {
+      this.closeSftpImageViewer();
+      return true;
+    }
+    if (this.showSftpTextEditor) {
+      // 走编辑器自身的关闭流程，保留「有改动未保存」的确认
+      this.sftpCloseEditor();
+      return true;
+    }
+    if (this.showDocker) {
+      this.showDocker = false;
+      this.activeTab.dockerInspectId = '';
+      return true;
+    }
+    if (this.showProcAction) {
+      this.showProcAction = false;
+      return true;
+    }
+    if (this.showMonitor) {
+      this.showMonitor = false;
+      return true;
+    }
+    if (this.fileMenuEntry !== null || this.blankMenuOpen) {
+      this.fileMenuEntry = null;
+      this.blankMenuOpen = false;
+      return true;
+    }
+    if (this.showAiResult) {
+      // 关闭结果面板即中断流式请求，与弹窗自身 onClose 一致
+      this.cancelAiRequest(true);
+      this.showAiResult = false;
+      return true;
+    }
+    if (this.showTermMenu) {
+      this.showTermMenu = false;
+      return true;
+    }
+    if (this.ctxTabId !== '') {
+      this.ctxTabId = '';
+      return true;
+    }
+    if (this.showTextInput) {
+      this.showTextInput = false;
+      return true;
+    }
+    if (this.showSessionDialog) {
+      this.showSessionDialog = false;
+      this.editingSession = null;
+      return true;
+    }
+
+    // ── 终端区内的浮层：z 序低于上面的根浮层，故排在后面判定 ──
+    if (this.rdpPopup) {
+      // RDP/VNC 沉浸全屏：先收工具条，再退会话，避免一次返回就把活动会话断掉
+      if (this.rdpSideOpen) {
+        this.rdpSideOpen = false;
+        return true;
+      }
+      this.disconnectRdp();
+      return true;
+    }
+    if (this.cdPopupOpen) {
+      this.closeCdPopup();
+      return true;
+    }
+    if (this.showSearchBar) {
+      this.closeSearchBar();
+      return true;
+    }
+
+    // 无浮层可关：返回 false，交回系统默认行为（退出应用）
+    return false;
+  }
+
   reloadAiSettings(): void {
     const ctx = this.getUIContext().getHostContext();
     if (!ctx) {
@@ -9530,14 +9700,28 @@ struct Index {
   }
 
   // RDP 证书预检确认弹窗（对齐主机密钥弹窗样式）
+  // P2 起外壳统一走 DialogShell：原先自带蒙层 / panelBlur 副本 / 0.96 缩放进场，且点蒙层不可关。
   @Builder
   rdpCertDialog() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#000000E6')
-      Column({ space: 14 }) {
+    DialogShell({
+      panelWidth: DIALOG_W_S,
+      dialogOpacity: this.dialogOpacity,
+      // 原实现蒙层无 onClick（必须显式点「拒绝 / 接受」），保持一致
+      maskClosable: false,
+      title: '',
+      showClose: false,
+      onClose: (): void => {
+        this.rdpRespondCert(false);
+      },
+      content: (): void => {
+        this.rdpCertBody();
+      },
+    })
+  }
+
+  @Builder
+  rdpCertBody() {
+    Column({ space: 14 }) {
         Text('远程桌面证书验证')
           .fontSize(FS_MD)
           .fontWeight(FontWeight.Medium)
@@ -9596,17 +9780,9 @@ struct Index {
         }
         .width('100%')
       }
-      .width(340)
-      .constraintSize({ maxWidth: '90%' })
-      .padding(20)
-      .backgroundColor(this.panelBlur(T_BG_ELEVATED))
-      .backdropBlur(24)
-      .borderRadius(RADIUS_LG)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .alignItems(HorizontalAlign.Center)
-    }
     .width('100%')
-    .height('100%')
+    .padding(20)
+    .alignItems(HorizontalAlign.Center)
   }
 
   // ── UI Builders：录制状态条 ─────────────────────────────────────────────
@@ -9777,7 +9953,7 @@ struct Index {
               .height(34)
               .fontSize(14)
               .fontColor(COL_FG)
-              .backgroundColor(this.panelBlur('#1b1d23'))
+              .backgroundColor(withAlpha(T_INPUT_BG, this.dialogOpacity))
               .placeholderColor(COL_FG_DIM)
               .defaultFocus(true)
               .onChange((v: string): void => {
@@ -9803,7 +9979,7 @@ struct Index {
               .height(28)
               .textAlign(TextAlign.Center)
               .borderRadius(4)
-              .backgroundColor(this.panelBlur('#30333c'))
+              .backgroundColor(withAlpha(T_BTN_NEUTRAL, this.dialogOpacity))
               .onClick((): void => {
                 this.searchPrev();
               })
@@ -9814,7 +9990,7 @@ struct Index {
               .height(28)
               .textAlign(TextAlign.Center)
               .borderRadius(4)
-              .backgroundColor(this.panelBlur('#30333c'))
+              .backgroundColor(withAlpha(T_BTN_NEUTRAL, this.dialogOpacity))
               .onClick((): void => {
                 this.searchNext();
               })
@@ -9825,14 +10001,14 @@ struct Index {
               .height(28)
               .textAlign(TextAlign.Center)
               .borderRadius(4)
-              .backgroundColor(this.panelBlur('#30333c'))
+              .backgroundColor(withAlpha(T_BTN_NEUTRAL, this.dialogOpacity))
               .onClick((): void => {
                 this.closeSearchBar();
               })
             }
           .width('100%')
           .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-          .backgroundColor(this.panelBlur('#1e2026'))
+          .backgroundColor(withAlpha('#1e2026', this.dialogOpacity))
           .backdropBlur(24)
           .border({ width: { bottom: 1 }, color: COL_BORDER })
           .position({ x: 0, y: 0 })
@@ -11348,7 +11524,7 @@ struct Index {
       }
       .width(210)
       .padding(6)
-      .backgroundColor(this.panelBlur(COL_PANEL))
+      .backgroundColor(withAlpha(COL_PANEL, this.dialogOpacity))
       .backdropBlur(24)
       .borderRadius(RADIUS_SM)
       .border({ width: 1, color: T_BORDER_STRONG })
@@ -11357,7 +11533,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#000000E6')
+    .backgroundColor(DIALOG_MASK)
   }
 
   // 终端长按菜单（粘贴 / 查找 / 清屏 / 全部清除，有选区时另显复制选区）
@@ -11403,20 +11579,28 @@ struct Index {
     .constraintSize({ minHeight: fill ? '100%' : 0 })
   }
 
+  // 编辑 / 查看弹窗：外壳走 DialogShell。
+  // 标题栏形态是「标签 + 路径 + 未保存态 + 操作组」，与外壳的标准标题栏不同，
+  // 故传 title: '' 关掉外壳标题栏，标题行仍在 content 内自行渲染。
   @Builder
   sftpTextEditorDialog() {
-    Stack({ alignContent: Alignment.Center }) {
-      // 遮罩
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#000000E6')
-        .onClick((): void => {
-          this.sftpCloseEditor();
-        })
-        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
-      // 编辑卡片
-      Column() {
+    DialogShell({
+      widthRatio: '94%',
+      dialogOpacity: this.dialogOpacity,
+      title: '',
+      showClose: false,
+      onClose: (): void => {
+        this.sftpCloseEditor();
+      },
+      content: (): void => {
+        this.sftpTextEditorBody();
+      },
+    })
+  }
+
+  @Builder
+  sftpTextEditorBody() {
+    Column() {
         // 标题栏
         Row({ space: 8 }) {
           Text(this.sftpTextReadonly ? '查看' : '编辑')
@@ -11735,37 +11919,35 @@ struct Index {
         .padding({ left: 14, right: 14, top: 7, bottom: 7 })
         .border({ width: { top: 1 }, color: COL_BORDER })
       }
-      .width('94%')
-      .constraintSize({ maxHeight: '88%', minHeight: 120 })
-      // 裁剪：内容区滚动时不得溢出弹窗圆角卡片（否则会渲染到屏幕底部）
-      .clip(true)
-      .backgroundColor(this.panelBlur(COL_PANEL))
-      .backdropBlur(24)
-      .borderRadius(RADIUS_MD)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .transition(TransitionEffect.scale({ x: 0.96, y: 0.96 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
-    }
-    .width('100%')
-    .height('100%')
+      .width('100%')
+      // 原卡片 minHeight 120：外壳只封顶（88%）不猜内容高度，由内容区自己兜底
+      .constraintSize({ minHeight: 120 })
   }
 
-  // 远端图片查看器：遮罩 + 卡片（标题栏 / 位图区 / 状态栏）。
+  // 远端图片查看器：外壳走 DialogShell（标题栏 / 位图区 / 状态栏）。
+  // 标题栏同样自定义（标签 + 路径 + 关闭），故 title: '' 关掉外壳标题栏。
   // 缩放用「把图片尺寸按倍率撑开 + 外层可滚动」实现，而不是 scale 变换——
   // 变换放大的部分无法拖动查看，撑开尺寸则天然获得双向滚动。
   @Builder
   sftpImageViewerDialog() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#000000E6')
-        .onClick((): void => {
-          this.closeSftpImageViewer();
-        })
-        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
-      Column() {
+    DialogShell({
+      widthRatio: '94%',
+      panelFixedHeight: '80%',
+      dialogOpacity: this.dialogOpacity,
+      title: '',
+      showClose: false,
+      onClose: (): void => {
+        this.closeSftpImageViewer();
+      },
+      content: (): void => {
+        this.sftpImageViewerBody();
+      },
+    })
+  }
+
+  @Builder
+  sftpImageViewerBody() {
+    Column() {
         // 标题栏
         Row({ space: 8 }) {
           Text('图片')
@@ -11880,19 +12062,9 @@ struct Index {
         .padding({ left: 14, right: 12, top: 7, bottom: 7 })
         .border({ width: { top: 1 }, color: COL_BORDER })
       }
-      .width('94%')
-      .height('80%')
-      .clip(true)
-      .backgroundColor(this.panelBlur(COL_PANEL))
-      .backdropBlur(24)
-      .borderRadius(RADIUS_MD)
-      .border({ width: 1, color: T_BORDER_STRONG })
-      .transition(TransitionEffect.scale({ x: 0.96, y: 0.96 })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 230, curve: Curve.Friction }))
-    }
-    .width('100%')
-    .height('100%')
+      // 撑满外壳的 80% 固定高：位图区靠 layoutWeight(1) 吃掉中间剩余空间
+      .width('100%')
+      .height('100%')
   }
 
   build() {
@@ -12051,8 +12223,7 @@ struct Index {
             },
             onSettings: (): void => {
               // 齿轮直接打开设置弹窗（下拉菜单已移除；快捷键并入设置页分类）
-              this.prefsOffX = 0;
-              this.prefsOffY = 0;
+              // 拖动偏移不再由 Index 持有：弹窗拖动已收进 DialogShell 内部状态
               this.showUIPrefs = true;
             },
             onContextMenu: (id: string, x: number, y: number): void => {
@@ -12140,6 +12311,7 @@ struct Index {
         TextInputDialog({
           title: this.textInputTitle,
           initial: this.textInputInitial,
+          dialogOpacity: this.dialogOpacity,
           placeholder: this.textInputMode === 'new_group' ? '分组名称'
             : (this.textInputMode === 'move_sftp' ? '目标目录路径' : '名称'),
           onOk: (v: string): void => {
@@ -12155,7 +12327,7 @@ struct Index {
           menuX: this.menuX,
           menuY: this.menuY,
           openedAt: this.menuOpenedAt,
-          panelBg: this.panelBlur(COL_PANEL),
+          panelBg: withAlpha(COL_PANEL, this.dialogOpacity),
           tabId: this.ctxTabId,
           onClose: (): void => {
             this.ctxTabId = '';
@@ -12182,7 +12354,7 @@ struct Index {
           menuX: this.menuX,
           menuY: this.menuY,
           openedAt: this.menuOpenedAt,
-          panelBg: this.panelBlur(COL_PANEL),
+          panelBg: withAlpha(COL_PANEL, this.dialogOpacity),
           hasSelection: this.hasActiveSelection(),
           onClose: (): void => {
             this.showTermMenu = false;
@@ -12269,7 +12441,7 @@ struct Index {
       if (this.showMonitor) {
         MonitorDialog({
           tab: this.activeTab,
-          dialogOpacity: $dialogOpacity,
+          dialogOpacity: this.dialogOpacity,
           onProcTap: (p: ProcRow): void => {
             this.procActionRow = p;
             this.showProcAction = true;
@@ -12295,7 +12467,7 @@ struct Index {
           row: this.procActionRow,
           tab: this.activeTab,
           host: this.activeTab.session ? ' - ' + this.activeTab.session.displayHost() : '',
-          dialogOpacity: $dialogOpacity,
+          dialogOpacity: this.dialogOpacity,
           onClose: (): void => {
             this.showProcAction = false;
           },
@@ -12339,7 +12511,7 @@ struct Index {
         SysInfoDialog({
           info: this.sysInfo,
           host: this.activeTab.session ? ' - ' + this.activeTab.session.displayHost() : '',
-          dialogOpacity: $dialogOpacity,
+          dialogOpacity: this.dialogOpacity,
           onClose: (): void => {
             this.showSysInfo = false;
           },
@@ -12349,7 +12521,7 @@ struct Index {
         FilePropsDialog({
           entry: this.propsEntry,
           path: this.sftpPath,
-          dialogOpacity: $dialogOpacity,
+          dialogOpacity: this.dialogOpacity,
           onClose: (): void => {
             this.showFileProps = false;
           },
@@ -12357,7 +12529,7 @@ struct Index {
       }
       if (this.showAbout) {
         AboutDialog({
-          panelBg: this.panelBlur(COL_PANEL),
+          dialogOpacity: this.dialogOpacity,
           onClose: (): void => {
             this.showAbout = false;
           },
@@ -12375,7 +12547,7 @@ struct Index {
       if (this.showRecManager) {
         RecordingDialog({
           recDir: this.recordingDir(),
-          panelBg: this.panelBlur(COL_PANEL),
+          dialogOpacity: this.dialogOpacity,
           onClose: (): void => {
             this.showRecManager = false;
           },
@@ -12463,7 +12635,7 @@ struct Index {
       if (this.pasteConfirmText !== '') {
         PasteConfirmDialog({
           text: this.pasteConfirmText,
-          dialogOpacity: $dialogOpacity,
+          dialogOpacity: this.dialogOpacity,
           onConfirm: (): void => {
             this.confirmPaste();
           },
@@ -12587,8 +12759,6 @@ struct Index {
           name: $snippetName,
           cmd: $snippetCmd,
           editId: $snippetEditId,
-          offX: $tmOffX,
-          offY: $tmOffY,
           dialogOpacity: $dialogOpacity,
           snippets: this.snippets,
           onAdd: (): void => {
