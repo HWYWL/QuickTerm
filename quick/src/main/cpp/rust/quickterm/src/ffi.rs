@@ -994,74 +994,7 @@ fn recording_manager() -> Arc<RecordingManager> {
         .expect("quick_init must be called first")
 }
 
-/// 开始录制指定会话。`mode`：0 = 文本 transcript（带 IO 标签），1 = Raw（保留转义字节）。
-/// 返回 0 表示已开始，-1 表示失败（原因经 `quick-rec-error` 回传）。
-#[unsafe(no_mangle)]
-pub extern "C" fn quick_rec_start(
-    session_id: *const c_char,
-    file_path: *const c_char,
-    mode: i32,
-) -> i32 {
-    let session_id = cstr(session_id);
-    let file_path = cstr(file_path);
-    if session_id.is_empty() || file_path.is_empty() {
-        return -1;
-    }
-    let recordings = recording_manager();
-    let context = RecordingContext {
-        session_id: session_id.clone(),
-        session_name: session_id.clone(),
-        connection_id: None,
-        connection_name: None,
-        group_path: None,
-        protocol: String::new(),
-        host: None,
-        port: None,
-        username: None,
-        started_at: time::OffsetDateTime::now_utc(),
-    };
-    let profile = RecordingProfile {
-        mode: if mode == 1 {
-            RecordingMode::Raw
-        } else {
-            RecordingMode::Transcript
-        },
-        // base_path / path_template 不会生效：下面显式传入 file_path
-        base_path: std::path::PathBuf::new(),
-        path_template: String::new(),
-        include_timestamps: true,
-        include_io_labels: true,
-        include_session_metadata: false,
-        rotation: RotationPolicy::Session,
-        existing_file_behavior: ExistingFileBehavior::Unique,
-        include_binary_transfer_payloads: false,
-    };
-    match recordings.start_with_profile(
-        &session_id,
-        context,
-        profile,
-        Some(std::path::PathBuf::from(&file_path)),
-    ) {
-        Ok(path) => {
-            emit_str(
-                "quick-rec-state",
-                &json!({
-                    "session_id": session_id,
-                    "recording": true,
-                    "file_path": path,
-                })
-                .to_string(),
-            );
-            0
-        }
-        Err(error) => {
-            emit_str("quick-rec-error", &error.to_string());
-            -1
-        }
-    }
-}
-
-/// 录制启动请求（snake_case，字段均可省略，省略时沿用与 `quick_rec_start` 一致的默认值）。
+/// 录制启动请求（snake_case，字段均可省略，省略时沿用默认值）。
 #[derive(serde::Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 struct QuickRecContextReq {
@@ -1110,9 +1043,9 @@ struct QuickRecStartReq {
 
 /// 按前端下发的完整配置开始录制（`quickRecStartProfile`）。
 ///
-/// 与 `quick_rec_start` 的差异：不再由前端指定最终文件路径，而是只给出沙箱根目录，
-/// 由 Rust 依据 `path_template` 生成路径 —— 只有这样 `rotation`（按天 / 按大小）
-/// 与 `existing_file_behavior` 才会真正生效。
+/// 前端不指定最终文件路径，只给出沙箱根目录，由 Rust 依据 `path_template`
+/// 生成路径 —— 只有这样 `rotation`（按天 / 按大小）与
+/// `existing_file_behavior` 才会真正生效。
 #[unsafe(no_mangle)]
 pub extern "C" fn quick_rec_start_profile(
     session_id: *const c_char,
@@ -1481,56 +1414,6 @@ async fn exec_script_stdout(
         .await
         .map(|output| output.stdout)
         .map_err(|error| error.to_string())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn quick_gpu_query(session_id: *const c_char) -> i32 {
-    let session_id = cstr(session_id);
-    if session_id.is_empty() {
-        return -1;
-    }
-    let manager = manager();
-    crate::runtime::spawn(async move {
-        let result = match exec_script_stdout(
-            &manager,
-            &session_id,
-            GPU_OVERVIEW_SCRIPT,
-            Duration::from_secs(15),
-        )
-        .await
-        {
-            Ok(stdout) => serde_json::to_string(&parse_gpu_overview_output(&stdout))
-                .map_err(|error| error.to_string()),
-            Err(error) => Err(error),
-        };
-        emit_query("quick-gpu", &session_id, result);
-    });
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn quick_npu_query(session_id: *const c_char) -> i32 {
-    let session_id = cstr(session_id);
-    if session_id.is_empty() {
-        return -1;
-    }
-    let manager = manager();
-    crate::runtime::spawn(async move {
-        let result = match exec_script_stdout(
-            &manager,
-            &session_id,
-            ASCEND_NPU_OVERVIEW_SCRIPT,
-            Duration::from_secs(15),
-        )
-        .await
-        {
-            Ok(stdout) => serde_json::to_string(&parse_npu_overview_output(&stdout))
-                .map_err(|error| error.to_string()),
-            Err(error) => Err(error),
-        };
-        emit_query("quick-npu", &session_id, result);
-    });
-    0
 }
 
 /// 容器列表 + docker/compose 版本（监控栏轮询与 Docker 面板共用）。

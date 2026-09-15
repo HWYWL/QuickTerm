@@ -16,6 +16,7 @@ export struct TabBarView {
   onClose: (id: string) => void = (_id: string) => {};
   onSettings: () => void = () => {};
   onSnippets: () => void = () => {};
+  onKeys: () => void = () => {};
   onDashboard: () => void = () => {};
   onBatchExec: () => void = () => {};
   onContextMenu: (id: string, x: number, y: number) => void =
@@ -184,6 +185,17 @@ export struct TabBarView {
         .margin({ right: 4 })
         .onClick((): void => {
           this.onSnippets();
+        })
+
+      // SSH 密钥管理按钮（生成 / 导入 / 查看公钥 / 装到服务器）
+      SymbolGlyph($r('sys.symbol.key'))
+        .fontSize(17)
+        .fontColor([T_TEXT_SECONDARY])
+        .width(28)
+        .height(28)
+        .margin({ right: 4 })
+        .onClick((): void => {
+          this.onKeys();
         })
 
       // 设置按钮（顶部工具栏齿轮；菜单由 Index 按本按钮窗口坐标自绘定位）

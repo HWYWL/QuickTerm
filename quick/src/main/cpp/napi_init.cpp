@@ -22,50 +22,21 @@ typedef void (*QcEventCallback)(const QcEventData* ev, void* user_data);
 extern "C" {
     const char* qcore_version();
     int32_t qcore_add(int32_t a, int32_t b);
-    int32_t qcore_str_len(const char* input);
-
-    int32_t qcore_ssh_connect(uint64_t session_id, const char* host, uint16_t port,
-                             const char* user, const char* password,
-                             const char* key_path, const char* key_passphrase,
-                             const char* key_data, const char* auth_method);
     int32_t qcore_ssh_mfa_response(uint64_t session_id, const char* response);
     int32_t qcore_ssh_mfa_cancel(uint64_t session_id);
-    int32_t qcore_ssh_write(uint64_t session_id, const uint8_t* data, size_t len);
-    int32_t qcore_ssh_resize(uint64_t session_id, uint32_t cols, uint32_t rows);
-    int32_t qcore_ssh_view(uint64_t session_id, uint32_t offset);
-    int32_t qcore_ssh_disconnect(uint64_t session_id);
-    int32_t qcore_ssh_active_count();
-    int32_t qcore_ssh_monitor_query(uint64_t session_id);
-    int32_t qcore_ssh_sysinfo_query(uint64_t session_id);
-    int32_t qcore_ssh_proc_query(uint64_t session_id);
+
     int32_t qcore_ssh_probe_hosts(const char* list);
-
-    // SFTP
-    int32_t qcore_sftp_list(uint64_t session_id, const char* path);
-    int32_t qcore_sftp_mkdir(uint64_t session_id, const char* path);
-    int32_t qcore_sftp_rm(uint64_t session_id, const char* path, int32_t is_dir);
-    int32_t qcore_sftp_rename(uint64_t session_id, const char* from, const char* to);
-    int32_t qcore_sftp_read_text(uint64_t session_id, const char* path);
-    int32_t qcore_sftp_download(uint64_t session_id, const char* path);
-    int32_t qcore_sftp_download_cancel(uint64_t session_id);
-    int32_t qcore_sftp_write_text(uint64_t session_id, const char* path,
-                                 const uint8_t* data, size_t len);
-    int32_t qcore_sftp_upload_begin(uint64_t session_id, const char* path);
-    int32_t qcore_sftp_upload_chunk(uint64_t session_id, const uint8_t* data, size_t len);
-    int32_t qcore_sftp_upload_end(uint64_t session_id);
-    int32_t qcore_sftp_upload_cancel(uint64_t session_id);
-    int32_t qcore_ssh_term_search(uint64_t session_id, const char* keyword);
-    int32_t qcore_sftp_close(uint64_t session_id);
-
-    // 隧道（端口转发）
-    int32_t qcore_ssh_tunnel_start(uint64_t session_id, const char* rules);
-    int32_t qcore_ssh_tunnel_stop(uint64_t session_id);
 
     // 凭据加密存储（AES-256-GCM）
     int32_t credential_init(const char* key_dir);
     char* credential_encrypt(const char* plaintext);
     char* credential_decrypt(const char* ciphertext);
     void credential_free(char* s);
+
+    // SSH 密钥生成 / 解析（OpenSSH 格式，返回 JSON）
+    char* qcore_ssh_key_generate(const char* comment, const char* passphrase);
+    char* qcore_ssh_key_inspect(const char* private_key, const char* passphrase);
+    void qcore_ssh_key_free(char* s);
 
     void qcore_set_event_callback(QcEventCallback cb, void* user_data);
     void qcore_free_event(QcEventData* ev);
@@ -630,19 +601,6 @@ static napi_value QuickSftpCancel(napi_env env, napi_callback_info info) {
     return QuickMakeInt(env, quick_sftp_cancel(tid.c_str()));
 }
 
-// ArkTS: quickRecStart(sessionId, filePath, mode): number
-// mode: 0 = 文本 transcript，1 = Raw。结果经 quick-rec-state / quick-rec-error 事件回传。
-static napi_value QuickRecStart(napi_env env, napi_callback_info info) {
-    size_t argc = 3;
-    napi_value args[3] = {nullptr, nullptr, nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    std::string sid = QuickGetStr(env, args[0]);
-    std::string path = QuickGetStr(env, args[1]);
-    int32_t mode = 0;
-    napi_get_value_int32(env, args[2], &mode);
-    return QuickMakeInt(env, quick_rec_start(sid.c_str(), path.c_str(), mode));
-}
-
 // ArkTS: quickRecStartProfile(sessionId, requestJson): number
 // requestJson 字段（snake_case，均可省略）：base_path / path_template / mode /
 // include_timestamps / include_io_labels / include_session_metadata /
@@ -735,16 +693,6 @@ static napi_value QuickSessionQueryOneArg(
     return QuickMakeInt(env, query(sid.c_str()));
 }
 
-// ArkTS: quickGpuQuery(sessionId): number —— 触发一轮 NVIDIA GPU 采集
-static napi_value QuickGpuQuery(napi_env env, napi_callback_info info) {
-    return QuickSessionQueryOneArg(env, info, quick_gpu_query);
-}
-
-// ArkTS: quickNpuQuery(sessionId): number —— 触发一轮昇腾 NPU 采集
-static napi_value QuickNpuQuery(napi_env env, napi_callback_info info) {
-    return QuickSessionQueryOneArg(env, info, quick_npu_query);
-}
-
 // ArkTS: quickDockerQuery(sessionId, withSize): number —— 触发一轮容器列表采集
 // withSize=false 走轻量采集（不带 --size，供监控栏轮询）；true 取完整数据（Docker 面板）
 static napi_value QuickDockerQuery(napi_env env, napi_callback_info info) {
@@ -785,64 +733,6 @@ static napi_value QuickDockerInspectQuery(napi_env env, napi_callback_info info)
     return QuickMakeInt(env, quick_docker_inspect_query(sid.c_str(), cid.c_str()));
 }
 
-// ── SSH 会话接口 ───────────────────────────────────────────────────────────
-
-// ArkTS: createSession(sessionId, host, port, user, password, keyPath, keyPassphrase, keyData, authMethod): number
-// keyData 为内存私钥内容（优先），否则 keyPath 非空走私钥文件认证（口令可空），否则密码认证
-// authMethod 显式认证方式（"password"|"key"|"keyboard-interactive"），空则回退旧规则
-static napi_value CreateSession(napi_env env, napi_callback_info info) {
-    size_t argc = 9;
-    napi_value args[9] = {nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-
-    char host[512] = {0};
-    size_t host_len = 0;
-    napi_get_value_string_utf8(env, args[1], host, sizeof(host), &host_len);
-
-    int32_t port = 22;
-    napi_get_value_int32(env, args[2], &port);
-
-    char user[256] = {0};
-    size_t user_len = 0;
-    napi_get_value_string_utf8(env, args[3], user, sizeof(user), &user_len);
-
-    char password[512] = {0};
-    size_t pass_len = 0;
-    napi_get_value_string_utf8(env, args[4], password, sizeof(password), &pass_len);
-
-    char key_path[1024] = {0};
-    size_t key_len = 0;
-    napi_get_value_string_utf8(env, args[5], key_path, sizeof(key_path), &key_len);
-
-    char key_pass[512] = {0};
-    size_t key_pass_len = 0;
-    napi_get_value_string_utf8(env, args[6], key_pass, sizeof(key_pass), &key_pass_len);
-
-    // 内存私钥内容（前端解密后的明文），RSA 8192 PEM 约 6KB，16KB 缓冲足够
-    char key_data[16384] = {0};
-    size_t key_data_len = 0;
-    if (argc > 7 && args[7] != nullptr) {
-        napi_get_value_string_utf8(env, args[7], key_data, sizeof(key_data), &key_data_len);
-    }
-
-    // 认证方式（可选，空字符串 = 自动）
-    char auth_method[64] = {0};
-    size_t auth_method_len = 0;
-    if (argc > 8 && args[8] != nullptr) {
-        napi_get_value_string_utf8(env, args[8], auth_method, sizeof(auth_method), &auth_method_len);
-    }
-
-    int32_t rc = qcore_ssh_connect((uint64_t)sid, host, (uint16_t)port, user, password,
-                                  key_path, key_pass, key_data, auth_method);
-
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
 // ArkTS: mfaResponse(sessionId, response): number —— 应答 keyboard-interactive 的 MFA 提示
 static napi_value MfaResponse(napi_env env, napi_callback_info info) {
     size_t argc = 2;
@@ -879,139 +769,6 @@ static napi_value MfaCancel(napi_env env, napi_callback_info info) {
     return result;
 }
 
-// ArkTS: writeInput(sessionId, data: Uint8Array): number
-static napi_value WriteInput(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2] = {nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-
-    bool is_typed = false;
-    napi_is_typedarray(env, args[1], &is_typed);
-    if (!is_typed) {
-        napi_value result;
-        napi_create_int32(env, -3, &result);
-        return result;
-    }
-
-    napi_typedarray_type ttype;
-    size_t len = 0;
-    void* data = nullptr;
-    napi_value ab;
-    napi_get_typedarray_info(env, args[1], &ttype, &len, &data, &ab, nullptr);
-
-    int32_t rc = qcore_ssh_write((uint64_t)sid, static_cast<const uint8_t*>(data), len);
-
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: resizeTerminal(sessionId, cols, rows): number
-static napi_value ResizeTerminal(napi_env env, napi_callback_info info) {
-    size_t argc = 3;
-    napi_value args[3] = {nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    int32_t cols = 80;
-    napi_get_value_int32(env, args[1], &cols);
-    int32_t rows = 24;
-    napi_get_value_int32(env, args[2], &rows);
-
-    int32_t rc = qcore_ssh_resize((uint64_t)sid, (uint32_t)cols, (uint32_t)rows);
-
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: viewTerminal(sessionId, offset): number — 滚轮回看视口（0=实时屏）
-static napi_value ViewTerminal(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2] = {nullptr, nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    int32_t offset = 0;
-    napi_get_value_int32(env, args[1], &offset);
-
-    int32_t rc = qcore_ssh_view((uint64_t)sid, (uint32_t)std::max(0, offset));
-
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: disconnect(sessionId): number
-static napi_value Disconnect(napi_env env, napi_callback_info info) {
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-
-    int32_t rc = qcore_ssh_disconnect((uint64_t)sid);
-
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: monitorStart(sessionId): number
-// ArkTS: monitorQuery(sessionId): number
-static napi_value MonitorQuery(napi_env env, napi_callback_info info) {
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-
-    int32_t rc = qcore_ssh_monitor_query((uint64_t)sid);
-
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: sysinfoQuery(sessionId): number
-static napi_value SysinfoQuery(napi_env env, napi_callback_info info) {
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-
-    int32_t rc = qcore_ssh_sysinfo_query((uint64_t)sid);
-
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: procQuery(sessionId): number
-static napi_value ProcQuery(napi_env env, napi_callback_info info) {
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-
-    int32_t rc = qcore_ssh_proc_query((uint64_t)sid);
-
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
 // ArkTS: probeHosts(list) — 主机在线探测（"host:port,..."，逐条 EVT_PROBE 回报）
 static napi_value ProbeHosts(napi_env env, napi_callback_info info) {
     size_t argc = 1;
@@ -1025,282 +782,6 @@ static napi_value ProbeHosts(napi_env env, napi_callback_info info) {
 
     qcore_ssh_probe_hosts(list.c_str());
     return nullptr;
-}
-
-// ── SFTP ────────────────────────────────────────────────────────────────────
-
-// ArkTS: sftpList(sessionId, path): number
-static napi_value SftpList(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2] = {nullptr, nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    size_t plen = 0;
-    napi_get_value_string_utf8(env, args[1], nullptr, 0, &plen);
-    std::string path(plen, '\0');
-    napi_get_value_string_utf8(env, args[1], &path[0], plen + 1, &plen);
-    int32_t rc = qcore_sftp_list((uint64_t)sid, path.c_str());
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: sftpMkdir(sessionId, path): number
-static napi_value SftpMkdir(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2] = {nullptr, nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    size_t plen = 0;
-    napi_get_value_string_utf8(env, args[1], nullptr, 0, &plen);
-    std::string path(plen, '\0');
-    napi_get_value_string_utf8(env, args[1], &path[0], plen + 1, &plen);
-    int32_t rc = qcore_sftp_mkdir((uint64_t)sid, path.c_str());
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: sftpRm(sessionId, path, isDir): number
-static napi_value SftpRm(napi_env env, napi_callback_info info) {
-    size_t argc = 3;
-    napi_value args[3] = {nullptr, nullptr, nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    size_t plen = 0;
-    napi_get_value_string_utf8(env, args[1], nullptr, 0, &plen);
-    std::string path(plen, '\0');
-    napi_get_value_string_utf8(env, args[1], &path[0], plen + 1, &plen);
-    int32_t is_dir = 0;
-    napi_get_value_int32(env, args[2], &is_dir);
-    int32_t rc = qcore_sftp_rm((uint64_t)sid, path.c_str(), is_dir);
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: sftpRename(sessionId, from, to): number
-static napi_value SftpRename(napi_env env, napi_callback_info info) {
-    size_t argc = 3;
-    napi_value args[3] = {nullptr, nullptr, nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    size_t flen = 0, tlen = 0;
-    napi_get_value_string_utf8(env, args[1], nullptr, 0, &flen);
-    std::string from(flen, '\0');
-    napi_get_value_string_utf8(env, args[1], &from[0], flen + 1, &flen);
-    napi_get_value_string_utf8(env, args[2], nullptr, 0, &tlen);
-    std::string to(tlen, '\0');
-    napi_get_value_string_utf8(env, args[2], &to[0], tlen + 1, &tlen);
-    int32_t rc = qcore_sftp_rename((uint64_t)sid, from.c_str(), to.c_str());
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: sftpReadText(sessionId, path): number
-static napi_value SftpReadText(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2] = {nullptr, nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    size_t plen = 0;
-    napi_get_value_string_utf8(env, args[1], nullptr, 0, &plen);
-    std::string path(plen, '\0');
-    napi_get_value_string_utf8(env, args[1], &path[0], plen + 1, &plen);
-    int32_t rc = qcore_sftp_read_text((uint64_t)sid, path.c_str());
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: sftpDownload(sessionId, path): number — 下载文件（EVT_SFTP_FILE 回原始字节）
-static napi_value SftpDownload(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2] = {nullptr, nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    size_t plen = 0;
-    napi_get_value_string_utf8(env, args[1], nullptr, 0, &plen);
-    std::string path(plen, '\0');
-    napi_get_value_string_utf8(env, args[1], &path[0], plen + 1, &plen);
-    int32_t rc = qcore_sftp_download((uint64_t)sid, path.c_str());
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: sftpWriteText(sessionId, path, content: string): number
-static napi_value SftpWriteText(napi_env env, napi_callback_info info) {
-    size_t argc = 3;
-    napi_value args[3] = {nullptr, nullptr, nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    size_t plen = 0;
-    napi_get_value_string_utf8(env, args[1], nullptr, 0, &plen);
-    std::string path(plen, '\0');
-    napi_get_value_string_utf8(env, args[1], &path[0], plen + 1, &plen);
-    size_t clen = 0;
-    napi_get_value_string_utf8(env, args[2], nullptr, 0, &clen);
-    std::string content(clen, '\0');
-    napi_get_value_string_utf8(env, args[2], &content[0], clen + 1, &clen);
-    int32_t rc = qcore_sftp_write_text((uint64_t)sid, path.c_str(),
-                                      (const uint8_t*)content.data(), content.size());
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: sftpUploadBegin(sessionId, remotePath): number — 开始上传（打开远端 CREATE|WRITE|TRUNCATE）
-static napi_value SftpUploadBegin(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2] = {nullptr, nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    size_t plen = 0;
-    napi_get_value_string_utf8(env, args[1], nullptr, 0, &plen);
-    std::string path(plen, '\0');
-    napi_get_value_string_utf8(env, args[1], &path[0], plen + 1, &plen);
-    int32_t rc = qcore_sftp_upload_begin((uint64_t)sid, path.c_str());
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: sftpUploadChunk(sessionId, data: Uint8Array): number — 追加一块数据
-static napi_value SftpUploadChunk(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2] = {nullptr, nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-
-    bool is_typed = false;
-    napi_is_typedarray(env, args[1], &is_typed);
-    if (!is_typed) {
-        napi_value result;
-        napi_create_int32(env, -3, &result);
-        return result;
-    }
-    napi_typedarray_type ttype;
-    size_t len = 0;
-    void* data = nullptr;
-    napi_value ab;
-    napi_get_typedarray_info(env, args[1], &ttype, &len, &data, &ab, nullptr);
-
-    int32_t rc = qcore_sftp_upload_chunk((uint64_t)sid, static_cast<const uint8_t*>(data), len);
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: sftpUploadEnd(sessionId): number — 结束上传（flush + close → EVT_SFTP_DONE）
-static napi_value SftpUploadEnd(napi_env env, napi_callback_info info) {
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    int32_t rc = qcore_sftp_upload_end((uint64_t)sid);
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: sftpUploadCancel(sessionId): number — 取消上传（删除远端半成品 → EVT_ERROR）
-static napi_value SftpUploadCancel(napi_env env, napi_callback_info info) {
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    int32_t rc = qcore_sftp_upload_cancel((uint64_t)sid);
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: sftpDownloadCancel(sessionId): number — 取消下载（置位取消标志 → EVT_ERROR）
-static napi_value SftpDownloadCancel(napi_env env, napi_callback_info info) {
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    int32_t rc = qcore_sftp_download_cancel((uint64_t)sid);
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: termSearch(sessionId, keyword): number — 终端搜索（EVT_TERM_TEXT 回命中 + EVT_SCREEN 定位）
-static napi_value TermSearch(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2] = {nullptr, nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    size_t plen = 0;
-    napi_get_value_string_utf8(env, args[1], nullptr, 0, &plen);
-    std::string keyword(plen, '\0');
-    napi_get_value_string_utf8(env, args[1], &keyword[0], plen + 1, &plen);
-    int32_t rc = qcore_ssh_term_search((uint64_t)sid, keyword.c_str());
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: sftpClose(sessionId): number
-static napi_value SftpClose(napi_env env, napi_callback_info info) {
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    int32_t rc = qcore_sftp_close((uint64_t)sid);
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ── 隧道（端口转发）────────────────────────────────────────────────────────
-
-// ArkTS: tunnelStart(sessionId, rules): number — 启动/重建隧道（每行一条规则）
-static napi_value TunnelStart(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2] = {nullptr, nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    size_t rlen = 0;
-    napi_get_value_string_utf8(env, args[1], nullptr, 0, &rlen);
-    std::string rules(rlen, '\0');
-    napi_get_value_string_utf8(env, args[1], &rules[0], rlen + 1, &rlen);
-    int32_t rc = qcore_ssh_tunnel_start((uint64_t)sid, rules.c_str());
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
-}
-
-// ArkTS: tunnelStop(sessionId): number
-static napi_value TunnelStop(napi_env env, napi_callback_info info) {
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    int64_t sid = 0;
-    napi_get_value_int64(env, args[0], &sid);
-    int32_t rc = qcore_ssh_tunnel_stop((uint64_t)sid);
-    napi_value result;
-    napi_create_int32(env, rc, &result);
-    return result;
 }
 
 // ── 凭据加密存储（AES-256-GCM）────────────────────────────────────────────
@@ -1362,6 +843,58 @@ static napi_value CredentialDecrypt(napi_env env, napi_callback_info info) {
     return result;
 }
 
+// ── SSH 密钥管理（生成 / 解析）──────────────────────────────────────────────
+// Rust 侧统一返回 JSON，ArkTS 直接 JSON.parse，这一层只做字符串搬运与空指针兜底。
+
+// 取字符串参数；缺参或空串都归一成空串，与 Rust 侧"空串表示未提供"的约定对齐。
+static std::string KeyArgToString(napi_env env, napi_value v) {
+    if (v == nullptr) {
+        return std::string();
+    }
+    size_t len = 0;
+    if (napi_get_value_string_utf8(env, v, nullptr, 0, &len) != napi_ok || len == 0) {
+        return std::string();
+    }
+    std::string s(len, '\0');
+    napi_get_value_string_utf8(env, v, &s[0], len + 1, &len);
+    return s;
+}
+
+// 把 Rust 返回的 char* 转成 napi string 并立即释放
+static napi_value KeyResultToNapi(napi_env env, char* out) {
+    if (!out) {
+        napi_value nullv;
+        napi_get_null(env, &nullv);
+        return nullv;
+    }
+    napi_value result;
+    napi_create_string_utf8(env, out, NAPI_AUTO_LENGTH, &result);
+    qcore_ssh_key_free(out);
+    return result;
+}
+
+// ArkTS: sshKeyGenerate(comment, passphrase): string — 生成 ed25519 密钥对（JSON）
+static napi_value SshKeyGenerate(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string comment = KeyArgToString(env, argc > 0 ? args[0] : nullptr);
+    std::string passphrase = KeyArgToString(env, argc > 1 ? args[1] : nullptr);
+    char* out = qcore_ssh_key_generate(comment.c_str(), passphrase.c_str());
+    return KeyResultToNapi(env, out);
+}
+
+// ArkTS: sshKeyInspect(privateKey, passphrase): string — 从私钥导出公钥与指纹（JSON）
+static napi_value SshKeyInspect(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string pem = KeyArgToString(env, argc > 0 ? args[0] : nullptr);
+    std::string passphrase = KeyArgToString(env, argc > 1 ? args[1] : nullptr);
+    char* out = qcore_ssh_key_inspect(pem.c_str(), passphrase.c_str());
+    return KeyResultToNapi(env, out);
+}
+
 // ── 原有探测函数 ───────────────────────────────────────────────────────────
 
 static napi_value Version(napi_env env, napi_callback_info info)
@@ -1389,58 +922,19 @@ static napi_value Add(napi_env env, napi_callback_info info)
     return sum;
 }
 
-static napi_value StrLen(napi_env env, napi_callback_info info)
-{
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-
-    size_t len = 0;
-    napi_get_value_string_utf8(env, args[0], nullptr, 0, &len);
-    std::vector<char> buf(len + 1);
-    napi_get_value_string_utf8(env, args[0], buf.data(), len + 1, &len);
-
-    napi_value result;
-    napi_create_int32(env, qcore_str_len(buf.data()), &result);
-    return result;
-}
-
 EXTERN_C_START
 static napi_value Init(napi_env env, napi_value exports)
 {
     napi_property_descriptor desc[] = {
         { "add", nullptr, Add, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "version", nullptr, Version, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "strLen", nullptr, StrLen, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "setEventCallback", nullptr, SetEventCallback, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "createSession", nullptr, CreateSession, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "writeInput", nullptr, WriteInput, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "resizeTerminal", nullptr, ResizeTerminal, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "viewTerminal", nullptr, ViewTerminal, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "termSearch", nullptr, TermSearch, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "disconnect", nullptr, Disconnect, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "monitorQuery", nullptr, MonitorQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sysinfoQuery", nullptr, SysinfoQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "procQuery", nullptr, ProcQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "probeHosts", nullptr, ProbeHosts, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sftpList", nullptr, SftpList, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sftpMkdir", nullptr, SftpMkdir, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sftpRm", nullptr, SftpRm, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sftpRename", nullptr, SftpRename, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sftpReadText", nullptr, SftpReadText, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sftpDownload", nullptr, SftpDownload, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sftpDownloadCancel", nullptr, SftpDownloadCancel, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sftpWriteText", nullptr, SftpWriteText, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sftpUploadBegin", nullptr, SftpUploadBegin, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sftpUploadChunk", nullptr, SftpUploadChunk, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sftpUploadEnd", nullptr, SftpUploadEnd, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sftpUploadCancel", nullptr, SftpUploadCancel, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "sftpClose", nullptr, SftpClose, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "tunnelStart", nullptr, TunnelStart, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "tunnelStop", nullptr, TunnelStop, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "credentialInit", nullptr, CredentialInit, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "credentialEncrypt", nullptr, CredentialEncrypt, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "credentialDecrypt", nullptr, CredentialDecrypt, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sshKeyGenerate", nullptr, SshKeyGenerate, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sshKeyInspect", nullptr, SshKeyInspect, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "mfaResponse", nullptr, MfaResponse, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "mfaCancel", nullptr, MfaCancel, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickInit", nullptr, QuickInit, nullptr, nullptr, nullptr, napi_default, nullptr },
@@ -1470,7 +964,6 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickSftpPause", nullptr, QuickSftpPause, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpResume", nullptr, QuickSftpResume, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpCancel", nullptr, QuickSftpCancel, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "quickRecStart", nullptr, QuickRecStart, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickRecStartProfile", nullptr, QuickRecStartProfile, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickRecStop", nullptr, QuickRecStop, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickTunnelStart", nullptr, QuickTunnelStart, nullptr, nullptr, nullptr, napi_default, nullptr },
@@ -1479,8 +972,6 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickSysinfoQuery", nullptr, QuickSysinfoQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickProcQuery", nullptr, QuickProcQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickExecCommand", nullptr, QuickExecCommand, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "quickGpuQuery", nullptr, QuickGpuQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "quickNpuQuery", nullptr, QuickNpuQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickDockerQuery", nullptr, QuickDockerQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickAccelQuery", nullptr, QuickAccelQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickDockerResourcesQuery", nullptr, QuickDockerResourcesQuery, nullptr, nullptr, nullptr, napi_default, nullptr },

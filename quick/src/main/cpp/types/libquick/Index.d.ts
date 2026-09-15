@@ -1,6 +1,5 @@
 export const add: (a: number, b: number) => number;
 export const version: () => string;
-export const strLen: (s: string) => number;
 
 export const enum QcEvent {
   CONNECTED = 1,
@@ -19,42 +18,21 @@ export const enum QcEvent {
 export type QcEventCallback = (sessionId: number, type: number, data: Uint8Array) => void;
 
 export const setEventCallback: (cb: QcEventCallback) => void;
-export const createSession: (sessionId: number, host: string, port: number, user: string, password: string, keyPath: string, keyPassphrase: string, keyData?: string, authMethod?: string) => number;
 export const mfaResponse: (sessionId: number, response: string) => number;
 export const mfaCancel: (sessionId: number) => number;
-export const writeInput: (sessionId: number, data: Uint8Array) => number;
-export const resizeTerminal: (sessionId: number, cols: number, rows: number) => number;
-export const viewTerminal: (sessionId: number, offset: number) => number;
-export const termSearch: (sessionId: number, keyword: string) => number;
-export const disconnect: (sessionId: number) => number;
-export const monitorQuery: (sessionId: number) => number;
-export const sysinfoQuery: (sessionId: number) => number;
-export const procQuery: (sessionId: number) => number;
 export const probeHosts: (list: string) => void;
-
-// SFTP
-export const sftpList: (sessionId: number, path: string) => number;
-export const sftpMkdir: (sessionId: number, path: string) => number;
-export const sftpRm: (sessionId: number, path: string, isDir: number) => number;
-export const sftpRename: (sessionId: number, from: string, to: string) => number;
-export const sftpReadText: (sessionId: number, path: string) => number;
-export const sftpDownload: (sessionId: number, path: string) => number;
-export const sftpDownloadCancel: (sessionId: number) => number;
-export const sftpWriteText: (sessionId: number, path: string, content: string) => number;
-export const sftpUploadBegin: (sessionId: number, remotePath: string) => number;
-export const sftpUploadChunk: (sessionId: number, data: Uint8Array) => number;
-export const sftpUploadEnd: (sessionId: number) => number;
-export const sftpUploadCancel: (sessionId: number) => number;
-export const sftpClose: (sessionId: number) => number;
-
-// 隧道（端口转发）
-export const tunnelStart: (sessionId: number, rules: string) => number;
-export const tunnelStop: (sessionId: number) => number;
 
 // 凭据加密存储（AES-256-GCM）
 export const credentialInit: (keyDir: string) => number;
 export const credentialEncrypt: (plaintext: string) => string | null;
 export const credentialDecrypt: (ciphertext: string) => string | null;
+
+// SSH 密钥管理（OpenSSH 格式）— 返回 JSON：
+//   { ok: boolean, public_key: string, private_key: string,
+//     fingerprint: string, encrypted: boolean, error: string }
+// 失败时 ok=false 且 error 有原因，不返回 null（null 仅表示原生层分配失败）
+export const sshKeyGenerate: (comment: string, passphrase: string) => string | null;
+export const sshKeyInspect: (privateKey: string, passphrase: string) => string | null;
 
 // ── quickterm（QuickTerm 后端桥接层）───────────────────────────────────────────
 // 事件回调签名：cb(event: string, payload: string)
@@ -94,8 +72,6 @@ export const quickSftpDownloadDir: (sessionId: string, remotePath: string, local
 export const quickSftpPause: (transferId: string) => number;
 export const quickSftpResume: (transferId: string) => number;
 export const quickSftpCancel: (transferId: string) => number;
-// 会话录制：mode 0 = 文本 transcript，1 = Raw；结果经 quick-rec-state / quick-rec-error 事件回传
-export const quickRecStart: (sessionId: string, filePath: string, mode: number) => number;
 // 会话录制（完整配置）：requestJson 字段 snake_case，均可省略 ——
 // base_path / path_template / mode / include_timestamps / include_io_labels /
 // include_session_metadata / include_binary_transfer_payloads / rotation / existing_file_behavior / context。
@@ -124,8 +100,6 @@ export const quickExecCommand: (sessionId: string, command: string) => number;
 // quick-docker         → { session_id, ok, data: DockerOverview }（容器列表）
 // quick-docker-res     → { session_id, ok, data: DockerResources }（镜像/卷/网络/Compose）
 // quick-docker-inspect → { session_id, container_id, ok, data: DockerContainerDetails }
-export const quickGpuQuery: (sessionId: string) => number;
-export const quickNpuQuery: (sessionId: string) => number;
 // withSize=false 走轻量采集（不带 --size，供监控栏轮询）；true 取完整数据（Docker 面板）
 export const quickDockerQuery: (sessionId: string, withSize: boolean) => number;
 // GPU / NPU / 容器合并为一条 SSH 通道采集（结果仍分 quick-gpu / quick-npu / quick-docker

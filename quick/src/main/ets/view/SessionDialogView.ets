@@ -10,15 +10,19 @@ import testNapi from 'libquick.so';
 import { T_BG_PANEL, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DANGER,
   FS_XS, FS_SM, FS_MD, FS_LG, RADIUS_SM, RADIUS_LG } from '../model/Theme';
+import { KeyManagerDialog, SshTarget } from './KeyManagerDialog';
 
 @Component
 export struct SessionDialogView {
   editing: Session | null = null; // null = 新建
   groups: string[] = [];
   sessions: Session[] = []; // 跳板机候选（排除当前编辑会话）
+  // 已连接的会话，交给密钥管理的「装到服务器」当安装目标（本组件不持有连接态，由 Index 传入）
+  connectedTargets: SshTarget[] = [];
   onSubmit: (s: Session) => void = (_s: Session) => {};
   onTest: (s: Session) => Promise<string> = (_s: Session): Promise<string> => Promise.resolve('');
   onCancel: () => void = () => {};
+  @State showKeyManager: boolean = false;
 
   @State proto: string = 'ssh'; // 'ssh' | 'telnet' | 'serial' | 'rdp' | 'vnc'
   @State name: string = '';
@@ -1955,6 +1959,15 @@ export struct SessionDialogView {
                     .onClick((): void => {
                       this.browseKeyFile();
                     })
+                  Button('密钥库')
+                    .height(34)
+                    .fontSize(FS_SM)
+                    .backgroundColor('#33FFFFFF')
+                    .fontColor(T_ACCENT)
+                    .margin({ left: 8 })
+                    .onClick((): void => {
+                      this.showKeyManager = true;
+                    })
                 }
                 .width('100%')
                 .margin({ top: 4 })
@@ -1962,7 +1975,7 @@ export struct SessionDialogView {
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
-              Text('可手动填写路径，或点「选择」从文件管理器导入私钥（不是 .pub 公钥）。私钥认证将在后续版本支持连接。')
+              Text('可手动填写路径，或点「选择」导入私钥文件（不是 .pub 公钥）；也可以从「密钥库」里挑一把已保存或新生成的密钥。')
                 .fontSize(FS_XS)
                 .fontColor(T_TEXT_MUTED)
                 .width('100%')
@@ -2320,6 +2333,18 @@ export struct SessionDialogView {
     }
     if (this.showVncSettings) {
       this.vncSettingsDialog()
+    }
+    if (this.showKeyManager) {
+      KeyManagerDialog({
+        selectedPath: this.keyPath,
+        connected: this.connectedTargets,
+        onPick: (p: string): void => {
+          this.keyPath = p;
+        },
+        onClose: (): void => {
+          this.showKeyManager = false;
+        },
+      })
     }
     }
     .width('100%')

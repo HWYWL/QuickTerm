@@ -37,6 +37,7 @@ import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVA
   T_BTN_SECONDARY } from '../model/Theme';
 import { WelcomeView } from '../view/WelcomeView';
 import { SessionDialogView } from '../view/SessionDialogView';
+import { KeyManagerDialog, SshTarget } from '../view/KeyManagerDialog';
 import { TextInputDialog } from '../view/TextInputDialog';
 import { TabBarView } from '../view/TabBarView';
 import { MonitorPanel } from '../view/MonitorPanel';
@@ -586,6 +587,8 @@ struct Index {
   @State showAbout: boolean = false;
   // 界面设置弹窗（左侧分类列表 + 右侧内容区，内容开发中）
   @State showUIPrefs: boolean = false;
+  // SSH 密钥管理弹窗（顶部工具栏钥匙按钮入口）
+  @State showKeys: boolean = false;
   @State uiPrefSel: number = 0;
   // AI 助手（终端选中内容 → 大模型）
   private aiSettings: AiSettings = new AiSettings();
@@ -1201,7 +1204,7 @@ struct Index {
       || this.showSnippets || this.showTransferManager || this.showUIPrefs
       || this.showAiResult || this.showHlDialog || this.showTunnelDialog
       || this.showBatchExec || this.showMfaPrompt || this.showQuickAuth
-      || this.showQuickOtp;
+      || this.showQuickOtp || this.showKeys;
   }
 
   // 是否有活跃的 RDP 远程桌面会话（独立弹窗，不占用标签页）
@@ -4818,6 +4821,17 @@ struct Index {
     await this.checkCloudRemote();
   }
 
+
+  // 密钥管理里「装到服务器」的目标：只有已连上的会话才有 sessionId 可下发命令
+  keyTargets(): SshTarget[] {
+    const out: SshTarget[] = [];
+    for (const t of this.tabs) {
+      if (t.kind === 'terminal' && t.connected && t.sessionId.length > 0) {
+        out.push({ sessionId: t.sessionId, label: t.title.length > 0 ? t.title : t.sessionId });
+      }
+    }
+    return out;
+  }
 
   dialogGroups(): string[] {
     const names: string[] = [];
@@ -11577,6 +11591,9 @@ struct Index {
             onSnippets: (): void => {
               this.showSnippets = true;
             },
+            onKeys: (): void => {
+              this.showKeys = true;
+            },
             onDashboard: (): void => {
               this.showDashboard = true;
             },
@@ -11626,6 +11643,7 @@ struct Index {
           editing: this.editingSession,
           groups: this.dialogGroups(),
           sessions: this.sessions,
+          connectedTargets: this.keyTargets(),
           onSubmit: (s: Session): void => {
             this.submitSession(s);
           },
@@ -11857,6 +11875,15 @@ struct Index {
           panelBg: this.panelBlur(COL_PANEL),
           onClose: (): void => {
             this.showAbout = false;
+          },
+        })
+      }
+      if (this.showKeys) {
+        KeyManagerDialog({
+          allowPick: false,
+          connected: this.keyTargets(),
+          onClose: (): void => {
+            this.showKeys = false;
           },
         })
       }

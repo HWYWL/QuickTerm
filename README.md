@@ -66,8 +66,8 @@
 - 帧泵 + 损伤区域累积（`rdp_frame_pump` / `rdp_damage_accumulator`），只在必要时上传纹理
 - 后台帧缓存（`rdp_background_frame_cache`）与 GL 上传闸门（`rdp_gl_upload_gate`）
 - 视频背压控制与性能计数器（`video_backpressure_controller` / `video_perf_counters`）
-- 剪贴板双向桥接，支持文件剪贴板（`rdp_file_clipboard_bridge`）
-- 远程光标快照、键盘捕获（含 RDP 键盘捕获专用路径）
+- 剪贴板双向桥接（文本）；文件剪贴板桥（`rdp_file_clipboard_bridge`）原生已备，界面尚未接入
+- 键盘捕获（含 RDP 键盘捕获专用路径）；远程光标快照（`rdpGetRemoteCursor`）原生已备，界面尚未接入
 - RDP 诊断 HUD（`RdpDiagnosticsHud`），可实时查看连接与解码指标
 
 ### 运维辅助
@@ -82,7 +82,8 @@
 - 容器监控与管理（`monitoring/docker` / `DockerDialog`）：容器列表与实时资源占用、容器详情
   （入口、挂载、网络、重启次数）、镜像 / 卷 / 网络 / Compose 项目浏览
 - 远程执行（`remote_exec`）、会话录制（`recording`）、历史检索（`history`）
-- 导入既有终端工具配置（`importer`）、便携快照（`portable_snapshot`）
+- 便携快照（`portable_snapshot`）
+- 导入既有终端工具配置（`importer`）：原生已实现，界面尚未接入
 - 网络状态感知：网络世代栅栏（`network_generation_fence`）+ Happy Eyeballs 连接（`happy_eyeballs_connector`）
 
 ---
@@ -92,7 +93,7 @@
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │  ArkTS / ArkUI                                               │
-│  pages/Index.ets（单页应用） + view/（21 个对话框/面板组件）   │
+│  pages/Index.ets（单页应用） + view/（28 个对话框/面板组件）   │
 │  model/（VtTerminal、SyntaxHighlighter、Session、Theme…）      │
 └───────────────────────────┬──────────────────────────────────┘
                             │ NAPI（模块名 quick / libquick.so）

@@ -45,6 +45,8 @@ else()
         "安装 rustup 后会自动恢复按源码增量重建。")
 endif()
 
+# 注意：GLOB 在 configure 期展开并缓存到 .cxx。新增/删除 .rs 文件后必须重新 configure
+# （修改本文件即可触发 ninja 重跑 cmake），否则 ninja 仍会要求已删除的旧文件。
 # 依赖必须覆盖 src 下全部 .rs。此前只列了 lib.rs/ssh.rs/sftp.rs，改动其它模块
 # （例如 core/monitoring/gpu.rs）时 ninja 认为 libquickcore.a 仍是最新的，cargo
 # 根本不会执行，产物静默停留在旧版本。
