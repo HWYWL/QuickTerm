@@ -1,7 +1,9 @@
-// AI 结果面板：展示提问上下文与模型回答，支持复制、插入终端、重新生成。
+// AI 结果面板：展示多轮问答（提问 / 回答 / 思考过程），支持继续追问、复制、插入终端、重新生成。
 // 面板只做展示与触发，网络请求与终端写入由父组件（Index.ets）负责。
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_ACCENT, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_LG, T_BG_ELEVATED, T_TERM_BG } from '../model/Theme';
+import { AiTurn } from '../model/ai/AiTypes';
 import { extractInsertableText, isMultiLineCommand } from '../model/ai/AiClient';
 
 const COL_FG: string = T_TEXT_PRIMARY;
@@ -29,29 +31,49 @@ interface AiActionBtnParam {
   tap: () => void;
 }
 
+// 单个问答块的参数。同样走对象字面量：每个刷新周期都是新对象，
+// 当前轮（busy=true）的流式增量才能推着它重排。
+interface AiTurnBlockParam {
+  question: string;
+  answer: string;
+  reasoning: string;
+  error: string;
+  busy: boolean;
+  index: number;   // 思考过程折叠态的归属索引
+}
+
 @Component
 export struct AiResultDialog {
   // 必须用 @Prop：无装饰器的普通成员只在创建时赋值一次，父组件把 aiBusy 置回 false、
   // 写入 aiAnswer 时不会同步过来，界面就会永远停在「正在生成…」。
   @Prop title: string = 'AI 助手';
-  @Prop question: string = '';
-  @Prop @Watch('onAnswerChanged') answer: string = '';
+  // 已完成的轮次。只在每轮结束时整体替换一次，流式期间不动 —— 否则每次增量
+  // 都要对整段会话做一次深拷贝，长会话下比正文重排更贵。
+  @Prop turns: AiTurn[] = [];
+  @Prop @Watch('onTurnChanged') question: string = '';
+  @Prop @Watch('onTurnChanged') answer: string = '';
   @Prop reasoning: string = '';
   @Prop error: string = '';
   @Prop modelLabel: string = '';
   @Prop busy: boolean = false;
+  // 首轮将附带的终端选中行数（0 表示无）
+  @Prop contextLines: number = 0;
   @Link dialogOpacity: number;
   onClose: () => void = (): void => {};
   onInsert: (text: string) => void = (_t: string): void => {};
   onRegenerate: () => void = (): void => {};
   onCopy: (text: string) => void = (_t: string): void => {};
   onStop: () => void = (): void => {};
+  onAsk: (question: string) => void = (_q: string): void => {};
 
   // 标题栏拖拽（与 设置 / 监控 等弹窗保持一致的交互）
   @State offX: number = 0;
   @State offY: number = 0;
-  // 思考过程默认折叠：既不遮挡正文，也避免这块超长文本参与高频重排
-  @State reasoningOpen: boolean = false;
+  // 追问输入框内容（$$ 双向绑定）
+  @State draft: string = '';
+  // 思考过程折叠态：同一时刻最多展开一个（手风琴），-1 表示全部收起。
+  // 全部展开既遮挡正文，也让多段超长文本同时参与重排。
+  @State openReasoning: number = -1;
   private dragStart: number[] = [0, 0];
   private scrollPending: boolean = false;
   private scroller: Scroller = new Scroller();
@@ -67,8 +89,8 @@ export struct AiResultDialog {
 
   // 流式追加时自动跟到底部；生成结束后不再打扰，方便用户往上翻看。
   // scrollPending 用于合并请求：上一次滚动还没落地时不再排队新的滚动。
-  onAnswerChanged(): void {
-    if (!this.busy || this.reasoningOpen) {
+  onTurnChanged(): void {
+    if (!this.busy) {
       return;
     }
     if (this.scrollPending) {
@@ -92,19 +114,46 @@ export struct AiResultDialog {
 
   // 流式过程中只渲染尾部片段，把单次重排成本钉在上界内（见 STREAM_TAIL_CHARS）。
   // 生成结束后 busy 归 false，这里自动切回完整文本。正文与思考过程共用。
-  private clipStream(s: string): string {
-    if (!this.busy || s.length <= STREAM_TAIL_CHARS) {
-      return s;
+  private clipStream(text: string, busy: boolean): string {
+    if (!busy || text.length <= STREAM_TAIL_CHARS) {
+      return text;
     }
-    return s.substring(s.length - STREAM_TAIL_CHARS);
+    return text.substring(text.length - STREAM_TAIL_CHARS);
   }
 
   // 流式期间前面被折叠掉的字数（0 表示没有折叠）
-  private foldedChars(): number {
-    if (!this.busy || this.answer.length <= STREAM_TAIL_CHARS) {
+  private foldedChars(text: string, busy: boolean): number {
+    if (!busy || text.length <= STREAM_TAIL_CHARS) {
       return 0;
     }
-    return this.answer.length - STREAM_TAIL_CHARS;
+    return text.length - STREAM_TAIL_CHARS;
+  }
+
+  private canSend(): boolean {
+    return !this.busy && this.draft.trim().length > 0;
+  }
+
+  private submit(): void {
+    hilog.info(0x0000, 'aidlg', '[AIQ] submit busy=%{public}s draftLen=%{public}d', this.busy, this.draft.length);
+    if (this.busy) {
+      hilog.info(0x0000, 'aidlg', '[AIQ] submit DROP busy=true');
+      return;
+    }
+    const q = this.draft.trim();
+    if (q.length === 0) {
+      hilog.info(0x0000, 'aidlg', '[AIQ] submit DROP empty');
+      return;
+    }
+    this.draft = '';
+    this.onAsk(q);
+  }
+
+  aboutToAppear(): void {
+    hilog.info(0x0000, 'aidlg', '[AIQ] dialog aboutToAppear');
+  }
+
+  aboutToDisappear(): void {
+    hilog.info(0x0000, 'aidlg', '[AIQ] dialog aboutToDisappear');
   }
 
   @Builder
@@ -124,12 +173,91 @@ export struct AiResultDialog {
       })
   }
 
+  // 一个问答块：提问 + 思考过程（折叠）+ 错误 + 回答
+  @Builder
+  turnBlock(p: AiTurnBlockParam) {
+    Column({ space: 10 }) {
+      // ── 提问 ────────────────────────────────────────────────
+      Text(p.question)
+        .fontSize(FS_XS)
+        .fontColor(T_TEXT_SECONDARY)
+        .width('100%')
+        .maxLines(6)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .padding(8)
+        .borderRadius(RADIUS_SM)
+        .backgroundColor(T_TERM_BG)
+        .border({ width: 1, color: T_BORDER_SUBTLE })
+
+      // ── 思考过程（推理模型）：默认折叠 ──────────────────────
+      if (p.reasoning.length > 0) {
+        Column() {
+          Row({ space: 6 }) {
+            Text(this.openReasoning === p.index ? '▾' : '▸')
+              .fontSize(FS_SM)
+              .fontColor(COL_FG_DIM)
+            Text(p.busy && p.answer.length === 0 ? '思考中…' : '思考过程')
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .layoutWeight(1)
+            Text(this.openReasoning === p.index ? '收起' : '展开')
+              .fontSize(FS_XS)
+              .fontColor(COL_ACCENT)
+          }
+          .width('100%')
+          .padding({ top: 6, bottom: 6 })
+          .onClick((): void => {
+            this.openReasoning = this.openReasoning === p.index ? -1 : p.index;
+          })
+
+          if (this.openReasoning === p.index) {
+            Text(this.clipStream(p.reasoning, p.busy))
+              .fontSize(FS_XS)
+              .fontColor(COL_FG_DIM)
+              .width('100%')
+              .padding(8)
+              .borderRadius(RADIUS_SM)
+              .backgroundColor(T_TERM_BG)
+              .border({ width: 1, color: T_BORDER_SUBTLE })
+              .copyOption(p.busy ? CopyOptions.None : CopyOptions.LocalDevice)
+          }
+        }
+        .width('100%')
+      }
+
+      if (p.error.length > 0) {
+        Text(p.error)
+          .fontSize(FS_SM)
+          .fontColor(COL_RED)
+          .width('100%')
+      }
+      if (p.answer.length > 0) {
+        if (this.foldedChars(p.answer, p.busy) > 0) {
+          Text('…已折叠前 ' + this.foldedChars(p.answer, p.busy) + ' 字，生成结束后展示完整回答')
+            .fontSize(FS_XS)
+            .fontColor(COL_FG_DIM)
+            .width('100%')
+        }
+        Text(this.clipStream(p.answer, p.busy))
+          .fontSize(FS_SM)
+          .fontColor(COL_FG)
+          .width('100%')
+          // 流式期间关掉长按选择：开启后 Text 要为整段正文维护选区模型，
+          // 每次增量刷新重建一次，代价随文本长度增长。生成结束后再打开。
+          .copyOption(p.busy ? CopyOptions.None : CopyOptions.LocalDevice)
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column()
         .width('100%')
         .height('100%')
         .onClick((): void => {
+          hilog.info(0x0000, 'aidlg', '[AIQ] backdrop tapped -> onClose');
           this.onClose();
         })
       Column({ space: 10 }) {
@@ -171,80 +299,34 @@ export struct AiResultDialog {
             this.offY = this.dragStart[1] + e.offsetY;
           }))
 
-        // ── 选中内容（最多 3 行预览）─────────────────────────────
-        if (this.question.length > 0) {
-          Text(this.question)
-            .fontSize(FS_XS)
-            .fontColor(T_TEXT_SECONDARY)
-            .width('100%')
-            .maxLines(3)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .padding(8)
-            .borderRadius(RADIUS_SM)
-            .backgroundColor(T_TERM_BG)
-            .border({ width: 1, color: T_BORDER_SUBTLE })
-        }
-
-        // ── 回答区（流式：边收边显示，已到的内容不必等生成完）──────────
+        // ── 会话区（历史轮次 + 当前轮）───────────────────────────
         Scroll(this.scroller) {
-          Column({ space: 10 }) {
-            // ── 思考过程（推理模型）：默认折叠 ──────────────────────
-            if (this.reasoning.length > 0) {
-              Column() {
-                Row({ space: 6 }) {
-                  Text(this.reasoningOpen ? '▾' : '▸')
-                    .fontSize(FS_SM)
-                    .fontColor(COL_FG_DIM)
-                  Text(this.busy && this.answer.length === 0 ? '思考中…' : '思考过程')
-                    .fontSize(FS_XS)
-                    .fontColor(COL_FG_DIM)
-                    .layoutWeight(1)
-                  Text(this.reasoningOpen ? '收起' : '展开')
-                    .fontSize(FS_XS)
-                    .fontColor(COL_ACCENT)
-                }
-                .width('100%')
-                .padding({ top: 6, bottom: 6 })
-                .onClick((): void => {
-                  this.reasoningOpen = !this.reasoningOpen;
-                })
+          Column({ space: 18 }) {
+            // 历史轮次不参与流式刷新，只在每轮结束时整体替换一次；
+            // key 里带上折叠索引，切换展开态时才会重建对应块。
+            ForEach(this.turns, (t: AiTurn, i: number) => {
+              this.turnBlock({
+                question: t.question,
+                answer: t.answer,
+                reasoning: t.reasoning,
+                error: t.error,
+                busy: false,
+                index: i,
+              })
+            }, (_t: AiTurn, i: number): string => i + ':' + this.openReasoning)
 
-                if (this.reasoningOpen) {
-                  Text(this.clipStream(this.reasoning))
-                    .fontSize(FS_XS)
-                    .fontColor(COL_FG_DIM)
-                    .width('100%')
-                    .padding(8)
-                    .borderRadius(RADIUS_SM)
-                    .backgroundColor(T_TERM_BG)
-                    .border({ width: 1, color: T_BORDER_SUBTLE })
-                    .copyOption(this.busy ? CopyOptions.None : CopyOptions.LocalDevice)
-                }
-              }
-              .width('100%')
+            // 当前轮：流式内容只在这里变化
+            if (this.question.length > 0) {
+              this.turnBlock({
+                question: this.question,
+                answer: this.answer,
+                reasoning: this.reasoning,
+                error: this.error,
+                busy: this.busy,
+                index: this.turns.length,
+              })
             }
 
-            if (this.error.length > 0) {
-              Text(this.error)
-                .fontSize(FS_SM)
-                .fontColor(COL_RED)
-                .width('100%')
-            }
-            if (this.answer.length > 0) {
-              if (this.foldedChars() > 0) {
-                Text('…已折叠前 ' + this.foldedChars() + ' 字，生成结束后展示完整回答')
-                  .fontSize(FS_XS)
-                  .fontColor(COL_FG_DIM)
-                  .width('100%')
-              }
-              Text(this.clipStream(this.answer))
-                .fontSize(FS_SM)
-                .fontColor(COL_FG)
-                .width('100%')
-                // 流式期间关掉长按选择：开启后 Text 要为整段正文维护选区模型，
-                // 每次增量刷新重建一次，代价随文本长度增长。生成结束后再打开。
-                .copyOption(this.busy ? CopyOptions.None : CopyOptions.LocalDevice)
-            }
             if (this.busy) {
               Row({ space: 8 }) {
                 LoadingProgress()
@@ -258,6 +340,21 @@ export struct AiResultDialog {
               .width('100%')
               .padding({ top: 12, bottom: 12 })
             }
+
+            if (this.turns.length === 0 && this.question.length === 0 && !this.busy) {
+              Column({ space: 6 }) {
+                Text('直接提问，或从终端右键菜单选择预设动作。')
+                  .fontSize(FS_SM)
+                  .fontColor(T_TEXT_SECONDARY)
+                  .width('100%')
+                Text('后续追问会连同前面的问答一起发给模型。')
+                  .fontSize(FS_XS)
+                  .fontColor(COL_FG_DIM)
+                  .width('100%')
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+            }
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -266,6 +363,47 @@ export struct AiResultDialog {
         .layoutWeight(1)
         .align(Alignment.Top)
         .scrollBar(BarState.Auto)
+
+        // ── 追问输入区 ──────────────────────────────────────────
+        Row({ space: 8 }) {
+          TextInput({ text: $$this.draft, placeholder: this.busy ? '生成中，请稍候…' : '输入问题，回车发送' })
+            .onChange((v: string): void => {
+              hilog.info(0x0000, 'aidlg', '[AIQ] onChange vLen=%{public}d draftLen=%{public}d busy=%{public}s enabled=%{public}s',
+                v.length, this.draft.length, this.busy, !this.busy);
+            })
+            .enabled(!this.busy)
+            .height(34)
+            .fontSize(FS_SM)
+            .borderRadius(RADIUS_SM)
+            .backgroundColor(T_TERM_BG)
+            .fontColor(COL_FG)
+            .placeholderColor(COL_FG_DIM)
+            .enterKeyType(EnterKeyType.Send)
+            .layoutWeight(1)
+            .onSubmit((): void => {
+              this.submit();
+            })
+          Button('发送')
+            .height(34)
+            .fontSize(FS_SM)
+            .padding({ left: 18, right: 18 })
+            .backgroundColor(COL_ACCENT)
+            .fontColor(Color.White)
+            .opacity(this.canSend() ? 1 : 0.45)
+            .enabled(this.canSend())
+            .onClick((): void => {
+              this.submit();
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        if (this.contextLines > 0 && this.turns.length === 0 && this.question.length === 0) {
+          Text('首轮将附带 ' + this.contextLines + ' 行终端选中内容')
+            .fontSize(FS_XS)
+            .fontColor(COL_FG_DIM)
+            .width('100%')
+        }
 
         // ── 操作区 ──────────────────────────────────────────────
         Row({ space: 8 }) {
@@ -289,7 +427,7 @@ export struct AiResultDialog {
           this.actionButton({
             label: this.busy ? '停止生成' : '重新生成',
             primary: false,
-            disabled: false,
+            disabled: !this.busy && this.question.length === 0,
             tap: (): void => {
               if (this.busy) {
                 this.onStop();

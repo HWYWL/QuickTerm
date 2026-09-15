@@ -32,9 +32,12 @@ export struct TermCtxMenu {
   // 打开录制文件管理面板（浏览 / 预览 / 重命名 / 删除 / 导出）
   onOpenRecManager: () => void = (): void => {};
   onExportLog: () => void = (): void => {};
-  // AI 助手：仅在选中文本时显示（列表来自 设置 → AI 助手 的终端动作）
+  // AI 助手：aiEnabled 决定整个分组是否出现；「AI 问答」不依赖选区，
+  // 预设动作（列表来自 设置 → AI 助手 的终端动作）仅在选中文本时才有意义。
+  aiEnabled: boolean = false;
   aiActions: AiCustomAction[] = [];
   onAiAction: (actionId: string) => void = (_id: string): void => {};
+  onAiChat: () => void = (): void => {};
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -88,8 +91,32 @@ export struct TermCtxMenu {
             this.onCopy();
           })
           }
-        if (this.hasSelection && this.aiActions.length > 0) {
+        if (this.aiEnabled) {
           Divider().color(T_BORDER_SUBTLE).margin({ top: 3, bottom: 3 })
+          // 不依赖选区：选中内容一概没有时也能直接开问答面板
+          Row() {
+            Text('AI')
+              .fontSize(FS_XS)
+              .fontColor(T_ACCENT)
+              .width(24)
+            Text('AI 问答')
+              .fontSize(FS_MD)
+              .fontColor(T_TEXT_PRIMARY)
+              .layoutWeight(1)
+            }
+          .width('100%')
+          .height(38)
+          .padding({ left: 10, right: 10 })
+          .borderRadius(RADIUS_SM)
+          .onClick((): void => {
+            this.onClose();
+            // 延迟触发：避开菜单遮罩的合成事件，确保结果面板正常弹出
+            setTimeout((): void => {
+              this.onAiChat();
+            }, 150);
+          })
+        }
+        if (this.hasSelection && this.aiEnabled && this.aiActions.length > 0) {
           ForEach(this.aiActions, (a: AiCustomAction) => {
             Row() {
               Text('AI')

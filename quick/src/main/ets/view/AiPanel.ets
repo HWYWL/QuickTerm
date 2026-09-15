@@ -631,7 +631,7 @@ export struct AiPanel {
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
-      Text('这些动作会出现在终端右键菜单中（选中文本后可见）。')
+      Text('这些动作会出现在终端右键菜单中（需先选中文本）。菜单里的「AI 问答」不依赖选区，可直接提问并多轮追问。')
         .fontSize(FS_XS)
         .fontColor(COL_FG_DIM)
       ForEach(this.actions, (a: AiCustomAction) => {
@@ -884,7 +884,7 @@ export struct AiPanel {
       Scroll() {
         Column({ space: 16 }) {
           this.sectionTitle('AI 助手',
-            '在终端中选中内容后，通过右键菜单调用大模型。请求由本机直接发往所配置的服务商。')
+            '终端右键菜单 →「AI 问答」可直接和模型对话并追问；选中文本后另有预设动作可用。请求由本机直接发往所配置的服务商。')
           this.switchRow('启用 AI 助手', '关闭后终端右键菜单不再显示 AI 动作',
             this.aiEnabled, (on: boolean): void => {
               this.aiEnabled = on;

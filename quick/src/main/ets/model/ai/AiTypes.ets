@@ -40,6 +40,24 @@ export interface AiHistoryEntry {
   ok: boolean;
 }
 
+// ── 会话轮次（多轮追问的单元）────────────────────────────────────────────
+// question 是展示给用户的问题原文；prompt 是实际发给模型的内容——首轮会把终端
+// 选中内容拼在后面，追问时不会，两者并不相同，所以分开保存。
+export interface AiTurn {
+  question: string;
+  prompt: string;
+  answer: string;
+  reasoning: string;
+  error: string;
+  // 被「停止生成」中断的轮次：回答是半截的。仍然展示，但不能作为上下文回灌，
+  // 否则模型会把一段没写完的内容当成已完成的结论接着往下说。
+  incomplete: boolean;
+}
+
+// 回灌给模型的历史轮数上限。assistant 回答动辄上万字，全量回灌会迅速撑爆上下文
+// 窗口，首字延迟也会被拖长；只带最近若干轮既能支撑追问的指代，代价也可控。
+export const AI_MAX_CTX_TURNS: number = 8;
+
 export const DEFAULT_SYSTEM_PROMPT: string =
   '你是终端运维助手。回答简洁直接，可执行的命令请放在代码块中，并说明风险。';
 

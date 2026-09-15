@@ -63,7 +63,8 @@ import { RecStartReq, RecRotationReq, RecContextReq, REC_ROT_SIZE, REC_MODE_RAW,
   REC_MODE_TRANSCRIPT } from '../model/RecConfig';
 import { AiResultDialog } from '../view/AiResultDialog';
 import { AiStore } from '../model/ai/AiStore';
-import { AiCustomAction, AiHistoryEntry, AiSettings, enabledAiActions, findAiAction } from '../model/ai/AiTypes';
+import { AiCustomAction, AiHistoryEntry, AiSettings, AiTurn, AI_MAX_CTX_TURNS,
+  enabledAiActions, findAiAction } from '../model/ai/AiTypes';
 import { AiClient, AiChatMessage } from '../model/ai/AiClient';
 import { HttpStream } from '../model/cloud/HttpUtil';
 
@@ -597,7 +598,12 @@ struct Index {
   @State aiReasoning: string = '';  // 推理模型的思考过程（弹窗里默认折叠）
   @State aiError: string = '';
   @State aiModelLabel: string = '';
-  private aiLastActionId: string = '';
+  // 已完成的轮次（多轮追问）。当前轮仍旧走上面那组扁平状态：流式期间只有它在变，
+  // 会话数组保持不动，省掉每个刷新周期对整段会话的深拷贝。
+  @State aiTurns: AiTurn[] = [];
+  private aiCurPrompt: string = '';        // 当前轮实际发给模型的内容
+  private aiAttachedContext: string = '';  // 打开自由问答时挂载的终端选中内容（仅首轮附带）
+  private aiInterrupted: boolean = false;  // 当前轮是否被「停止生成」打断
   private aiStream: HttpStream | null = null;   // 当前流式请求，关闭面板时中断
   private aiReqSeq: number = 0;                 // 请求序号：丢弃过期回调
   private aiPending: string = '';               // 待刷入界面的正文增量
@@ -1091,12 +1097,10 @@ struct Index {
       }
     }, 500);
     // 定期恢复终端焦点：连接后焦点偶尔被系统/组件抢走
-    // （任何含输入框的弹窗打开期间必须跳过，否则输入框焦点每 2s 被抢走）
+    // （任何含输入框的弹层打开期间必须跳过，否则输入框焦点每 2s 被抢走）
     setInterval((): void => {
       if (this.isTerminalActive() && !this.isRdpActive() && this.activeTab.connected && this.showTerminal
-        && !this.showSessionDialog && !this.showMonitor
-        && !this.showSftpTextEditor && !this.showTextInput && !this.showSearchBar
-        && !this.showSnippets && !this.showTransferManager) {
+        && !this.hasTextInputLayer()) {
         this.getUIContext().getFocusController().requestFocus('terminal_area');
       }
     }, 2000);
@@ -1185,6 +1189,19 @@ struct Index {
 
   isTerminalActive(): boolean {
     return this.activeTab.kind === 'terminal';
+  }
+
+  // 是否有「含输入框的浮层」正在打开。
+  // 焦点恢复定时器每 2s 会把焦点抢回终端，只要上面叠着任何可输入浮层就必须让路，
+  // 否则用户打字途中每 2s 掉一次焦点（中文拼音组合输入时表现为直接断字）。
+  // 新增带输入框的弹窗时，务必把它的显隐状态补进这里。
+  private hasTextInputLayer(): boolean {
+    return this.showSessionDialog || this.showMonitor
+      || this.showSftpTextEditor || this.showTextInput || this.showSearchBar
+      || this.showSnippets || this.showTransferManager || this.showUIPrefs
+      || this.showAiResult || this.showHlDialog || this.showTunnelDialog
+      || this.showBatchExec || this.showMfaPrompt || this.showQuickAuth
+      || this.showQuickOtp;
   }
 
   // 是否有活跃的 RDP 远程桌面会话（独立弹窗，不占用标签页）
@@ -2304,6 +2321,10 @@ struct Index {
             this.onTerminalResize();
           }, 120);
           setTimeout((): void => {
+            // 上面叠着输入浮层时收键盘会直接打断用户正在进行的输入
+            if (this.hasTextInputLayer()) {
+              return;
+            }
             try {
               inputMethod.getController().hideTextInput();
             } catch (e) {
@@ -4264,8 +4285,12 @@ struct Index {
         // 首次连接：Canvas 在连接前已布局完成且之后尺寸不再变化，
         // 必须在此显式同步 PTY 尺寸（否则远端一直是初始 80x24）
         this.onTerminalResize();
-        // 收起软键盘，把焦点交给终端
+        // 收起软键盘，把焦点交给终端（叠着输入浮层时改为不动，
+        // 否则会收掉键盘并抢走焦点，打断用户正在输入的提问）
         setTimeout((): void => {
+          if (this.hasTextInputLayer()) {
+            return;
+          }
           try {
             inputMethod.getController().hideTextInput();
           } catch (e) {
@@ -7507,16 +7532,103 @@ struct Index {
       this.getUIContext().getPromptAction().showToast({ message: targetErr });
       return;
     }
-    this.aiLastActionId = actionId;
+    this.cancelAiRequest(true);
     this.aiActionName = action.name;
+    // 预设动作把选中内容同时作为「展示的提问」和「发送内容的一部分」；
+    // 自由问答则只把选中内容附在首轮后面，展示的仍是用户自己写的问题。
     this.aiQuestion = context;
+    this.aiCurPrompt = action.prompt + '\n\n---\n' + context;
+    this.aiTurns = [];
+    this.aiAttachedContext = '';
     this.aiAnswer = '';
     this.aiReasoning = '';
     this.aiError = '';
     this.aiModelLabel = AiClient.describeTarget(this.aiSettings);
     this.aiBusy = true;
     this.showAiResult = true;
-    this.requestAi(action.prompt, context);
+    this.requestAi();
+  }
+
+  private aiToast(msg: string): void {
+    this.getUIContext().getPromptAction().showToast({ message: msg });
+  }
+
+  // 打开自由问答面板：不依赖终端选区，也没有预设动作，由用户在面板里直接提问。
+  // 若此刻恰好有划选内容，则作为首轮上下文附上（不改变用户看到的问题文本）。
+  openAiChat(): void {
+    if (!this.aiSettings.enabled) {
+      this.aiToast('AI 助手未启用，请在设置中开启');
+      return;
+    }
+    const targetErr = AiClient.targetError(this.aiSettings);
+    if (targetErr.length > 0) {
+      this.aiToast(targetErr);
+      return;
+    }
+    this.cancelAiRequest(true);
+    this.aiActionName = 'AI 问答';
+    this.aiTurns = [];
+    this.aiQuestion = '';
+    this.aiCurPrompt = '';
+    this.aiAnswer = '';
+    this.aiReasoning = '';
+    this.aiError = '';
+    this.aiAttachedContext = this.aiContextText();
+    this.aiModelLabel = AiClient.describeTarget(this.aiSettings);
+    this.aiBusy = false;
+    this.showAiResult = true;
+  }
+
+  // 把当前轮归档进 aiTurns（无内容时跳过），此后它只作为历史展示与上下文存在
+  private archiveAiTurn(): void {
+    if (this.aiQuestion.length === 0 && this.aiAnswer.length === 0) {
+      return;
+    }
+    const t: AiTurn = {
+      question: this.aiQuestion,
+      prompt: this.aiCurPrompt,
+      answer: this.aiAnswer,
+      reasoning: this.aiReasoning,
+      error: this.aiError,
+      incomplete: this.aiInterrupted,
+    };
+    this.aiTurns = this.aiTurns.concat([t]);
+  }
+
+  // 自由提问 / 追问：归档上一轮后开启新一轮，面板不解散，历史保留在上下文里。
+  private askAi(text: string): void {
+    hilog.info(DOMAIN, 'quickcore', '[AIQ] ask enter busy=%{public}s len=%{public}d turns=%{public}d qLen=%{public}d',
+      this.aiBusy, text.length, this.aiTurns.length, this.aiQuestion.length);
+    if (this.aiBusy) {
+      hilog.info(DOMAIN, 'quickcore', '[AIQ] ask DROP because aiBusy=true');
+      return;
+    }
+    const q = text.trim();
+    if (q.length === 0) {
+      hilog.info(DOMAIN, 'quickcore', '[AIQ] ask DROP because empty');
+      return;
+    }
+    if (!this.aiSettings.enabled) {
+      this.aiToast('AI 助手未启用，请在设置中开启');
+      return;
+    }
+    const targetErr = AiClient.targetError(this.aiSettings);
+    if (targetErr.length > 0) {
+      this.aiToast(targetErr);
+      return;
+    }
+    const isFirst = this.aiTurns.length === 0 && this.aiQuestion.length === 0;
+    this.archiveAiTurn();
+    // 终端上下文只挂在首轮：后续追问再重复带一遍，模型会当成新的现场信息反复解读
+    this.aiCurPrompt = isFirst && this.aiAttachedContext.length > 0
+      ? q + '\n\n---\n' + this.aiAttachedContext
+      : q;
+    this.aiQuestion = q;
+    this.aiAnswer = '';
+    this.aiReasoning = '';
+    this.aiError = '';
+    this.aiBusy = true;
+    this.requestAi();
   }
 
   // 中断当前流式请求；clearBusy=true 时同时复位「生成中」状态
@@ -7531,6 +7643,10 @@ struct Index {
       this.aiStream = null;
     }
     if (clearBusy) {
+      // 只有真正打断了一个进行中的请求才算「半截回答」；正常运行结束不置位
+      if (this.aiBusy) {
+        this.aiInterrupted = true;
+      }
       this.aiBusy = false;
     }
   }
@@ -7568,19 +7684,39 @@ struct Index {
     }, AI_FLUSH_MS);
   }
 
-  // 流式请求：增量文本节流后刷到 aiAnswer，界面边收边显示。
-  // seq 用于丢弃过期回调——用户点「重新生成」或关闭面板后，旧请求的结果不再回写。
-  private async requestAi(prompt: string, context: string): Promise<void> {
-    this.cancelAiRequest(false);
-    const stream = new HttpStream();
-    this.aiStream = stream;
-    const seq = ++this.aiReqSeq;
-
+  // 依据「已完成轮次 + 当前轮」重建对话消息。
+  // 每次都从状态重建而不是增量维护一个消息数组：「重新生成」只需丢掉当前轮的
+  // 旧回答，历史自然是对的；失败或中断的轮次（没有回答）直接跳过——缺了
+  // assistant 的连续两条 user 消息会被部分服务端判为非法请求。
+  private buildAiMessages(): AiChatMessage[] {
     const messages: AiChatMessage[] = [];
     if (this.aiSettings.systemPrompt.length > 0) {
       messages.push({ role: 'system', content: this.aiSettings.systemPrompt });
     }
-    messages.push({ role: 'user', content: prompt + '\n\n---\n' + context });
+    const turns = this.aiTurns;
+    const from = turns.length > AI_MAX_CTX_TURNS ? turns.length - AI_MAX_CTX_TURNS : 0;
+    for (let i = from; i < turns.length; i++) {
+      const t = turns[i];
+      // 失败/未产出内容的轮次，以及被中断的半截回答，都不作为上下文回灌
+      if (t.answer.length === 0 || t.incomplete) {
+        continue;
+      }
+      messages.push({ role: 'user', content: t.prompt });
+      messages.push({ role: 'assistant', content: t.answer });
+    }
+    messages.push({ role: 'user', content: this.aiCurPrompt });
+    return messages;
+  }
+
+  // 流式请求：增量文本节流后刷到 aiAnswer，界面边收边显示。
+  // seq 用于丢弃过期回调——用户点「重新生成」或关闭面板后，旧请求的结果不再回写。
+  private async requestAi(): Promise<void> {
+    this.cancelAiRequest(false);
+    this.aiInterrupted = false;
+    const stream = new HttpStream();
+    this.aiStream = stream;
+    const seq = ++this.aiReqSeq;
+    const messages: AiChatMessage[] = this.buildAiMessages();
 
     const onDelta = (delta: string): void => {
       if (seq !== this.aiReqSeq) {
@@ -7609,6 +7745,8 @@ struct Index {
     if (this.aiStream === stream) {
       this.aiStream = null;
     }
+    hilog.info(DOMAIN, 'quickcore', '[AIQ] req done seq=%{public}d reqSeq=%{public}d textLen=%{public}d errLen=%{public}d',
+      seq, this.aiReqSeq, r.text.length, r.error.length);
     this.aiBusy = false;
     if (r.text.length > 0) {
       this.aiAnswer = r.text;
@@ -7628,16 +7766,17 @@ struct Index {
     }
   }
 
+  // 重发当前轮。上下文由 buildAiMessages 重建，已完成的轮次原样保留，
+  // 因此预设动作与自由问答走的是同一条路径。
   private regenerateAi(): void {
-    const action = findAiAction(this.aiSettings, this.aiLastActionId);
-    if (action === null) {
+    if (this.aiBusy || this.aiCurPrompt.length === 0) {
       return;
     }
     this.aiAnswer = '';
     this.aiReasoning = '';
     this.aiError = '';
     this.aiBusy = true;
-    this.requestAi(action.prompt, this.aiQuestion);
+    this.requestAi();
   }
 
   private copyAiAnswer(text: string): void {
@@ -11577,21 +11716,31 @@ struct Index {
             this.exportTerminalLog();
           },
           aiActions: this.aiMenuActions,
+          aiEnabled: this.aiSettings.enabled,
           onAiAction: (id: string): void => {
             this.runAiAction(id);
+          },
+          onAiChat: (): void => {
+            this.openAiChat();
           },
         })
       }
       if (this.showAiResult) {
         AiResultDialog({
           title: this.aiActionName,
+          turns: this.aiTurns,
           question: this.aiQuestion,
           answer: this.aiAnswer,
           error: this.aiError,
           reasoning: this.aiReasoning,
           modelLabel: this.aiModelLabel,
           busy: this.aiBusy,
+          contextLines: this.aiAttachedContext.length > 0
+            ? this.aiAttachedContext.split('\n').length : 0,
           dialogOpacity: $dialogOpacity,
+          onAsk: (q: string): void => {
+            this.askAi(q);
+          },
           onClose: (): void => {
             // 关闭面板即中断流式请求，避免后台继续跑
             this.cancelAiRequest(true);
