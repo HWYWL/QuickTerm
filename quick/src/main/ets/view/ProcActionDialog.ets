@@ -15,8 +15,8 @@ import { promptAction } from '@kit.ArkUI';
 import testNapi from 'libquick.so';
 import { TermTab, ProcRow } from '../model/TermTab';
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, T_BORDER_SUBTLE,
-  T_SUCCESS, T_DANGER, FS_XS, FS_SM, RADIUS_SM, T_BG_ELEVATED,
-  T_BTN_SECONDARY, withAlpha } from '../model/Theme';
+  T_SUCCESS, T_DANGER, FONT_XS, RAD_XS, T_BG_ELEVATED,
+  T_BTN_SECONDARY, withAlpha, SP_M, SP_S } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 
 const COL_FG: string = T_TEXT_PRIMARY;
@@ -122,11 +122,11 @@ export struct ProcActionDialog {
   @Builder
   procCardHead(title: string) {
     Text(title)
-      .fontSize(FS_SM)
+      .fontSize(FONT_XS)
       .fontWeight(FontWeight.Bold)
       .fontColor(COL_FG)
       .width('100%')
-      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_S })
       .backgroundColor(withAlpha(this.dialogPanel, this.dialogOpacity))
       .border({ width: { bottom: 1 }, color: COL_BORDER })
   }
@@ -136,18 +136,18 @@ export struct ProcActionDialog {
   procKvRow(k: string, v: string) {
     Row() {
       Text(k)
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
         .width(52)
       Text(v)
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG)
         .layoutWeight(1)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .width('100%')
-    .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+    .padding({ left: SP_M, right: SP_M, top: 5, bottom: 5 })
     .alignItems(VerticalAlign.Center)
   }
 
@@ -165,7 +165,7 @@ export struct ProcActionDialog {
         }
         .width('100%')
         .backgroundColor(Color.Transparent)
-        .borderRadius(RADIUS_SM)
+        .borderRadius(RAD_XS)
         .border({ width: 1, color: COL_BORDER })
         .clip(true)
 
@@ -173,27 +173,27 @@ export struct ProcActionDialog {
         Column() {
           this.procCardHead('命令行')
           Text(this.row.command)
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG)
             .copyOption(CopyOptions.LocalDevice)
             .width('100%')
-            .padding(12)
+            .padding(SP_M)
         }
         .width('100%')
-        .margin({ top: 10 })
+        .margin({ top: SP_M })
         .backgroundColor(Color.Transparent)
-        .borderRadius(RADIUS_SM)
+        .borderRadius(RAD_XS)
         .border({ width: 1, color: COL_BORDER })
         .clip(true)
 
         // ── 操作（与原先行菜单一一对应，危险动作靠右红色）──
         Column() {
           this.procCardHead('操作')
-          Column({ space: 8 }) {
+          Column({ space: SP_S }) {
             Button('复制命令行')
               .width('100%')
               .height(34)
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .backgroundColor(T_BTN_SECONDARY)
               .fontColor(COL_FG)
               .onClick((): void => {
@@ -202,7 +202,7 @@ export struct ProcActionDialog {
             Button('查看监听端口')
               .width('100%')
               .height(34)
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .backgroundColor(T_BTN_SECONDARY)
               .fontColor(COL_FG)
               .onClick((): void => {
@@ -211,7 +211,7 @@ export struct ProcActionDialog {
             Button('降低优先级 (nice 10)')
               .width('100%')
               .height(34)
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .backgroundColor(T_BTN_SECONDARY)
               .fontColor(COL_FG)
               .onClick((): void => {
@@ -220,7 +220,7 @@ export struct ProcActionDialog {
             Button('终止进程 (SIGTERM)')
               .width('100%')
               .height(34)
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .backgroundColor(T_DANGER)
               .fontColor(Color.White)
               .onClick((): void => {
@@ -231,7 +231,7 @@ export struct ProcActionDialog {
             Button('强制终止 (SIGKILL)')
               .width('100%')
               .height(34)
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .backgroundColor(T_DANGER)
               .fontColor(Color.White)
               .onClick((): void => {
@@ -241,12 +241,12 @@ export struct ProcActionDialog {
               })
           }
           .width('100%')
-          .padding(12)
+          .padding(SP_M)
         }
         .width('100%')
-        .margin({ top: 10 })
+        .margin({ top: SP_M })
         .backgroundColor(Color.Transparent)
-        .borderRadius(RADIUS_SM)
+        .borderRadius(RAD_XS)
         .border({ width: 1, color: COL_BORDER })
         .clip(true)
 
@@ -255,7 +255,7 @@ export struct ProcActionDialog {
           Column() {
             Row() {
               Text(this.tab.execTitle.length > 0 ? this.tab.execTitle : '执行结果')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.tab.execOk ? T_SUCCESS : T_DANGER)
                 .layoutWeight(1)
@@ -272,29 +272,29 @@ export struct ProcActionDialog {
                 })
             }
             .width('100%')
-            .padding({ left: 12, right: 8, top: 6, bottom: 6 })
+            .padding({ left: SP_M, right: SP_S, top: SP_S, bottom: SP_S })
             .alignItems(VerticalAlign.Center)
             .backgroundColor(withAlpha(this.dialogPanel, this.dialogOpacity))
             .border({ width: { bottom: 1 }, color: COL_BORDER })
 
             Text(this.tab.execOut)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_SECONDARY)
               .copyOption(CopyOptions.LocalDevice)
               .width('100%')
-              .padding(12)
+              .padding(SP_M)
           }
           .width('100%')
-          .margin({ top: 10 })
+          .margin({ top: SP_M })
           .backgroundColor(Color.Transparent)
-          .borderRadius(RADIUS_SM)
+          .borderRadius(RAD_XS)
           .border({ width: 1, color: COL_BORDER })
           .clip(true)
         }
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
-      .padding(12)
+      .padding(SP_M)
     }
     .align(Alignment.Top)
     .width('100%')

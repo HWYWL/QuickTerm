@@ -2,8 +2,8 @@
 // 进度数据由父组件传入（普通属性，打开期间由事件驱动刷新），动作走回调；
 // 标题栏拖拽由 DialogShell 承担，组件内不再持有偏移状态。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_SUBTLE,
-  T_ACCENT, T_SUCCESS, T_DANGER, T_BTN_SECONDARY, FS_XS, FS_SM, RADIUS_SM,
-  T_BG_ELEVATED } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, T_DANGER, T_BTN_SECONDARY, FONT_XS, RAD_XS,
+  T_BG_ELEVATED, SP_M, SP_S, SP_XS, SP_L } from '../model/Theme';
 import { TransferItem } from '../model/Types';
 import { FormatUtil } from '../model/FormatUtil';
 import { TransferRow } from './TransferHistory';
@@ -80,20 +80,20 @@ export struct TransferManagerDialog {
   body() {
     // 当前任务（下载 / 上传互斥进行）
     if (this.downloading) {
-      Column({ space: 4 }) {
-        Row({ space: 6 }) {
+      Column({ space: SP_XS }) {
+        Row({ space: SP_S }) {
           Text('↓ ' + this.downloadName)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
           Text(this.transferSpeed.length > 0 ? this.transferSpeed : '--')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(T_ACCENT)
           Button(this.downloadPaused ? '继续' : '暂停')
             .height(24)
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
             .fontColor(COL_ACCENT)
             .border({ width: 1, color: COL_BORDER })
@@ -103,7 +103,7 @@ export struct TransferManagerDialog {
             })
           Button('取消')
             .height(24)
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
             .fontColor(COL_RED)
             .border({ width: 1, color: COL_BORDER })
@@ -123,28 +123,28 @@ export struct TransferManagerDialog {
           .height(12)
         Text(this.progressText(this.downloadDone, this.downloadTotal, this.downloadAcc,
           this.downloadDirDone, this.downloadDirTotal))
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
           .width('100%')
       }
       .width('100%')
-      .padding({ left: 12, right: 12, top: 10 })
+      .padding({ left: SP_M, right: SP_M, top: SP_M })
       .alignItems(HorizontalAlign.Start)
     } else if (this.uploading) {
-      Column({ space: 4 }) {
-        Row({ space: 6 }) {
+      Column({ space: SP_XS }) {
+        Row({ space: SP_S }) {
           Text('↑ ' + this.uploadName)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
           Text(this.transferSpeed.length > 0 ? this.transferSpeed : '--')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(T_ACCENT)
           Button(this.uploadPaused ? '继续' : '暂停')
             .height(24)
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
             .fontColor(COL_ACCENT)
             .border({ width: 1, color: COL_BORDER })
@@ -154,7 +154,7 @@ export struct TransferManagerDialog {
             })
           Button('取消')
             .height(24)
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
             .fontColor(COL_RED)
             .border({ width: 1, color: COL_BORDER })
@@ -173,28 +173,28 @@ export struct TransferManagerDialog {
           .width('100%')
           .height(12)
         Text(this.progressText(this.uploadDone, this.uploadTotal, this.uploadAcc, 0, 0))
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
           .width('100%')
       }
       .width('100%')
-      .padding({ left: 12, right: 12, top: 10 })
+      .padding({ left: SP_M, right: SP_M, top: SP_M })
       .alignItems(HorizontalAlign.Start)
     } else {
       Text('当前没有进行中的传输')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
         .width('100%')
         .textAlign(TextAlign.Center)
-        .padding({ top: 14, bottom: 8 })
+        .padding({ top: SP_L, bottom: SP_S })
     }
 
     // 传输记录（与文件模块 / 设置-下载一致）
     Text('传输记录')
-      .fontSize(FS_SM)
+      .fontSize(FONT_XS)
       .fontColor(COL_FG_DIM)
       .width('100%')
-      .padding({ left: 12, top: 10, bottom: 2 })
+      .padding({ left: SP_M, top: SP_M, bottom: 2 })
     List() {
       ForEach(this.transfers, (t: TransferItem): void => {
         ListItem() {

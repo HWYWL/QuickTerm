@@ -8,7 +8,7 @@ import { Session, envLabel, envColor } from '../model/Session';
 import { WelcomeRow } from '../model/Types';
 import { T_BG_ROOT, T_BG_PANEL, T_BG_ELEVATED, T_BG_HOVER, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DELETE_RED, T_SUCCESS, T_DANGER,
-  FS_XS, FS_SM, FS_MD, FS_LG, RADIUS_SM, RADIUS_MD, withAlpha } from '../model/Theme';
+  FONT_XS, FONT_S, FONT_M, RAD_XS, RAD_S, withAlpha, SP_XS, SP_XL, SP_M, SP_S } from '../model/Theme';
 import { hitRegion } from './Pressable';
 
 const ROW_H: number = 36;
@@ -191,18 +191,18 @@ export struct WelcomeView {
   MenuItemRow(label: string, glyph: Resource, color: string, action: () => void) {
     Row() {
       SymbolGlyph(glyph)
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor([color === T_DELETE_RED ? T_DELETE_RED : T_TEXT_SECONDARY])
         .width(22)
       Text(label)
-        .fontSize(FS_MD)
+        .fontSize(FONT_S)
         .fontColor(color)
         .layoutWeight(1)
     }
     .width('100%')
     .height(36)
-    .padding({ left: 10, right: 10 })
-    .borderRadius(RADIUS_SM)
+    .padding({ left: SP_M, right: SP_M })
+    .borderRadius(RAD_XS)
     // 菜单项按压态：整行底色高亮。这里用 stateStyles 而非 clickEffect ——
     // 36vp 高、整行宽的元素做整体缩放会明显抖动，高亮才符合系统的列表/菜单语义。
     .stateStyles({
@@ -247,28 +247,28 @@ export struct WelcomeView {
           // "移动到" + 分组列表
           Row() {
             SymbolGlyph($r('sys.symbol.folder'))
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor([T_TEXT_SECONDARY])
               .width(22)
             Text('移动到')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_MUTED)
               .layoutWeight(1)
           }
           .width('100%')
           .height(24)
-          .padding({ left: 10 })
+          .padding({ left: SP_M })
           Scroll() {
             Column() {
               ForEach(this.moveTargets(this.ctxSession ? this.ctxSession.group : ''),
                 (g: string) => {
                   Row() {
                     SymbolGlyph($r('sys.symbol.folder'))
-                      .fontSize(FS_SM)
+                      .fontSize(FONT_XS)
                       .fontColor([T_TEXT_SECONDARY])
                       .width(22)
                     Text(this.groupLabel(g))
-                      .fontSize(FS_MD)
+                      .fontSize(FONT_S)
                       .fontColor(T_TEXT_PRIMARY)
                       .layoutWeight(1)
                       .maxLines(1)
@@ -276,8 +276,8 @@ export struct WelcomeView {
                   }
                   .width('100%')
                   .height(36)
-                  .padding({ left: 10, right: 10 })
-                  .borderRadius(RADIUS_SM)
+                  .padding({ left: SP_M, right: SP_M })
+                  .borderRadius(RAD_XS)
                   .onClick(() => {
                     if (this.ctxSession) {
                       this.onMoveSession(this.ctxSession, g);
@@ -305,10 +305,10 @@ export struct WelcomeView {
         }
       }
       .width(220)
-      .padding(6)
+      .padding(SP_S)
       .backgroundColor(withAlpha(this.dialogPanel, this.dialogOpacity))
       .backdropBlur(24)
-      .borderRadius(RADIUS_SM)
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: T_BORDER_STRONG })
       // 跟随鼠标位置弹出（右键）；长按打开时为居中位置
       .position({ x: this.ctxMenuX, y: this.ctxMenuY })
@@ -346,14 +346,14 @@ export struct WelcomeView {
   // 导入/导出连接：新建会话按钮下方的并排次级按钮（两种布局模式共用）
   @Builder
   importExportButtons(topMargin: number) {
-    Row({ space: 8 }) {
+    Row({ space: SP_S }) {
       Button() {
-        Row({ space: 4 }) {
+        Row({ space: SP_XS }) {
           SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
             .fontSize(13)
             .fontColor([T_TEXT_SECONDARY])
           Text('导入连接')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_SECONDARY)
         }
         .alignItems(VerticalAlign.Center)
@@ -361,18 +361,18 @@ export struct WelcomeView {
       .layoutWeight(1)
       .height(30)
       .backgroundColor(T_BG_ELEVATED)
-      .borderRadius(RADIUS_SM)
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: T_BORDER_STRONG })
       .onClick((): void => {
         this.onImportSessions();
       })
       Button() {
-        Row({ space: 4 }) {
+        Row({ space: SP_XS }) {
           SymbolGlyph($r('sys.symbol.upload'))
             .fontSize(13)
             .fontColor([T_TEXT_SECONDARY])
           Text('导出连接')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_SECONDARY)
         }
         .alignItems(VerticalAlign.Center)
@@ -380,7 +380,7 @@ export struct WelcomeView {
       .layoutWeight(1)
       .height(30)
       .backgroundColor(T_BG_ELEVATED)
-      .borderRadius(RADIUS_SM)
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: T_BORDER_STRONG })
       .onClick((): void => {
         this.onExportSessions();
@@ -401,13 +401,13 @@ export struct WelcomeView {
               .fontWeight(FontWeight.Bold)
               .fontColor(T_TEXT_PRIMARY)
             Text('轻量级 Rust 内核 · HarmonyOS 原生终端')
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(T_TEXT_SECONDARY)
-              .margin({ top: 4 })
+              .margin({ top: SP_XS })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
-          .padding({ left: 24, right: 24, top: 24 })
+          .padding({ left: SP_XL, right: SP_XL, top: SP_XL })
         }
 
         // 快速连接卡片
@@ -415,7 +415,7 @@ export struct WelcomeView {
           Row() {
             if (this.compact) {
               Text('快速连接')
-                .fontSize(FS_LG)
+                .fontSize(FONT_M)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(T_TEXT_PRIMARY)
                 .layoutWeight(1)
@@ -425,7 +425,7 @@ export struct WelcomeView {
                 .fontColor([T_TEXT_SECONDARY])
                 .width(24)
                 .height(24)
-                .borderRadius(RADIUS_SM)
+                .borderRadius(RAD_XS)
                 .responseRegion(hitRegion(24, 4, 4))
                 .clickEffect({ level: ClickEffectLevel.LIGHT })
                 .onClick((): void => {
@@ -433,13 +433,13 @@ export struct WelcomeView {
                 })
             } else {
               Text('快速连接')
-                .fontSize(FS_LG)
+                .fontSize(FONT_M)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(T_TEXT_PRIMARY)
                 .layoutWeight(1)
               Button('+ 新建会话')
                 .height(32)
-                .fontSize(FS_MD)
+                .fontSize(FONT_S)
                 .backgroundColor(T_ACCENT)
                 .fontColor(Color.White)
                 .onClick((): void => {
@@ -459,10 +459,10 @@ export struct WelcomeView {
             Button('+ 新建会话')
               .width('100%')
               .height(32)
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .backgroundColor(T_ACCENT)
               .fontColor(Color.White)
-              .margin({ top: 12 })
+              .margin({ top: SP_M })
               .onClick((): void => {
                 this.onNewSession();
               })
@@ -473,24 +473,24 @@ export struct WelcomeView {
           if (this.sessions.length === 0 && this.extraGroups.length === 0) {
             Column() {
               Text('暂无会话')
-                .fontSize(FS_MD)
+                .fontSize(FONT_S)
                 .fontColor(T_TEXT_SECONDARY)
                 .textAlign(TextAlign.Center)
                 .width('100%')
               Text('使用上方「+ 新建会话」添加第一台服务器')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(T_TEXT_MUTED)
                 .textAlign(TextAlign.Center)
                 .width('100%')
-                .margin({ top: 6 })
+                .margin({ top: SP_S })
             }
             .layoutWeight(1)
             .width('100%')
             .justifyContent(FlexAlign.Center)
             .backgroundColor(T_BG_ROOT)
-            .borderRadius(RADIUS_SM)
+            .borderRadius(RAD_XS)
             .border({ width: 1, color: T_BORDER_SUBTLE })
-            .margin({ top: 12 })
+            .margin({ top: SP_M })
           } else {
             // 会话列表
             Scroll() {
@@ -506,7 +506,7 @@ export struct WelcomeView {
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
-              .padding({ top: 2, bottom: 8 })
+              .padding({ top: 2, bottom: SP_S })
             }
             .layoutWeight(1)
             .width('100%')
@@ -520,7 +520,7 @@ export struct WelcomeView {
         .width('100%')
         .padding(this.compact ? 12 : 16)
         .backgroundColor(Color.Transparent) // 快速连接卡片：壁纸模式下透出蒙层
-        .borderRadius(RADIUS_MD)
+        .borderRadius(RAD_S)
         .border({ width: 1, color: T_BORDER_SUBTLE })
         .margin(this.compact
           ? { left: 2, right: 2, top: 2, bottom: 2 }
@@ -549,24 +549,24 @@ export struct WelcomeView {
     Row() {
       SymbolGlyph(this.collapsedGroups.includes(row.group) && !row.emptyFolder
         ? $r('sys.symbol.chevron_right') : $r('sys.symbol.chevron_down'))
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor([T_TEXT_MUTED])
         .width(16)
       SymbolGlyph($r('sys.symbol.folder'))
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(['#e2c08d'])
       Text(this.groupLabel(row.group))
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontWeight(FontWeight.Bold)
         .fontColor(T_TEXT_MUTED)
         .layoutWeight(1)
-        .margin({ left: 4 })
+        .margin({ left: SP_XS })
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .width('100%')
     .height(26)
-    .padding({ left: 4, right: 4, top: 6 })
+    .padding({ left: SP_XS, right: SP_XS, top: SP_S })
     .stateStyles({
       pressed: {
         .backgroundColor(T_BG_HOVER)
@@ -623,7 +623,7 @@ export struct WelcomeView {
         Column() {
           Row() {
             Text(row.session ? row.session.displayName() : '')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_PRIMARY)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -636,7 +636,7 @@ export struct WelcomeView {
                 .backgroundColor(envColor(row.session.envTag))
                 .borderRadius(3)
                 .padding({ left: 3, right: 3, top: 1, bottom: 1 })
-                .margin({ left: 4 })
+                .margin({ left: SP_XS })
             }
           }
           .width('100%')
@@ -644,32 +644,32 @@ export struct WelcomeView {
           Text(row.session
             ? (row.session.user !== '' ? row.session.user + '@' : '') + row.session.displayHost()
             : '')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_MUTED)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
-        .margin({ left: 8 })
+        .margin({ left: SP_S })
       } else {
         Text(row.session ? row.session.displayName() : '')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontColor(T_TEXT_PRIMARY)
           .layoutWeight(3)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ left: 12 })
+          .margin({ left: SP_M })
 
         Text(row.session ? row.session.displayHost() : '')
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .layoutWeight(3)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
 
         Text(row.session ? row.session.user : '')
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .layoutWeight(2)
           .maxLines(1)
@@ -678,9 +678,9 @@ export struct WelcomeView {
     }
     .width('100%')
     .height(this.compact ? 44 : ROW_H)
-    .padding({ left: 10, right: 10 })
+    .padding({ left: SP_M, right: SP_M })
     .margin({ top: 2 })
-    .borderRadius(RADIUS_SM)
+    .borderRadius(RAD_XS)
     .backgroundColor(this.dragId !== '' && row.session && this.dragId === row.session.id
       ? T_BG_ELEVATED : Color.Transparent)
     // 会话行是全应用点击最频繁的元素。用底色高亮而非缩放：该行高度 44vp、宽度整栏，

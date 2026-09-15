@@ -2,7 +2,7 @@
 // 服务器多选逻辑操作 @Link selected，分组展示用只读 @Prop servers；执行走回调。
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
   T_BORDER_SUBTLE, T_BORDER_STRONG, T_BG_ELEVATED, T_SUCCESS, T_DANGER,
-  FS_XS, FS_SM, FS_MD, RADIUS_SM, SP_L, SP_M } from '../model/Theme';
+  FONT_XS, FONT_S, RAD_XS, SP_L, SP_M, SP_XS, SP_S } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 
 const COL_FG: string = T_TEXT_PRIMARY;
@@ -129,47 +129,47 @@ export struct BatchExecDialog {
           // 服务器多选列表（按分组）
           Row() {
             Text('选择服务器')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_SECONDARY)
               .layoutWeight(1)
             Text(this.allOnlineSelected() ? '全不选' : '全选')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(COL_ACCENT)
               .onClick((): void => {
                 this.batchSelectAll(!this.allOnlineSelected());
               })
             }
           .width('100%')
-          .padding({ left: 12, right: 12, top: 6 })
+          .padding({ left: SP_M, right: SP_M, top: SP_S })
           .alignItems(VerticalAlign.Center)
 
           Scroll() {
-            Column({ space: 8 }) {
+            Column({ space: SP_S }) {
               ForEach(this.groups(), (g: string): void => {
-                Column({ space: 4 }) {
-                  Row({ space: 6 }) {
+                Column({ space: SP_XS }) {
+                  Row({ space: SP_S }) {
                     Text(g)
-                      .fontSize(FS_SM)
+                      .fontSize(FONT_XS)
                       .fontColor(T_TEXT_SECONDARY)
                       .layoutWeight(1)
                     Text(this.groupBatchAllSelected(g) ? '取消全组' : '全组选择')
-                      .fontSize(FS_XS)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_ACCENT)
                       .onClick((): void => {
                         this.toggleGroupBatchSel(g);
                       })
                   }
                   .width('100%')
-                  .padding({ left: 4, right: 4 })
+                  .padding({ left: SP_XS, right: SP_XS })
                   .alignItems(VerticalAlign.Center)
 
                   ForEach(this.serversOf(g), (s: BatchServerItem): void => {
-                    Row({ space: 8 }) {
+                    Row({ space: SP_S }) {
                       Text(this.selected.includes(s.id) ? '☑' : '☐')
                         .fontSize(15)
                         .fontColor(this.selected.includes(s.id) ? COL_ACCENT : COL_FG_DIM)
                       Text(s.name)
-                        .fontSize(FS_SM)
+                        .fontSize(FONT_XS)
                         .fontColor(s.online === 0 ? T_DANGER : COL_FG)
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -179,7 +179,7 @@ export struct BatchExecDialog {
                     }
                     .width('100%')
                     .height(36)
-                    .padding({ left: 12, right: 12 })
+                    .padding({ left: SP_M, right: SP_M })
                     .onClick((): void => {
                       this.toggleBatchSel(s.id);
                     })
@@ -189,7 +189,7 @@ export struct BatchExecDialog {
               }, (g: string): string => g)
             }
             .width('100%')
-            .padding({ left: 8, right: 8, bottom: 4 })
+            .padding({ left: SP_S, right: SP_S, bottom: SP_XS })
           }
           .width('100%')
           .height(240)
@@ -198,8 +198,8 @@ export struct BatchExecDialog {
 
           TextInput({ text: this.cmd, placeholder: '输入命令，将对所有选中服务器执行' })
             .height(38)
-            .margin({ left: 12, right: 12, top: 8 })
-            .borderRadius(RADIUS_SM)
+            .margin({ left: SP_M, right: SP_M, top: SP_S })
+            .borderRadius(RAD_XS)
             .backgroundColor('#33FFFFFF')
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
@@ -209,8 +209,8 @@ export struct BatchExecDialog {
           Button('执 行')
             .width('calc(100% - 24px)')
             .height(36)
-            .margin({ top: 10, left: 12, right: 12 })
-            .fontSize(FS_MD)
+            .margin({ top: SP_M, left: SP_M, right: SP_M })
+            .fontSize(FONT_S)
             .backgroundColor(COL_ACCENT)
             .fontColor(Color.White)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
@@ -220,14 +220,14 @@ export struct BatchExecDialog {
         } else {
           // 执行中：结果列表
           Text(`正在对 ${this.results.length} 台服务器执行…`)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_SECONDARY)
             .width('100%')
-            .padding({ left: 12, top: 8 })
+            .padding({ left: SP_M, top: SP_S })
           List() {
             ForEach(this.results, (r: BatchResult): void => {
               ListItem() {
-                Row({ space: 8 }) {
+                Row({ space: SP_S }) {
                   if (r.state === 'connecting') {
                     LoadingProgress().width(16).height(16).color(COL_ACCENT)
                   } else if (r.state === 'ok') {
@@ -236,18 +236,18 @@ export struct BatchExecDialog {
                     Text('✕').fontSize(15).fontColor(T_DANGER)
                     }
                   Text(r.name)
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG)
                     .layoutWeight(1)
                     .maxLines(1)
                   Text(r.state === 'ok' ? '已发送' :
                     (r.state === 'fail' ? '失败' : '连接中'))
-                    .fontSize(FS_XS)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                   }
                 .width('100%')
                 .height(36)
-                .padding({ left: 12, right: 12 })
+                .padding({ left: SP_M, right: SP_M })
                 .alignItems(VerticalAlign.Center)
                 }
             }, (r: BatchResult): string => r.tabId)
@@ -257,16 +257,16 @@ export struct BatchExecDialog {
           .scrollBar(BarState.Auto)
 
           Text('命令已在各标签页执行，可切换标签查看完整输出')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
             .width('100%')
             .textAlign(TextAlign.Center)
-            .padding(8)
+            .padding(SP_S)
           Button('完 成')
             .width('calc(100% - 24px)')
             .height(34)
-            .margin({ left: 12, right: 12, bottom: 10 })
-            .fontSize(FS_SM)
+            .margin({ left: SP_M, right: SP_M, bottom: SP_M })
+            .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
             .fontColor(COL_FG)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })

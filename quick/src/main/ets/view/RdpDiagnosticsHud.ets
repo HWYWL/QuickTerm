@@ -5,7 +5,7 @@
 // 展开内容放在可滚动区域内，窄屏也能看全。
 // 面板只占自身矩形，不做全屏拦截，避免吞掉远端鼠标 / 触摸输入。
 
-import { T_ACCENT, T_DANGER, T_BORDER_STRONG } from '../model/Theme';
+import { T_ACCENT, T_DANGER, T_BORDER_STRONG, SP_S, SP_XS } from '../model/Theme';
 
 // 与 libquick.d.ts 的 RdpRenderStats 字段一一对应（结构兼容，可直接赋值）。
 export interface RdpRenderStats {
@@ -232,7 +232,7 @@ export struct RdpDiagnosticsHud {
   @Builder
   private metric(metric: RdpDiagnosticMetric) {
     Column() {
-      Row({ space: 6 }) {
+      Row({ space: SP_S }) {
         // 标签与数值同处一行时，标签必须允许收缩并省略，否则长标签会直接压到数值上
         Text(metric.label).fontSize(10).fontColor(LABEL_COLOR)
           .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -375,8 +375,8 @@ export struct RdpDiagnosticsHud {
         Text(this.stats.graphicsMode.toUpperCase()).fontSize(9).fontColor(T_ACCENT)
           .fontWeight(FontWeight.Bold)
         SymbolGlyph(this.expanded ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
-          .fontSize(12).fontColor(['rgba(255,255,255,0.72)']).margin({ left: 8 })
-      }.width('100%').height(HEADER_H - 4).margin({ bottom: 4 })
+          .fontSize(12).fontColor(['rgba(255,255,255,0.72)']).margin({ left: SP_S })
+      }.width('100%').height(HEADER_H - 4).margin({ bottom: SP_XS })
         .onClick((): void => {
           const next: boolean = !this.expanded && this.canExpand();
           this.expanded = next;

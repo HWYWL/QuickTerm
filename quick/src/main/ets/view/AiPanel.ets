@@ -6,7 +6,7 @@
 import { common } from '@kit.AbilityKit';
 import { T_BG_ELEVATED, T_BG_PANEL, T_BG_ACTIVE, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_SUCCESS, T_DANGER,
-  FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD } from '../model/Theme';
+  FONT_XS, FONT_S, RAD_XS, RAD_S, SP_XS, SP_M, SP_S, SP_L, SP_XL } from '../model/Theme';
 import {
   AiCustomAction, AiHistoryEntry, AiModelItem, AiProviderProfile, AiSettings,
   aiModelIdFor, defaultAiActions, findAiModel, findAiProfile,
@@ -310,11 +310,11 @@ export struct AiPanel {
   sectionTitle(title: string, desc: string) {
     Column() {
       Text(title)
-        .fontSize(FS_MD)
+        .fontSize(FONT_S)
         .fontColor(COL_FG)
       if (desc.length > 0) {
         Text(desc)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
           .margin({ top: 3 })
       }
@@ -325,15 +325,15 @@ export struct AiPanel {
 
   @Builder
   textField(label: string, value: string, placeholder: string, isPwd: boolean, onChange: (v: string) => void) {
-    Column({ space: 4 }) {
+    Column({ space: SP_XS }) {
       Text(label)
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
       TextInput({ text: value, placeholder: placeholder })
         .type(isPwd ? InputType.Password : InputType.Normal)
         .height(32)
-        .fontSize(FS_SM)
-        .borderRadius(RADIUS_SM)
+        .fontSize(FONT_XS)
+        .borderRadius(RAD_XS)
         .backgroundColor(T_BG_ELEVATED)
         .fontColor(COL_FG)
         .placeholderColor(COL_FG_DIM)
@@ -348,11 +348,11 @@ export struct AiPanel {
     Row() {
       Column({ space: 2 }) {
         Text(label)
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG)
         if (desc.length > 0) {
           Text(desc)
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
         }
       }
@@ -369,11 +369,11 @@ export struct AiPanel {
   @Builder
   actionButton(label: string, usable: boolean, onTap: () => void) {
     Text(label)
-      .fontSize(FS_SM)
+      .fontSize(FONT_XS)
       .fontColor(usable ? Color.White : T_TEXT_MUTED)
       .height(30)
-      .padding({ left: 14, right: 14 })
-      .borderRadius(RADIUS_SM)
+      .padding({ left: SP_L, right: SP_L })
+      .borderRadius(RAD_XS)
       .backgroundColor(usable ? COL_ACCENT : T_BG_ELEVATED)
       .onClick((): void => {
         if (usable) {
@@ -386,32 +386,32 @@ export struct AiPanel {
 
   @Builder
   providerSection() {
-    Column({ space: 12 }) {
+    Column({ space: SP_M }) {
       this.sectionTitle('服务商', '下拉选择要编辑与使用的服务商；支持任意 OpenAI 兼容接口（/chat/completions）。')
       if (this.profiles.length === 0) {
         Text('暂无服务商，点下方「新增服务商」创建一个。')
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
       } else {
         // 服务商选择：自绘下拉。系统 Select 的弹层在组件刷新时会被收起（表现为「点开就
         // 消失」），配色也由系统决定；这里改成内嵌列表，展开态存在本组件内，样式完全可控。
-        Row({ space: 10 }) {
+        Row({ space: SP_M }) {
           Column() {
-            Row({ space: 6 }) {
+            Row({ space: SP_S }) {
               Text(this.activeProfileName())
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG)
                 .layoutWeight(1)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(this.profilePickerOpen ? '▲' : '▼')
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
             }
             .width('100%')
             .height(32)
-            .padding({ left: 10, right: 10 })
-            .borderRadius(RADIUS_SM)
+            .padding({ left: SP_M, right: SP_M })
+            .borderRadius(RAD_XS)
             .backgroundColor(T_BG_ELEVATED)
             .border({ width: 1, color: this.profilePickerOpen ? COL_ACCENT : COL_BORDER_STRONG })
             .alignItems(VerticalAlign.Center)
@@ -423,23 +423,23 @@ export struct AiPanel {
               Scroll() {
                 Column() {
                   ForEach(this.profiles, (p: AiProviderProfile) => {
-                    Row({ space: 8 }) {
+                    Row({ space: SP_S }) {
                       Text(p.name.length > 0 ? p.name : p.id)
-                        .fontSize(FS_SM)
+                        .fontSize(FONT_XS)
                         .fontColor(p.id === this.activeProfileId ? COL_ACCENT : COL_FG)
                         .layoutWeight(1)
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
                       if (p.id === this.activeProfileId) {
                         Text('使用中')
-                          .fontSize(FS_XS)
+                          .fontSize(FONT_XS)
                           .fontColor(COL_ACCENT)
                       }
                     }
                     .width('100%')
                     .height(34)
-                    .padding({ left: 10, right: 10 })
-                    .borderRadius(RADIUS_SM)
+                    .padding({ left: SP_M, right: SP_M })
+                    .borderRadius(RAD_XS)
                     .backgroundColor(p.id === this.activeProfileId ? T_BG_ACTIVE : Color.Transparent)
                     .alignItems(VerticalAlign.Center)
                     .onClick((): void => {
@@ -453,9 +453,9 @@ export struct AiPanel {
               .width('100%')
               .constraintSize({ maxHeight: 200 })
               .scrollBar(BarState.Auto)
-              .margin({ top: 6 })
-              .padding(4)
-              .borderRadius(RADIUS_MD)
+              .margin({ top: SP_S })
+              .padding(SP_XS)
+              .borderRadius(RAD_S)
               .backgroundColor(T_BG_PANEL)
               .border({ width: 1, color: COL_BORDER_STRONG })
               .clip(true)
@@ -473,13 +473,13 @@ export struct AiPanel {
 
         // 只渲染当前选中服务商的编辑项
         ForEach(this.activeProfiles(), (p: AiProviderProfile) => {
-          Column({ space: 8 }) {
-            Row({ space: 10 }) {
+          Column({ space: SP_S }) {
+            Row({ space: SP_M }) {
               Text(p.name.length > 0 ? p.name : p.id)
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG)
                 .layoutWeight(1)
-              Text('启用').fontSize(FS_XS)
+              Text('启用').fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
               Toggle({ type: ToggleType.Switch, isOn: p.enabled })
                 .selectedColor(COL_ACCENT)
@@ -501,14 +501,14 @@ export struct AiPanel {
                 p.apiKey = v;
                 this.sync();
               })
-            Row({ space: 14 }) {
-              Text('删除该服务商').fontSize(FS_XS)
+            Row({ space: SP_L }) {
+              Text('删除该服务商').fontSize(FONT_XS)
                 .fontColor(COL_RED)
                 .onClick((): void => {
                   this.removeProfile(p.id);
                 })
               Text('该服务商下共 ' + this.modelsOf(p.id).length + ' 个模型')
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
                 .layoutWeight(1)
                 .maxLines(1)
@@ -518,8 +518,8 @@ export struct AiPanel {
             .alignItems(VerticalAlign.Center)
           }
           .width('100%')
-          .padding(12)
-          .borderRadius(RADIUS_MD)
+          .padding(SP_M)
+          .borderRadius(RAD_S)
           .border({ width: 1, color: COL_BORDER_STRONG })
           .backgroundColor(T_BG_ELEVATED)
           .alignItems(HorizontalAlign.Start)
@@ -528,13 +528,13 @@ export struct AiPanel {
 
       // 新增服务商：默认收起，避免输入行长期占位
       if (this.addingProfile) {
-        Row({ space: 10 }) {
+        Row({ space: SP_M }) {
           // $$ 双向绑定：由组件自身维护文本，避免逐字符回写 @State 触发面板重建导致输入被
           // 打断（中文拼音组合输入时表现为失焦）。
           TextInput({ text: $$this.newProfileName, placeholder: '服务商名称，如 DeepSeek' })
             .height(32)
-            .fontSize(FS_SM)
-            .borderRadius(RADIUS_SM)
+            .fontSize(FONT_XS)
+            .borderRadius(RAD_XS)
             .backgroundColor(T_BG_ELEVATED)
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
@@ -543,7 +543,7 @@ export struct AiPanel {
             this.addProfile();
             this.addingProfile = false;
           })
-          Text('取消').fontSize(FS_XS)
+          Text('取消').fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
             .onClick((): void => {
               this.newProfileName = '';
@@ -564,12 +564,12 @@ export struct AiPanel {
 
   @Builder
   modelSection() {
-    Column({ space: 10 }) {
+    Column({ space: SP_M }) {
       this.sectionTitle('模型', '为当前服务商维护可用模型，点选即可切换终端默认模型。')
       ForEach(this.modelsOf(this.activeProfileId), (m: AiModelItem) => {
-        Row({ space: 10 }) {
+        Row({ space: SP_M }) {
           Text(m.name)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(this.defaultModelId === m.id ? COL_FG : COL_FG_SECONDARY)
             .layoutWeight(1)
             .maxLines(1)
@@ -579,10 +579,10 @@ export struct AiPanel {
             })
           if (this.defaultModelId === m.id) {
             Text('使用中')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_ACCENT)
           }
-          Text('删除').fontSize(FS_XS)
+          Text('删除').fontSize(FONT_XS)
             .fontColor(COL_RED)
             .onClick((): void => {
               this.removeModel(m.id);
@@ -590,16 +590,16 @@ export struct AiPanel {
         }
         .width('100%')
         .height(34)
-        .padding({ left: 10, right: 10 })
-        .borderRadius(RADIUS_SM)
+        .padding({ left: SP_M, right: SP_M })
+        .borderRadius(RAD_XS)
         .backgroundColor(this.defaultModelId === m.id ? T_BG_ACTIVE : T_BG_ELEVATED)
         .alignItems(VerticalAlign.Center)
       }, (m: AiModelItem): string => m.id)
-      Row({ space: 10 }) {
+      Row({ space: SP_M }) {
         TextInput({ text: $$this.newModelName, placeholder: '模型名，如 deepseek-v4-flash' })
           .height(32)
-          .fontSize(FS_SM)
-          .borderRadius(RADIUS_SM)
+          .fontSize(FONT_XS)
+          .borderRadius(RAD_XS)
           .backgroundColor(T_BG_ELEVATED)
           .fontColor(COL_FG)
           .placeholderColor(COL_FG_DIM)
@@ -617,13 +617,13 @@ export struct AiPanel {
 
   @Builder
   actionSection() {
-    Column({ space: 12 }) {
+    Column({ space: SP_M }) {
       Row() {
         Text('终端动作')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontColor(COL_FG)
           .layoutWeight(1)
-        Text('恢复默认').fontSize(FS_XS)
+        Text('恢复默认').fontSize(FONT_XS)
           .fontColor(COL_ACCENT)
           .onClick((): void => {
             this.resetActions();
@@ -632,15 +632,15 @@ export struct AiPanel {
       .width('100%')
       .alignItems(VerticalAlign.Center)
       Text('这些动作会出现在终端右键菜单中（需先选中文本）。菜单里的「AI 问答」不依赖选区，可直接提问并多轮追问。')
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
       ForEach(this.actions, (a: AiCustomAction) => {
-        Column({ space: 6 }) {
-          Row({ space: 10 }) {
+        Column({ space: SP_S }) {
+          Row({ space: SP_M }) {
             TextInput({ text: a.name, placeholder: '动作名称' })
               .height(30)
-              .fontSize(FS_SM)
-              .borderRadius(RADIUS_SM)
+              .fontSize(FONT_XS)
+              .borderRadius(RAD_XS)
               .backgroundColor(T_BG_ELEVATED)
               .fontColor(COL_FG)
               .placeholderColor(COL_FG_DIM)
@@ -657,12 +657,12 @@ export struct AiPanel {
                 this.sync();
               })
             Text(this.actionEditId === a.id ? '收起' : '编辑')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(this.actionEditId === a.id ? COL_FG_DIM : COL_ACCENT)
               .onClick((): void => {
                 this.actionEditId = this.actionEditId === a.id ? '' : a.id;
               })
-            Text('删除').fontSize(FS_XS)
+            Text('删除').fontSize(FONT_XS)
               .fontColor(COL_RED)
               .onClick((): void => {
                 this.removeAction(a.id);
@@ -674,7 +674,7 @@ export struct AiPanel {
           TextArea({ text: a.prompt, placeholder: '发送给模型的提示词' })
             .width('100%')
             .height(56)
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .backgroundColor(T_BG_ELEVATED)
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
@@ -685,17 +685,17 @@ export struct AiPanel {
             })
         }
         .width('100%')
-        .padding(10)
-        .borderRadius(RADIUS_SM)
+        .padding(SP_M)
+        .borderRadius(RAD_XS)
         .border({ width: 1, color: COL_BORDER })
         .backgroundColor(T_BG_ELEVATED)
         .alignItems(HorizontalAlign.Start)
       }, (a: AiCustomAction): string => a.id)
-      Row({ space: 10 }) {
+      Row({ space: SP_M }) {
         TextInput({ text: $$this.newActionName, placeholder: '新增动作名称' })
           .height(32)
-          .fontSize(FS_SM)
-          .borderRadius(RADIUS_SM)
+          .fontSize(FONT_XS)
+          .borderRadius(RAD_XS)
           .backgroundColor(T_BG_ELEVATED)
           .fontColor(COL_FG)
           .placeholderColor(COL_FG_DIM)
@@ -713,16 +713,16 @@ export struct AiPanel {
 
   @Builder
   paramSection() {
-    Column({ space: 10 }) {
+    Column({ space: SP_M }) {
       this.sectionTitle('请求参数', '控制随选中内容发送的上下文规模与超时。')
-      Row({ space: 10 }) {
-        Column({ space: 4 }) {
-          Text('上下文行数上限').fontSize(FS_XS).fontColor(COL_FG_DIM)
+      Row({ space: SP_M }) {
+        Column({ space: SP_XS }) {
+          Text('上下文行数上限').fontSize(FONT_XS).fontColor(COL_FG_DIM)
           TextInput({ text: $$this.ctxLinesText })
             .type(InputType.Number)
             .height(32)
-            .fontSize(FS_SM)
-            .borderRadius(RADIUS_SM)
+            .fontSize(FONT_XS)
+            .borderRadius(RAD_XS)
             .backgroundColor(T_BG_ELEVATED)
             .fontColor(COL_FG)
             .onChange((v: string): void => {
@@ -735,13 +735,13 @@ export struct AiPanel {
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
-        Column({ space: 4 }) {
-          Text('超时（秒）').fontSize(FS_XS).fontColor(COL_FG_DIM)
+        Column({ space: SP_XS }) {
+          Text('超时（秒）').fontSize(FONT_XS).fontColor(COL_FG_DIM)
           TextInput({ text: $$this.timeoutText })
             .type(InputType.Number)
             .height(32)
-            .fontSize(FS_SM)
-            .borderRadius(RADIUS_SM)
+            .fontSize(FONT_XS)
+            .borderRadius(RAD_XS)
             .backgroundColor(T_BG_ELEVATED)
             .fontColor(COL_FG)
             .onChange((v: string): void => {
@@ -756,12 +756,12 @@ export struct AiPanel {
         .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
-      Column({ space: 4 }) {
-        Text('系统提示词').fontSize(FS_XS).fontColor(COL_FG_DIM)
+      Column({ space: SP_XS }) {
+        Text('系统提示词').fontSize(FONT_XS).fontColor(COL_FG_DIM)
         TextArea({ text: $$this.systemPrompt, placeholder: '设定模型的身份与回答风格' })
           .width('100%')
           .height(64)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .backgroundColor(T_BG_ELEVATED)
           .fontColor(COL_FG)
           .placeholderColor(COL_FG_DIM)
@@ -779,22 +779,22 @@ export struct AiPanel {
 
   @Builder
   historySection() {
-    Column({ space: 10 }) {
+    Column({ space: SP_M }) {
       Row() {
         Text('最近问答')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontColor(COL_FG)
           .layoutWeight(1)
         if (this.history.length > 0) {
           Text(this.historyExpanded ? '收起' : '展开（' + this.history.length + '）')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(COL_ACCENT)
             .onClick((): void => {
               this.historyExpanded = !this.historyExpanded;
             })
-          Text('清空').fontSize(FS_XS)
+          Text('清空').fontSize(FONT_XS)
             .fontColor(COL_RED)
-            .margin({ left: 14 })
+            .margin({ left: SP_L })
             .onClick((): void => {
               const ctx = this.ctx();
               if (ctx !== null) {
@@ -807,40 +807,40 @@ export struct AiPanel {
       .width('100%')
       .alignItems(VerticalAlign.Center)
       if (this.history.length === 0) {
-        Text('暂无记录').fontSize(FS_XS).fontColor(COL_FG_DIM)
+        Text('暂无记录').fontSize(FONT_XS).fontColor(COL_FG_DIM)
       } else {
         // 默认只显示最近 3 条，需要时展开
         ForEach(this.historyExpanded ? this.history : this.history.slice(0, 3),
           (h: AiHistoryEntry) => {
           Column({ space: 3 }) {
-            Row({ space: 8 }) {
+            Row({ space: SP_S }) {
               Column()
                 .width(3)
                 .height(12)
                 .borderRadius(2)
                 .backgroundColor(h.ok ? COL_GREEN : COL_RED)
               Text(h.actionName)
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG)
                 .layoutWeight(1)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(fmtTime(h.timestampMs))
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
             }
             .width('100%')
             .alignItems(VerticalAlign.Center)
             Text(h.question)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_SECONDARY)
               .width('100%')
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
           .width('100%')
-          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-          .borderRadius(RADIUS_SM)
+          .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_S })
+          .borderRadius(RAD_XS)
           .backgroundColor(T_BG_ELEVATED)
           .border({ width: 1, color: COL_BORDER })
           .alignItems(HorizontalAlign.Start)
@@ -855,34 +855,34 @@ export struct AiPanel {
     Column() {
       // 反馈条固定在面板顶部：点「测试连接」等操作后结果立刻可见，不会被内容滚走
       if (this.message.length > 0) {
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           Column()
             .width(3)
             .height(14)
             .borderRadius(2)
             .backgroundColor(this.messageOk ? COL_GREEN : COL_RED)
           Text(this.message)
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG)
             .layoutWeight(1)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text('关闭')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_SECONDARY)
             .onClick((): void => {
               this.message = '';
             })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 9, bottom: 9 })
+        .padding({ left: SP_L, right: SP_L, top: 9, bottom: 9 })
         .backgroundColor(T_BG_PANEL)
         .borderWidth({ bottom: 1 })
         .borderColor(COL_BORDER_STRONG)
         .alignItems(VerticalAlign.Center)
       }
       Scroll() {
-        Column({ space: 16 }) {
+        Column({ space: SP_L }) {
           this.sectionTitle('AI 助手',
             '终端右键菜单 →「AI 问答」可直接和模型对话并追问；选中文本后另有预设动作可用。请求由本机直接发往所配置的服务商。')
           this.switchRow('启用 AI 助手', '关闭后终端右键菜单不再显示 AI 动作',
@@ -903,7 +903,7 @@ export struct AiPanel {
           this.historySection()
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 12, bottom: 24 })
+        .padding({ left: SP_L, right: SP_L, top: SP_M, bottom: SP_XL })
         .alignItems(HorizontalAlign.Start)
       }
       .width('100%')

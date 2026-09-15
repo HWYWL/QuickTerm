@@ -9,7 +9,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import testNapi from 'libquick.so';
 import { T_BG_PANEL, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DANGER,
-  FS_XS, FS_SM, FS_MD, FS_LG, RADIUS_SM } from '../model/Theme';
+  FONT_XS, FONT_S, FONT_M, RAD_XS, SP_XS, SP_S, SP_L, SP_M } from '../model/Theme';
 import { KeyManagerDialog, SshTarget } from './KeyManagerDialog';
 import { DialogShell } from './DialogShell';
 
@@ -324,62 +324,62 @@ export struct SessionDialogView {
   // 连接方式切换标签（SSH / Telnet / 串口 / RDP / VNC）
   @Builder
   protoTabs() {
-    Row({ space: 6 }) {
+    Row({ space: SP_S }) {
       Text('SSH')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(this.proto === 'ssh' ? Color.White : T_TEXT_PRIMARY)
         .textAlign(TextAlign.Center)
         .layoutWeight(1)
         .height(30)
-        .borderRadius(RADIUS_SM)
+        .borderRadius(RAD_XS)
         .backgroundColor(this.proto === 'ssh' ? T_ACCENT : Color.Transparent)
         .border({ width: 1, color: this.proto === 'ssh' ? T_ACCENT : T_BORDER_SUBTLE })
         .onClick((): void => {
           this.switchProto('ssh');
         })
       Text('Telnet')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(this.proto === 'telnet' ? Color.White : T_TEXT_PRIMARY)
         .textAlign(TextAlign.Center)
         .layoutWeight(1)
         .height(30)
-        .borderRadius(RADIUS_SM)
+        .borderRadius(RAD_XS)
         .backgroundColor(this.proto === 'telnet' ? T_ACCENT : Color.Transparent)
         .border({ width: 1, color: this.proto === 'telnet' ? T_ACCENT : T_BORDER_SUBTLE })
         .onClick((): void => {
           this.switchProto('telnet');
         })
       Text('串口')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(this.proto === 'serial' ? Color.White : T_TEXT_PRIMARY)
         .textAlign(TextAlign.Center)
         .layoutWeight(1)
         .height(30)
-        .borderRadius(RADIUS_SM)
+        .borderRadius(RAD_XS)
         .backgroundColor(this.proto === 'serial' ? T_ACCENT : Color.Transparent)
         .border({ width: 1, color: this.proto === 'serial' ? T_ACCENT : T_BORDER_SUBTLE })
         .onClick((): void => {
           this.switchProto('serial');
         })
       Text('RDP')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(this.proto === 'rdp' ? Color.White : T_TEXT_PRIMARY)
         .textAlign(TextAlign.Center)
         .layoutWeight(1)
         .height(30)
-        .borderRadius(RADIUS_SM)
+        .borderRadius(RAD_XS)
         .backgroundColor(this.proto === 'rdp' ? T_ACCENT : Color.Transparent)
         .border({ width: 1, color: this.proto === 'rdp' ? T_ACCENT : T_BORDER_SUBTLE })
         .onClick((): void => {
           this.switchProto('rdp');
         })
       Text('VNC')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(this.proto === 'vnc' ? Color.White : T_TEXT_PRIMARY)
         .textAlign(TextAlign.Center)
         .layoutWeight(1)
         .height(30)
-        .borderRadius(RADIUS_SM)
+        .borderRadius(RAD_XS)
         .backgroundColor(this.proto === 'vnc' ? T_ACCENT : Color.Transparent)
         .border({ width: 1, color: this.proto === 'vnc' ? T_ACCENT : T_BORDER_SUBTLE })
         .onClick((): void => {
@@ -426,14 +426,14 @@ export struct SessionDialogView {
     isPassword: boolean) {
     Column() {
       Text(label)
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_SECONDARY)
         .width('100%')
       TextInput({ text: value, placeholder: placeholder })
         .width('100%')
         .height(34)
-        .margin({ top: 4 })
-        .borderRadius(RADIUS_SM)
+        .margin({ top: SP_XS })
+        .borderRadius(RAD_XS)
         .backgroundColor('#33FFFFFF')
         .fontColor(T_TEXT_PRIMARY)
         .placeholderColor(T_TEXT_MUTED)
@@ -449,7 +449,7 @@ export struct SessionDialogView {
   groupCombo() {
     Column() {
       Text('分组（可选）')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_SECONDARY)
         .width('100%')
       Row() {
@@ -464,7 +464,7 @@ export struct SessionDialogView {
             this.group = v;
           })
         SymbolGlyph($r('sys.symbol.chevron_down'))
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor([this.groups.length > 0 ? T_TEXT_SECONDARY : T_BORDER_STRONG])
           .width(30)
           .height(30)
@@ -476,21 +476,21 @@ export struct SessionDialogView {
       }
       .width('100%')
       .height(34)
-      .margin({ top: 4 })
-      .borderRadius(RADIUS_SM)
+      .margin({ top: SP_XS })
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: T_BORDER_STRONG })
       .backgroundColor(Color.Transparent)
-      .padding({ left: 10, right: 4 })
+      .padding({ left: SP_M, right: SP_XS })
 
       if (this.groupsOpen) {
         Column() {
           ForEach(this.groups, (g: string) => {
             Text(g)
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(T_TEXT_PRIMARY)
               .width('100%')
               .height(32)
-              .padding({ left: 10 })
+              .padding({ left: SP_M })
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .onClick((): void => {
@@ -501,7 +501,7 @@ export struct SessionDialogView {
         }
         .width('100%')
         .backgroundColor(T_BG_PANEL)
-        .borderRadius(RADIUS_SM)
+        .borderRadius(RAD_XS)
         .border({ width: 1, color: T_BORDER_SUBTLE })
         .margin({ top: 2 })
       }
@@ -515,22 +515,22 @@ export struct SessionDialogView {
   envPicker() {
     Column() {
       Text('环境标记（可选）')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_SECONDARY)
         .width('100%')
-      Row({ space: 8 }) {
+      Row({ space: SP_S }) {
         this.envChip('', '无')
         this.envChip(ENV_PROD, '生产')
         this.envChip(ENV_STAGE, '预发')
         this.envChip(ENV_TEST, '测试')
       }
       .width('100%')
-      .margin({ top: 4 })
+      .margin({ top: SP_XS })
       Text('生产环境连接后会显示红色边框与 PROD 标识，并在监控大盘上标出')
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_MUTED)
         .width('100%')
-        .margin({ top: 4 })
+        .margin({ top: SP_XS })
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -539,15 +539,15 @@ export struct SessionDialogView {
   @Builder
   envChip(tag: string, label: string) {
     Text(label)
-      .fontSize(FS_XS)
+      .fontSize(FONT_XS)
       .fontColor(this.envTag === tag ? (tag === '' ? T_TEXT_PRIMARY : '#000000') : T_TEXT_SECONDARY)
       .backgroundColor(this.envTag === tag ? (tag === '' ? '#44FFFFFF' : envColor(tag)) : '#22FFFFFF')
-      .borderRadius(RADIUS_SM)
+      .borderRadius(RAD_XS)
       .border({
         width: 1,
         color: this.envTag === tag ? (tag === '' ? T_TEXT_MUTED : envColor(tag)) : T_BORDER_SUBTLE
       })
-      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .padding({ left: SP_M, right: SP_M, top: 5, bottom: 5 })
       .onClick((): void => {
         this.envTag = tag;
       })
@@ -615,7 +615,7 @@ export struct SessionDialogView {
   @Builder
   advLabel(label: string) {
     Text(label)
-      .fontSize(FS_SM)
+      .fontSize(FONT_XS)
       .fontColor(T_TEXT_SECONDARY)
       .width('100%')
   }
@@ -623,29 +623,29 @@ export struct SessionDialogView {
   @Builder
   advNote(note: string) {
     Text(note)
-      .fontSize(FS_XS)
+      .fontSize(FONT_XS)
       .fontColor(T_TEXT_MUTED)
       .width('100%')
   }
 
   @Builder
   advancedSection() {
-    Column({ space: 12 }) {
+    Column({ space: SP_M }) {
       // 折叠头
       Row() {
         Text('高级（字符集、代理、隧道）')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontColor(T_TEXT_PRIMARY)
           .layoutWeight(1)
         SymbolGlyph(this.advancedOpen ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor([T_TEXT_SECONDARY])
       }
       .width('100%')
       .height(34)
-      .padding({ left: 10, right: 10 })
+      .padding({ left: SP_M, right: SP_M })
       .backgroundColor(Color.Transparent)
-      .borderRadius(RADIUS_SM)
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: T_BORDER_SUBTLE })
       .alignItems(VerticalAlign.Center)
       .onClick((): void => {
@@ -659,11 +659,11 @@ export struct SessionDialogView {
           Column() {
             Row() {
               Text(this.charset)
-                .fontSize(FS_MD)
+                .fontSize(FONT_S)
                 .fontColor(T_TEXT_PRIMARY)
                 .layoutWeight(1)
               SymbolGlyph($r('sys.symbol.chevron_down'))
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor([T_TEXT_SECONDARY])
                 .width(30)
                 .height(30)
@@ -673,19 +673,19 @@ export struct SessionDialogView {
             }
             .width('100%')
             .height(34)
-            .borderRadius(RADIUS_SM)
+            .borderRadius(RAD_XS)
             .border({ width: 1, color: T_BORDER_STRONG })
             .backgroundColor('#33FFFFFF')
-            .padding({ left: 10, right: 4 })
+            .padding({ left: SP_M, right: SP_XS })
             if (this.charsetOpen) {
               Column() {
                 ForEach(['UTF-8', 'GB2312', 'GBK'], (cs: string) => {
                   Text(cs)
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(T_TEXT_PRIMARY)
                     .width('100%')
                     .height(32)
-                    .padding({ left: 10 })
+                    .padding({ left: SP_M })
                     .onClick((): void => {
                       this.charset = cs;
                       this.charsetOpen = false;
@@ -694,13 +694,13 @@ export struct SessionDialogView {
               }
               .width('100%')
               .backgroundColor(T_BG_PANEL)
-              .borderRadius(RADIUS_SM)
+              .borderRadius(RAD_XS)
               .border({ width: 1, color: T_BORDER_SUBTLE })
               .margin({ top: 2 })
             }
           }
           .width('100%')
-          .margin({ top: 4 })
+          .margin({ top: SP_XS })
           .alignItems(HorizontalAlign.Start)
           this.advNote('远端使用 GB2312 或 GBK 输出时请选择 GBK。')
         }
@@ -710,38 +710,38 @@ export struct SessionDialogView {
         // ── 代理 ──
         Column() {
           this.advLabel('代理（可选）')
-          Row({ space: 6 }) {
+          Row({ space: SP_S }) {
             Text('无')
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(this.proxyType === '' ? Color.White : T_TEXT_PRIMARY)
               .textAlign(TextAlign.Center)
               .layoutWeight(1)
               .height(30)
-              .borderRadius(RADIUS_SM)
+              .borderRadius(RAD_XS)
               .backgroundColor(this.proxyType === '' ? T_ACCENT : Color.Transparent)
               .border({ width: 1, color: this.proxyType === '' ? T_ACCENT : T_BORDER_SUBTLE })
               .onClick((): void => {
                 this.proxyType = '';
               })
             Text('SOCKS5')
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(this.proxyType === 'socks5' ? Color.White : T_TEXT_PRIMARY)
               .textAlign(TextAlign.Center)
               .layoutWeight(1)
               .height(30)
-              .borderRadius(RADIUS_SM)
+              .borderRadius(RAD_XS)
               .backgroundColor(this.proxyType === 'socks5' ? T_ACCENT : Color.Transparent)
               .border({ width: 1, color: this.proxyType === 'socks5' ? T_ACCENT : T_BORDER_SUBTLE })
               .onClick((): void => {
                 this.proxyType = 'socks5';
               })
             Text('HTTP')
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(this.proxyType === 'http' ? Color.White : T_TEXT_PRIMARY)
               .textAlign(TextAlign.Center)
               .layoutWeight(1)
               .height(30)
-              .borderRadius(RADIUS_SM)
+              .borderRadius(RAD_XS)
               .backgroundColor(this.proxyType === 'http' ? T_ACCENT : Color.Transparent)
               .border({ width: 1, color: this.proxyType === 'http' ? T_ACCENT : T_BORDER_SUBTLE })
               .onClick((): void => {
@@ -749,7 +749,7 @@ export struct SessionDialogView {
               })
           }
           .width('100%')
-          .margin({ top: 4 })
+          .margin({ top: SP_XS })
           // 选 SOCKS5/HTTP 后显示代理地址输入（Proxy address，host:port）
           if (this.proxyType !== '') {
             Column() {
@@ -757,8 +757,8 @@ export struct SessionDialogView {
               TextInput({ text: this.proxyAddr, placeholder: '127.0.0.1:1080' })
                 .width('100%')
                 .height(34)
-                .margin({ top: 4 })
-                .borderRadius(RADIUS_SM)
+                .margin({ top: SP_XS })
+                .borderRadius(RAD_XS)
                 .backgroundColor('#33FFFFFF')
                 .fontColor(T_TEXT_PRIMARY)
                 .placeholderColor(T_TEXT_MUTED)
@@ -768,7 +768,7 @@ export struct SessionDialogView {
             }
             .width('100%')
             .alignItems(HorizontalAlign.Start)
-            .margin({ top: 4 })
+            .margin({ top: SP_XS })
           }
           this.advNote(this.proxyType === ''
             ? '不使用代理 — 使用环境变量或直接连接。'
@@ -785,13 +785,13 @@ export struct SessionDialogView {
           Column() {
             Row() {
               Text(this.jumpLabel())
-                .fontSize(FS_MD)
+                .fontSize(FONT_S)
                 .fontColor(T_TEXT_PRIMARY)
                 .layoutWeight(1)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
               SymbolGlyph($r('sys.symbol.chevron_down'))
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor([T_TEXT_SECONDARY])
                 .width(30)
                 .height(30)
@@ -801,18 +801,18 @@ export struct SessionDialogView {
             }
             .width('100%')
             .height(34)
-            .borderRadius(RADIUS_SM)
+            .borderRadius(RAD_XS)
             .border({ width: 1, color: T_BORDER_STRONG })
             .backgroundColor('#33FFFFFF')
-            .padding({ left: 10, right: 4 })
+            .padding({ left: SP_M, right: SP_XS })
             if (this.jumpOpen) {
               Column() {
                 Text('无（直接连接）')
-                  .fontSize(FS_MD)
+                  .fontSize(FONT_S)
                   .fontColor(T_TEXT_PRIMARY)
                   .width('100%')
                   .height(32)
-                  .padding({ left: 10 })
+                  .padding({ left: SP_M })
                   .maxLines(1)
                   .onClick((): void => {
                     this.jumpSessionId = '';
@@ -820,11 +820,11 @@ export struct SessionDialogView {
                   })
                 ForEach(this.jumpCandidates(), (s: Session) => {
                   Text(s.displayName())
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(T_TEXT_PRIMARY)
                     .width('100%')
                     .height(32)
-                    .padding({ left: 10 })
+                    .padding({ left: SP_M })
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                     .onClick((): void => {
@@ -835,13 +835,13 @@ export struct SessionDialogView {
               }
               .width('100%')
               .backgroundColor(T_BG_PANEL)
-              .borderRadius(RADIUS_SM)
+              .borderRadius(RAD_XS)
               .border({ width: 1, color: T_BORDER_SUBTLE })
               .margin({ top: 2 })
             }
           }
           .width('100%')
-          .margin({ top: 4 })
+          .margin({ top: SP_XS })
           .alignItems(HorizontalAlign.Start)
           this.advNote('通过另一个已保存的 SSH 会话作为跳板来连接。')
         }
@@ -854,7 +854,7 @@ export struct SessionDialogView {
             Row() {
               if (this.disableShellIntegration) {
                 Text('✓')
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(Color.White)
               }
             }
@@ -866,9 +866,9 @@ export struct SessionDialogView {
             .alignItems(VerticalAlign.Center)
             .justifyContent(FlexAlign.Center)
             Text('禁用 shell 集成（Windows / pwsh 服务器）')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_PRIMARY)
-              .margin({ left: 8 })
+              .margin({ left: SP_S })
               .layoutWeight(1)
           }
           .width('100%')
@@ -887,7 +887,7 @@ export struct SessionDialogView {
             Row() {
               if (this.sshReconnect) {
                 Text('✓')
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(Color.White)
               }
             }
@@ -899,9 +899,9 @@ export struct SessionDialogView {
             .alignItems(VerticalAlign.Center)
             .justifyContent(FlexAlign.Center)
             Text('断线自动重连')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_PRIMARY)
-              .margin({ left: 8 })
+              .margin({ left: SP_S })
               .layoutWeight(1)
           }
           .width('100%')
@@ -910,14 +910,14 @@ export struct SessionDialogView {
             this.sshReconnect = !this.sshReconnect;
           })
           if (this.sshReconnect) {
-            Row({ space: 8 }) {
+            Row({ space: SP_S }) {
               Text('最多重连')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(T_TEXT_SECONDARY)
               TextInput({ text: this.sshReconnectMaxAttempts, placeholder: '5' })
                 .layoutWeight(1)
                 .height(32)
-                .borderRadius(RADIUS_SM)
+                .borderRadius(RAD_XS)
                 .backgroundColor('#33FFFFFF')
                 .fontColor(T_TEXT_PRIMARY)
                 .placeholderColor(T_TEXT_MUTED)
@@ -926,18 +926,18 @@ export struct SessionDialogView {
                   this.sshReconnectMaxAttempts = v;
                 })
               Text('次')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(T_TEXT_SECONDARY)
             }
             .width('100%')
-            .margin({ top: 6 })
+            .margin({ top: SP_S })
             .alignItems(VerticalAlign.Center)
           }
           this.advNote('网络中断或连接被重置时自动重连；输入 exit 或手动关闭标签不会触发。')
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
-        .margin({ top: 10 })
+        .margin({ top: SP_M })
 
         // ── tmux 自动附着 ──
         Column() {
@@ -945,7 +945,7 @@ export struct SessionDialogView {
             Row() {
               if (this.sshTmuxAttach) {
                 Text('✓')
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(Color.White)
               }
             }
@@ -957,9 +957,9 @@ export struct SessionDialogView {
             .alignItems(VerticalAlign.Center)
             .justifyContent(FlexAlign.Center)
             Text('连接后自动附着 tmux')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_PRIMARY)
-              .margin({ left: 8 })
+              .margin({ left: SP_S })
               .layoutWeight(1)
           }
           .width('100%')
@@ -968,14 +968,14 @@ export struct SessionDialogView {
             this.sshTmuxAttach = !this.sshTmuxAttach;
           })
           if (this.sshTmuxAttach) {
-            Row({ space: 8 }) {
+            Row({ space: SP_S }) {
               Text('会话名')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(T_TEXT_SECONDARY)
               TextInput({ text: this.sshTmuxSession, placeholder: '留空则使用会话名称' })
                 .layoutWeight(1)
                 .height(32)
-                .borderRadius(RADIUS_SM)
+                .borderRadius(RAD_XS)
                 .backgroundColor('#33FFFFFF')
                 .fontColor(T_TEXT_PRIMARY)
                 .placeholderColor(T_TEXT_MUTED)
@@ -984,14 +984,14 @@ export struct SessionDialogView {
                 })
             }
             .width('100%')
-            .margin({ top: 6 })
+            .margin({ top: SP_S })
             .alignItems(VerticalAlign.Center)
           }
           this.advNote('每次连接（含重连）执行 tmux new-session -A，网络抖动不丢失工作现场；远端需已安装 tmux。')
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
-        .margin({ top: 10 })
+        .margin({ top: SP_M })
 
         // ── 登录后自动执行 ──
         Column() {
@@ -999,7 +999,7 @@ export struct SessionDialogView {
             Row() {
               if (this.postLoginEnabled) {
                 Text('✓')
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(Color.White)
               }
             }
@@ -1011,9 +1011,9 @@ export struct SessionDialogView {
             .alignItems(VerticalAlign.Center)
             .justifyContent(FlexAlign.Center)
             Text('登录后自动执行命令')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_PRIMARY)
-              .margin({ left: 8 })
+              .margin({ left: SP_S })
               .layoutWeight(1)
           }
           .width('100%')
@@ -1025,23 +1025,23 @@ export struct SessionDialogView {
             TextArea({ text: this.postLoginCommand, placeholder: '例如：cd /opt/app && tail -f logs/app.log' })
               .width('100%')
               .height(64)
-              .margin({ top: 6 })
-              .fontSize(FS_SM)
+              .margin({ top: SP_S })
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_PRIMARY)
               .placeholderColor(T_TEXT_MUTED)
               .backgroundColor('#33FFFFFF')
-              .borderRadius(RADIUS_SM)
+              .borderRadius(RAD_XS)
               .onChange((v: string): void => {
                 this.postLoginCommand = v;
               })
-            Row({ space: 8 }) {
+            Row({ space: SP_S }) {
               Text('延迟')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(T_TEXT_SECONDARY)
               TextInput({ text: this.postLoginDelayMs, placeholder: '1000' })
                 .layoutWeight(1)
                 .height(32)
-                .borderRadius(RADIUS_SM)
+                .borderRadius(RAD_XS)
                 .backgroundColor('#33FFFFFF')
                 .fontColor(T_TEXT_PRIMARY)
                 .placeholderColor(T_TEXT_MUTED)
@@ -1050,11 +1050,11 @@ export struct SessionDialogView {
                   this.postLoginDelayMs = v;
                 })
               Text('毫秒后发送')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(T_TEXT_SECONDARY)
             }
             .width('100%')
-            .margin({ top: 6 })
+            .margin({ top: SP_S })
             .alignItems(VerticalAlign.Center)
           }
           this.advNote('连接就绪后自动发送一次，多条命令用 ; 或 && 连接；命令留空则不下发。')
@@ -1066,15 +1066,15 @@ export struct SessionDialogView {
         Column() {
           this.advLabel('端口转发')
           ForEach(this.tunnels, (t: TunnelRule, i: number) => {
-            Column({ space: 8 }) {
-              Row({ space: 6 }) {
+            Column({ space: SP_S }) {
+              Row({ space: SP_S }) {
                 Text('本地 -L')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(t.kind === 'L' ? Color.White : T_TEXT_PRIMARY)
                   .textAlign(TextAlign.Center)
                   .layoutWeight(1)
                   .height(28)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .backgroundColor(t.kind === 'L' ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: t.kind === 'L' ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
@@ -1082,12 +1082,12 @@ export struct SessionDialogView {
                     this.tunnels = this.tunnels.slice();
                   })
                 Text('远程 -R')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(t.kind === 'R' ? Color.White : T_TEXT_PRIMARY)
                   .textAlign(TextAlign.Center)
                   .layoutWeight(1)
                   .height(28)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .backgroundColor(t.kind === 'R' ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: t.kind === 'R' ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
@@ -1095,12 +1095,12 @@ export struct SessionDialogView {
                     this.tunnels = this.tunnels.slice();
                   })
                 Text('动态 -D')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(t.kind === 'D' ? Color.White : T_TEXT_PRIMARY)
                   .textAlign(TextAlign.Center)
                   .layoutWeight(1)
                   .height(28)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .backgroundColor(t.kind === 'D' ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: t.kind === 'D' ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
@@ -1121,18 +1121,18 @@ export struct SessionDialogView {
               TextInput({ text: t.name, placeholder: '名称（可选）' })
                 .width('100%')
                 .height(32)
-                .borderRadius(RADIUS_SM)
+                .borderRadius(RAD_XS)
                 .backgroundColor('#33FFFFFF')
                 .fontColor(T_TEXT_PRIMARY)
                 .placeholderColor(T_TEXT_MUTED)
                 .onChange((v: string): void => {
                   t.name = v;
                 })
-              Row({ space: 8 }) {
+              Row({ space: SP_S }) {
                 TextInput({ text: t.localHost, placeholder: '127.0.0.1' })
                   .layoutWeight(1)
                   .height(32)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .backgroundColor('#33FFFFFF')
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
@@ -1142,7 +1142,7 @@ export struct SessionDialogView {
                 TextInput({ text: t.listenPort, placeholder: '监听端口' })
                   .layoutWeight(1)
                   .height(32)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .backgroundColor('#33FFFFFF')
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
@@ -1152,11 +1152,11 @@ export struct SessionDialogView {
                   })
               }
               .width('100%')
-              Row({ space: 8 }) {
+              Row({ space: SP_S }) {
                 TextInput({ text: t.targetHost, placeholder: '目标主机' })
                   .layoutWeight(1)
                   .height(32)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .backgroundColor('#33FFFFFF')
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
@@ -1166,7 +1166,7 @@ export struct SessionDialogView {
                 TextInput({ text: t.targetPort, placeholder: '目标端口' })
                   .layoutWeight(1)
                   .height(32)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .backgroundColor('#33FFFFFF')
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
@@ -1178,8 +1178,8 @@ export struct SessionDialogView {
               .width('100%')
             }
             .width('100%')
-            .padding(10)
-            .borderRadius(RADIUS_SM)
+            .padding(SP_M)
+            .borderRadius(RAD_XS)
             .backgroundColor(Color.Transparent)
             .border({ width: 1, color: T_BORDER_SUBTLE })
           }, (t: TunnelRule, i: number): string => i + '|' + t.kind)
@@ -1187,7 +1187,7 @@ export struct SessionDialogView {
             Blank()
             Button('添加')
               .height(30)
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .backgroundColor(T_ACCENT)
               .fontColor(Color.White)
               .onClick((): void => {
@@ -1210,29 +1210,29 @@ export struct SessionDialogView {
   displaySettingsEntry() {
     Column() {
       Text('显示设置')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_SECONDARY)
         .width('100%')
       Row() {
         Text(this.rdpResSummary())
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontColor(T_TEXT_PRIMARY)
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor([T_TEXT_SECONDARY])
           .width(30)
           .height(30)
       }
       .width('100%')
       .height(34)
-      .margin({ top: 4 })
-      .borderRadius(RADIUS_SM)
+      .margin({ top: SP_XS })
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: T_BORDER_STRONG })
       .backgroundColor('#33FFFFFF')
-      .padding({ left: 10, right: 4 })
+      .padding({ left: SP_M, right: SP_XS })
       .alignItems(VerticalAlign.Center)
       .onClick((): void => {
         this.showDisplaySettings = true;
@@ -1263,22 +1263,22 @@ export struct SessionDialogView {
   // 显示设置内容区（蒙层 / 标题栏 / 卡片骨架交给 DialogShell）
   @Builder
   displaySettingsBody() {
-        Column({ space: 12 }) {
+        Column({ space: SP_M }) {
           // 色深（分辨率固定跟随屏幕自适应，无手动设置）
           Column() {
             Text('颜色深度')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_SECONDARY)
               .width('100%')
-            Row({ space: 6 }) {
+            Row({ space: SP_S }) {
               ForEach(['16', '24', '32'], (d: string) => {
                 Text(d + ' 位')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(this.rdpColorDepth === d ? Color.White : T_TEXT_PRIMARY)
                   .textAlign(TextAlign.Center)
                   .layoutWeight(1)
                   .height(30)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .backgroundColor(this.rdpColorDepth === d ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: this.rdpColorDepth === d ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
@@ -1287,20 +1287,20 @@ export struct SessionDialogView {
               }, (d: string): string => 'depth#' + d)
             }
             .width('100%')
-            .margin({ top: 4 })
+            .margin({ top: SP_XS })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
         }
         .width('100%')
-        .padding(16)
+        .padding(SP_L)
         .alignItems(HorizontalAlign.Start)
 
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           Button('取消')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .backgroundColor('#33FFFFFF')
             .fontColor(T_TEXT_PRIMARY)
             .onClick((): void => {
@@ -1309,7 +1309,7 @@ export struct SessionDialogView {
           Button('确定')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .backgroundColor(T_ACCENT)
             .fontColor(Color.White)
             .onClick((): void => {
@@ -1317,7 +1317,7 @@ export struct SessionDialogView {
             })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 16 })
+        .padding({ left: SP_L, right: SP_L, bottom: SP_L })
   }
 
   // ── VNC 连接选项入口（会话弹窗内一行摘要，点击打开子对话框）──
@@ -1325,29 +1325,29 @@ export struct SessionDialogView {
   vncSettingsEntry() {
     Column() {
       Text('连接选项')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_SECONDARY)
         .width('100%')
       Row() {
         Text(this.vncSettingsSummary())
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontColor(T_TEXT_PRIMARY)
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor([T_TEXT_SECONDARY])
           .width(30)
           .height(30)
       }
       .width('100%')
       .height(34)
-      .margin({ top: 4 })
-      .borderRadius(RADIUS_SM)
+      .margin({ top: SP_XS })
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: T_BORDER_STRONG })
       .backgroundColor('#33FFFFFF')
-      .padding({ left: 10, right: 4 })
+      .padding({ left: SP_M, right: SP_XS })
       .alignItems(VerticalAlign.Center)
       .onClick((): void => {
         hilog.info(0x0000, 'QTVncDlg', 'entry open, summary=%{public}s', this.vncSettingsSummary());
@@ -1379,22 +1379,22 @@ export struct SessionDialogView {
   // 连接选项内容区（蒙层 / 标题栏 / 卡片骨架交给 DialogShell）
   @Builder
   vncSettingsBody() {
-        Column({ space: 12 }) {
+        Column({ space: SP_M }) {
           // 安全策略：决定明文是否被允许（secure_only 会在未启用 TLS 时直接拒绝连接）
           Column() {
             Text('安全策略')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_SECONDARY)
               .width('100%')
-            Row({ space: 6 }) {
+            Row({ space: SP_S }) {
               ForEach(['trusted_network', 'allow_plaintext', 'secure_only'], (p: string) => {
                 Text(this.vncPolicyLabel(p))
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(this.vncSecurityPolicy === p ? Color.White : T_TEXT_PRIMARY)
                   .textAlign(TextAlign.Center)
                   .layoutWeight(1)
                   .height(30)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .backgroundColor(this.vncSecurityPolicy === p ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: this.vncSecurityPolicy === p ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
@@ -1404,12 +1404,12 @@ export struct SessionDialogView {
               }, (p: string): string => 'vpol#' + p)
             }
             .width('100%')
-            .margin({ top: 4 })
+            .margin({ top: SP_XS })
             Text(this.vncSecurityPolicyHint())
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_MUTED)
               .width('100%')
-              .margin({ top: 4 })
+              .margin({ top: SP_XS })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -1417,18 +1417,18 @@ export struct SessionDialogView {
           // 首选编码（auto = 交给原生按服务器能力协商）
           Column() {
             Text('首选编码')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_SECONDARY)
               .width('100%')
-            Row({ space: 6 }) {
+            Row({ space: SP_S }) {
               ForEach(['auto', 'zrle', 'hextile', 'raw', 'copyrect'], (e: string) => {
                 Text(e === 'auto' ? '自动' : e.toUpperCase())
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(this.vncPreferredEncoding === e ? Color.White : T_TEXT_PRIMARY)
                   .textAlign(TextAlign.Center)
                   .layoutWeight(1)
                   .height(30)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .backgroundColor(this.vncPreferredEncoding === e ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: this.vncPreferredEncoding === e ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
@@ -1438,7 +1438,7 @@ export struct SessionDialogView {
               }, (e: string): string => 'enc#' + e)
             }
             .width('100%')
-            .margin({ top: 4 })
+            .margin({ top: SP_XS })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -1446,18 +1446,18 @@ export struct SessionDialogView {
           // 色深偏好
           Column() {
             Text('色深偏好')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_SECONDARY)
               .width('100%')
-            Row({ space: 6 }) {
+            Row({ space: SP_S }) {
               ForEach(['auto', '24', '16', '8'], (d: string) => {
                 Text(d === 'auto' ? '自动' : d + ' 位')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(this.vncColorDepth === d ? Color.White : T_TEXT_PRIMARY)
                   .textAlign(TextAlign.Center)
                   .layoutWeight(1)
                   .height(30)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .backgroundColor(this.vncColorDepth === d ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: this.vncColorDepth === d ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
@@ -1467,7 +1467,7 @@ export struct SessionDialogView {
               }, (d: string): string => 'vdepth#' + d)
             }
             .width('100%')
-            .margin({ top: 4 })
+            .margin({ top: SP_XS })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -1475,15 +1475,15 @@ export struct SessionDialogView {
           // 帧率上限（0 = 不限）
           Column() {
             Text('帧率上限（0 = 不限）')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_SECONDARY)
               .width('100%')
             TextInput({ text: this.vncFrameRateLimit, placeholder: '30' })
               .type(InputType.Number)
               .width('100%')
               .height(34)
-              .margin({ top: 4 })
-              .borderRadius(RADIUS_SM)
+              .margin({ top: SP_XS })
+              .borderRadius(RAD_XS)
               .backgroundColor('#33FFFFFF')
               .fontColor(T_TEXT_PRIMARY)
               .placeholderColor(T_TEXT_MUTED)
@@ -1497,7 +1497,7 @@ export struct SessionDialogView {
           // 只读模式
           Row() {
             Text('只读模式（本机输入不下发）')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_SECONDARY)
               .layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.vncViewOnly })
@@ -1511,7 +1511,7 @@ export struct SessionDialogView {
           // 剪贴板同步
           Row() {
             Text('剪贴板同步')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_SECONDARY)
               .layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.vncClipboardEnabled })
@@ -1526,7 +1526,7 @@ export struct SessionDialogView {
           // TLS 加密
           Row() {
             Text('TLS 加密（传输层）')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_SECONDARY)
               .layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.vncTls })
@@ -1541,14 +1541,14 @@ export struct SessionDialogView {
           // 已固定的服务器证书指纹（可选，留空则首次连接时确认）
           Column() {
             Text('证书指纹 SHA-256（可选）')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_SECONDARY)
               .width('100%')
             TextInput({ text: this.vncCertFingerprint, placeholder: '留空则首次连接时弹窗确认' })
               .width('100%')
               .height(34)
-              .margin({ top: 4 })
-              .borderRadius(RADIUS_SM)
+              .margin({ top: SP_XS })
+              .borderRadius(RAD_XS)
               .backgroundColor('#33FFFFFF')
               .fontColor(T_TEXT_PRIMARY)
               .placeholderColor(T_TEXT_MUTED)
@@ -1560,19 +1560,19 @@ export struct SessionDialogView {
           .alignItems(HorizontalAlign.Start)
 
           Text('未填写指纹时，首次连接会展示服务器证书供确认；确认后即按本次结果连接。')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_MUTED)
             .width('100%')
         }
         .width('100%')
-        .padding(16)
+        .padding(SP_L)
         .alignItems(HorizontalAlign.Start)
 
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           Button('取消')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .backgroundColor('#33FFFFFF')
             .fontColor(T_TEXT_PRIMARY)
             .onClick((): void => {
@@ -1581,7 +1581,7 @@ export struct SessionDialogView {
           Button('确定')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .backgroundColor(T_ACCENT)
             .fontColor(Color.White)
             .onClick((): void => {
@@ -1593,7 +1593,7 @@ export struct SessionDialogView {
             })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 16 })
+        .padding({ left: SP_L, right: SP_L, bottom: SP_L })
   }
 
   build() {
@@ -1643,7 +1643,7 @@ export struct SessionDialogView {
   @Builder
   mainBody() {
         Scroll() {
-          Column({ space: 12 }) {
+          Column({ space: SP_M }) {
             // 连接方式切换（SSH / Telnet / 串口 / RDP / VNC）
             this.protoTabs()
             this.labeledInput('名称', '例如：production web-01', this.name,
@@ -1662,19 +1662,19 @@ export struct SessionDialogView {
               // 串口设备：自动识别本机串口，下拉选择；未检测到时提供手动输入兜底
               Column() {
                 Text('串口设备')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_SECONDARY)
                   .width('100%')
                 Column() {
                   Row() {
                     Text(this.portPath === '' ? '选择串口设备' : this.portPath)
-                      .fontSize(FS_MD)
+                      .fontSize(FONT_S)
                       .fontColor(this.portPath === '' ? T_TEXT_MUTED : T_TEXT_PRIMARY)
                       .layoutWeight(1)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                     SymbolGlyph($r('sys.symbol.chevron_down'))
-                      .fontSize(FS_XS)
+                      .fontSize(FONT_XS)
                       .fontColor([T_TEXT_SECONDARY])
                       .width(30)
                       .height(30)
@@ -1686,23 +1686,23 @@ export struct SessionDialogView {
                   }
                   .width('100%')
                   .height(34)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .border({ width: 1, color: T_BORDER_STRONG })
                   .backgroundColor('#33FFFFFF')
-                  .padding({ left: 10, right: 4 })
+                  .padding({ left: SP_M, right: SP_XS })
                   if (this.portOpen) {
                     Column() {
                       if (this.serialPorts.length === 0) {
                         Column() {
                           Text('未检测到串口设备，可手动输入：')
-                            .fontSize(FS_XS)
+                            .fontSize(FONT_XS)
                             .fontColor(T_TEXT_MUTED)
                             .width('100%')
                           TextInput({ text: this.portPath, placeholder: '/dev/ttyS0' })
                             .width('100%')
                             .height(32)
-                            .margin({ top: 4 })
-                            .borderRadius(RADIUS_SM)
+                            .margin({ top: SP_XS })
+                            .borderRadius(RAD_XS)
                             .backgroundColor('#33FFFFFF')
                             .fontColor(T_TEXT_PRIMARY)
                             .placeholderColor(T_TEXT_MUTED)
@@ -1711,25 +1711,25 @@ export struct SessionDialogView {
                             })
                         }
                         .width('100%')
-                        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                        .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_S })
                       }
                       ForEach(this.serialPorts, (p: string) => {
                         Row() {
                           Text(p)
-                            .fontSize(FS_MD)
+                            .fontSize(FONT_S)
                             .fontColor(p === this.portPath ? T_ACCENT : T_TEXT_PRIMARY)
                             .layoutWeight(1)
                             .maxLines(1)
                             .textOverflow({ overflow: TextOverflow.Ellipsis })
                           if (p === this.portPath) {
                             SymbolGlyph($r('sys.symbol.checkmark'))
-                              .fontSize(FS_XS)
+                              .fontSize(FONT_XS)
                               .fontColor([T_ACCENT])
                           }
                         }
                         .width('100%')
                         .height(32)
-                        .padding({ left: 10, right: 10 })
+                        .padding({ left: SP_M, right: SP_M })
                         .onClick((): void => {
                           this.portPath = p;
                           this.portOpen = false;
@@ -1738,29 +1738,29 @@ export struct SessionDialogView {
                     }
                     .width('100%')
                     .backgroundColor(T_BG_PANEL)
-                    .borderRadius(RADIUS_SM)
+                    .borderRadius(RAD_XS)
                     .border({ width: 1, color: T_BORDER_SUBTLE })
                     .margin({ top: 2 })
                   }
                 }
                 .width('100%')
-                .margin({ top: 4 })
+                .margin({ top: SP_XS })
                 .alignItems(HorizontalAlign.Start)
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
             } else {
-              Row({ space: 10 }) {
+              Row({ space: SP_M }) {
                 Column() {
                   Text('主机 / IP')
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .fontColor(T_TEXT_SECONDARY)
                     .width('100%')
                   TextInput({ text: this.host, placeholder: '192.168.1.10' })
                     .width('100%')
                     .height(34)
-                    .margin({ top: 4 })
-                    .borderRadius(RADIUS_SM)
+                    .margin({ top: SP_XS })
+                    .borderRadius(RAD_XS)
                     .backgroundColor('#33FFFFFF')
                     .fontColor(T_TEXT_PRIMARY)
                     .placeholderColor(T_TEXT_MUTED)
@@ -1773,14 +1773,14 @@ export struct SessionDialogView {
 
                 Column() {
                   Text('端口')
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .fontColor(T_TEXT_SECONDARY)
                     .width('100%')
                   TextInput({ text: this.port, placeholder: '22' })
                     .width('100%')
                     .height(34)
-                    .margin({ top: 4 })
-                    .borderRadius(RADIUS_SM)
+                    .margin({ top: SP_XS })
+                    .borderRadius(RAD_XS)
                     .backgroundColor('#33FFFFFF')
                     .fontColor(T_TEXT_PRIMARY)
                     .placeholderColor(T_TEXT_MUTED)
@@ -1797,7 +1797,7 @@ export struct SessionDialogView {
 
             if (this.hostMissing && (this.proto === 'serial' ? this.portPath.trim() === '' : this.host.trim() === '')) {
               Text(this.proto === 'serial' ? '请输入串口设备路径。' : '请输入主机 / IP 地址。')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(T_DANGER)
                 .width('100%')
             }
@@ -1814,42 +1814,42 @@ export struct SessionDialogView {
             // 认证方式
             Column() {
               Text('认证方式')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(T_TEXT_SECONDARY)
                 .width('100%')
-              Row({ space: 6 }) {
+              Row({ space: SP_S }) {
                 // 内联写法：@Builder 值传参非响应式，auth 变化不会重渲染（按钮不变蓝的根因）
                 Text('密码')
-                  .fontSize(FS_MD)
+                  .fontSize(FONT_S)
                   .fontColor(this.auth === 'password' ? Color.White : T_TEXT_PRIMARY)
                   .textAlign(TextAlign.Center)
                   .layoutWeight(1)
                   .height(30)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .backgroundColor(this.auth === 'password' ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: this.auth === 'password' ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
                     this.auth = 'password';
                   })
                 Text('私钥')
-                  .fontSize(FS_MD)
+                  .fontSize(FONT_S)
                   .fontColor(this.auth === 'key' ? Color.White : T_TEXT_PRIMARY)
                   .textAlign(TextAlign.Center)
                   .layoutWeight(1)
                   .height(30)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .backgroundColor(this.auth === 'key' ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: this.auth === 'key' ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
                     this.auth = 'key';
                   })
                 Text('键盘交互')
-                  .fontSize(FS_MD)
+                  .fontSize(FONT_S)
                   .fontColor(this.auth === 'keyboard-interactive' ? Color.White : T_TEXT_PRIMARY)
                   .textAlign(TextAlign.Center)
                   .layoutWeight(1)
                   .height(30)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .backgroundColor(this.auth === 'keyboard-interactive' ? T_ACCENT : Color.Transparent)
                   .border({ width: 1, color: this.auth === 'keyboard-interactive' ? T_ACCENT : T_BORDER_SUBTLE })
                   .onClick((): void => {
@@ -1857,7 +1857,7 @@ export struct SessionDialogView {
                   })
               }
               .width('100%')
-              .margin({ top: 4 })
+              .margin({ top: SP_XS })
             }
             .width('100%')
             .alignItems(HorizontalAlign.Start)
@@ -1869,7 +1869,7 @@ export struct SessionDialogView {
                   this.password = v;
                 }, true)
               Text('键盘交互认证（JumpServer 等堡垒机）：密码用于登录，验证码/动态口令将在连接时弹窗输入。')
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(T_TEXT_MUTED)
                 .width('100%')
             } else if (this.auth === 'password') {
@@ -1882,14 +1882,14 @@ export struct SessionDialogView {
               // 私钥路径：手输 + 文件选择器（选中后复制进应用沙箱，Rust 读沙箱路径）
               Column() {
                 Text('私钥路径')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_SECONDARY)
                   .width('100%')
                 Row() {
                   TextInput({ text: this.keyPath, placeholder: '/home/you/.ssh/id_ed25519 或点右侧选择' })
                     .layoutWeight(1)
                     .height(34)
-                    .borderRadius(RADIUS_SM)
+                    .borderRadius(RAD_XS)
                     .backgroundColor('#33FFFFFF')
                     .fontColor(T_TEXT_PRIMARY)
                     .placeholderColor(T_TEXT_MUTED)
@@ -1898,31 +1898,31 @@ export struct SessionDialogView {
                     })
                   Button('选择')
                     .height(34)
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .backgroundColor('#33FFFFFF')
                     .fontColor(T_TEXT_PRIMARY)
-                    .margin({ left: 8 })
+                    .margin({ left: SP_S })
                     .onClick((): void => {
                       this.browseKeyFile();
                     })
                   Button('密钥库')
                     .height(34)
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .backgroundColor('#33FFFFFF')
                     .fontColor(T_ACCENT)
-                    .margin({ left: 8 })
+                    .margin({ left: SP_S })
                     .onClick((): void => {
                       this.showKeyManager = true;
                     })
                 }
                 .width('100%')
-                .margin({ top: 4 })
+                .margin({ top: SP_XS })
                 .alignItems(VerticalAlign.Center)
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
               Text('可手动填写路径，或点「选择」导入私钥文件（不是 .pub 公钥）；也可以从「密钥库」里挑一把已保存或新生成的密钥。')
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(T_TEXT_MUTED)
                 .width('100%')
               this.labeledInput('私钥口令', '密钥未加密则留空', this.keyPassphrase,
@@ -1942,14 +1942,14 @@ export struct SessionDialogView {
                 }, true)
               Column() {
                 Text('终端字符集')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_SECONDARY)
                   .width('100%')
                 TextInput({ text: this.charset, placeholder: 'UTF-8' })
                   .width('100%')
                   .height(34)
-                  .margin({ top: 4 })
-                  .borderRadius(RADIUS_SM)
+                  .margin({ top: SP_XS })
+                  .borderRadius(RAD_XS)
                   .backgroundColor('#33FFFFFF')
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
@@ -1961,17 +1961,17 @@ export struct SessionDialogView {
               .alignItems(HorizontalAlign.Start)
             } else if (this.proto === 'serial') {
               // 串口参数：波特率 / 数据位 / 停止位 / 校验 / 流控 + 终端字符集
-              Row({ space: 10 }) {
+              Row({ space: SP_M }) {
                 Column() {
                   Text('波特率')
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .fontColor(T_TEXT_SECONDARY)
                     .width('100%')
                   TextInput({ text: this.baudRate, placeholder: '115200' })
                     .width('100%')
                     .height(34)
-                    .margin({ top: 4 })
-                    .borderRadius(RADIUS_SM)
+                    .margin({ top: SP_XS })
+                    .borderRadius(RAD_XS)
                     .backgroundColor('#33FFFFFF')
                     .fontColor(T_TEXT_PRIMARY)
                     .placeholderColor(T_TEXT_MUTED)
@@ -1985,14 +1985,14 @@ export struct SessionDialogView {
 
                 Column() {
                   Text('数据位')
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .fontColor(T_TEXT_SECONDARY)
                     .width('100%')
                   TextInput({ text: this.dataBits, placeholder: '8' })
                     .width('100%')
                     .height(34)
-                    .margin({ top: 4 })
-                    .borderRadius(RADIUS_SM)
+                    .margin({ top: SP_XS })
+                    .borderRadius(RAD_XS)
                     .backgroundColor('#33FFFFFF')
                     .fontColor(T_TEXT_PRIMARY)
                     .placeholderColor(T_TEXT_MUTED)
@@ -2006,14 +2006,14 @@ export struct SessionDialogView {
 
                 Column() {
                   Text('停止位')
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .fontColor(T_TEXT_SECONDARY)
                     .width('100%')
                   TextInput({ text: this.stopBits, placeholder: '1' })
                     .width('100%')
                     .height(34)
-                    .margin({ top: 4 })
-                    .borderRadius(RADIUS_SM)
+                    .margin({ top: SP_XS })
+                    .borderRadius(RAD_XS)
                     .backgroundColor('#33FFFFFF')
                     .fontColor(T_TEXT_PRIMARY)
                     .placeholderColor(T_TEXT_MUTED)
@@ -2030,17 +2030,17 @@ export struct SessionDialogView {
               // 校验位下拉（无 / 奇 / 偶 / 标记 / 空格）
               Column() {
                 Text('校验位')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_SECONDARY)
                   .width('100%')
                 Column() {
                   Row() {
                     Text(this.parityLabel(this.parity))
-                      .fontSize(FS_MD)
+                      .fontSize(FONT_S)
                       .fontColor(T_TEXT_PRIMARY)
                       .layoutWeight(1)
                     SymbolGlyph($r('sys.symbol.chevron_down'))
-                      .fontSize(FS_XS)
+                      .fontSize(FONT_XS)
                       .fontColor([T_TEXT_SECONDARY])
                       .width(30)
                       .height(30)
@@ -2052,27 +2052,27 @@ export struct SessionDialogView {
                   }
                   .width('100%')
                   .height(34)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .border({ width: 1, color: T_BORDER_STRONG })
                   .backgroundColor('#33FFFFFF')
-                  .padding({ left: 10, right: 4 })
+                  .padding({ left: SP_M, right: SP_XS })
                   if (this.parityOpen) {
                     Column() {
                       ForEach(['none', 'odd', 'even', 'mark', 'space'], (p: string) => {
                         Row() {
                           Text(this.parityLabel(p))
-                            .fontSize(FS_MD)
+                            .fontSize(FONT_S)
                             .fontColor(p === this.parity ? T_ACCENT : T_TEXT_PRIMARY)
                             .layoutWeight(1)
                           if (p === this.parity) {
                             SymbolGlyph($r('sys.symbol.checkmark'))
-                              .fontSize(FS_XS)
+                              .fontSize(FONT_XS)
                               .fontColor([T_ACCENT])
                           }
                         }
                         .width('100%')
                         .height(32)
-                        .padding({ left: 10, right: 10 })
+                        .padding({ left: SP_M, right: SP_M })
                         .onClick((): void => {
                           this.parity = p;
                           this.parityOpen = false;
@@ -2081,13 +2081,13 @@ export struct SessionDialogView {
                     }
                     .width('100%')
                     .backgroundColor(T_BG_PANEL)
-                    .borderRadius(RADIUS_SM)
+                    .borderRadius(RAD_XS)
                     .border({ width: 1, color: T_BORDER_SUBTLE })
                     .margin({ top: 2 })
                   }
                 }
                 .width('100%')
-                .margin({ top: 4 })
+                .margin({ top: SP_XS })
                 .alignItems(HorizontalAlign.Start)
               }
               .width('100%')
@@ -2096,17 +2096,17 @@ export struct SessionDialogView {
               // 流控下拉（无 / 硬件 / 软件）
               Column() {
                 Text('流控')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_SECONDARY)
                   .width('100%')
                 Column() {
                   Row() {
                     Text(this.flowLabel(this.flowControl))
-                      .fontSize(FS_MD)
+                      .fontSize(FONT_S)
                       .fontColor(T_TEXT_PRIMARY)
                       .layoutWeight(1)
                     SymbolGlyph($r('sys.symbol.chevron_down'))
-                      .fontSize(FS_XS)
+                      .fontSize(FONT_XS)
                       .fontColor([T_TEXT_SECONDARY])
                       .width(30)
                       .height(30)
@@ -2118,27 +2118,27 @@ export struct SessionDialogView {
                   }
                   .width('100%')
                   .height(34)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .border({ width: 1, color: T_BORDER_STRONG })
                   .backgroundColor('#33FFFFFF')
-                  .padding({ left: 10, right: 4 })
+                  .padding({ left: SP_M, right: SP_XS })
                   if (this.flowOpen) {
                     Column() {
                       ForEach(['none', 'hardware', 'software'], (f: string) => {
                         Row() {
                           Text(this.flowLabel(f))
-                            .fontSize(FS_MD)
+                            .fontSize(FONT_S)
                             .fontColor(f === this.flowControl ? T_ACCENT : T_TEXT_PRIMARY)
                             .layoutWeight(1)
                           if (f === this.flowControl) {
                             SymbolGlyph($r('sys.symbol.checkmark'))
-                              .fontSize(FS_XS)
+                              .fontSize(FONT_XS)
                               .fontColor([T_ACCENT])
                           }
                         }
                         .width('100%')
                         .height(32)
-                        .padding({ left: 10, right: 10 })
+                        .padding({ left: SP_M, right: SP_M })
                         .onClick((): void => {
                           this.flowControl = f;
                           this.flowOpen = false;
@@ -2147,13 +2147,13 @@ export struct SessionDialogView {
                     }
                     .width('100%')
                     .backgroundColor(T_BG_PANEL)
-                    .borderRadius(RADIUS_SM)
+                    .borderRadius(RAD_XS)
                     .border({ width: 1, color: T_BORDER_SUBTLE })
                     .margin({ top: 2 })
                   }
                 }
                 .width('100%')
-                .margin({ top: 4 })
+                .margin({ top: SP_XS })
                 .alignItems(HorizontalAlign.Start)
               }
               .width('100%')
@@ -2161,14 +2161,14 @@ export struct SessionDialogView {
 
               Column() {
                 Text('终端字符集')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_SECONDARY)
                   .width('100%')
                 TextInput({ text: this.charset, placeholder: 'UTF-8' })
                   .width('100%')
                   .height(34)
-                  .margin({ top: 4 })
-                  .borderRadius(RADIUS_SM)
+                  .margin({ top: SP_XS })
+                  .borderRadius(RAD_XS)
                   .backgroundColor('#33FFFFFF')
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
@@ -2179,7 +2179,7 @@ export struct SessionDialogView {
               .width('100%')
               .alignItems(HorizontalAlign.Start)
               Text('串口设备需暴露 /dev/tty* 节点并具备访问权限；常见波特率如 9600、19200、38400、57600、115200。')
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(T_TEXT_MUTED)
                 .width('100%')
             } else if (this.proto === 'rdp') {
@@ -2212,11 +2212,11 @@ export struct SessionDialogView {
             }
 
             // 底部按钮
-            Row({ space: 8 }) {
+            Row({ space: SP_S }) {
               Button('测试连接')
                 .layoutWeight(1)
                 .height(34)
-                .fontSize(FS_MD)
+                .fontSize(FONT_S)
                 .backgroundColor('#33FFFFFF')
                 .fontColor(T_TEXT_PRIMARY)
                 .onClick((): void => {
@@ -2225,7 +2225,7 @@ export struct SessionDialogView {
               Button('取消')
                 .layoutWeight(1)
                 .height(34)
-                .fontSize(FS_MD)
+                .fontSize(FONT_S)
                 .backgroundColor('#33FFFFFF')
                 .fontColor(T_TEXT_PRIMARY)
                 .onClick((): void => {
@@ -2234,7 +2234,7 @@ export struct SessionDialogView {
               Button(this.isEditing ? '保存' : '创建')
                 .layoutWeight(1)
                 .height(34)
-                .fontSize(FS_MD)
+                .fontSize(FONT_S)
                 .backgroundColor(T_ACCENT)
                 .fontColor(Color.White)
                 .onClick((): void => {
@@ -2242,17 +2242,17 @@ export struct SessionDialogView {
                 })
             }
             .width('100%')
-            .margin({ top: 4 })
+            .margin({ top: SP_XS })
 
             if (this.testStatus !== '') {
               Text(this.testStatus)
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(this.testStatus === '连接成功' ? '#4ec9b0' : T_TEXT_MUTED)
                 .width('100%')
             }
           }
           .width('100%')
-          .padding(16)
+          .padding(SP_L)
         }
         .width('100%')
         .align(Alignment.TopStart)

@@ -1,7 +1,7 @@
 // 命令片段面板（从 Index.ets 抽出）
 // 表单字段经 @Link 写回父组件；列表为只读 @Prop；增删改/发送/导入导出走回调。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
-  T_BORDER_SUBTLE, T_BG_ELEVATED, FS_XS, FS_SM, RADIUS_SM } from '../model/Theme';
+  T_BORDER_SUBTLE, T_BG_ELEVATED, FONT_XS, RAD_XS, SP_M, SP_XL, SP_S } from '../model/Theme';
 import { Snippet } from '../model/Types';
 import { DialogShell } from './DialogShell';
 
@@ -59,11 +59,11 @@ export struct SnippetsDialog {
   @Builder
   body() {
     // 内联表单：新增 / 编辑（点条目 ✎ 进入编辑）
-    Column({ space: 6 }) {
+    Column({ space: SP_S }) {
       TextInput({ text: this.name,
         placeholder: (this.editId.length > 0 ? '编辑中：' : '') + '名称（可选，留空取命令前缀）' })
         .height(34)
-        .borderRadius(RADIUS_SM)
+        .borderRadius(RAD_XS)
         .backgroundColor('#33FFFFFF')
         .fontColor(COL_FG)
         .placeholderColor(COL_FG_DIM)
@@ -73,7 +73,7 @@ export struct SnippetsDialog {
       TextInput({ text: this.cmd, placeholder: '命令内容，如 docker logs -f web' })
         .id('snippet_cmd_input')
         .height(34)
-        .borderRadius(RADIUS_SM)
+        .borderRadius(RAD_XS)
         .backgroundColor('#33FFFFFF')
         .fontColor(COL_FG)
         .placeholderColor(COL_FG_DIM)
@@ -83,11 +83,11 @@ export struct SnippetsDialog {
         .onSubmit((): void => {
           this.submit();
         })
-      Row({ space: 6 }) {
+      Row({ space: SP_S }) {
         Button(this.editId.length > 0 ? '保存修改' : '保存片段')
           .layoutWeight(1)
           .height(30)
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .backgroundColor(COL_ACCENT)
           .fontColor(Color.White)
           .onClick((): void => {
@@ -96,7 +96,7 @@ export struct SnippetsDialog {
         if (this.editId.length > 0) {
           Button('取消')
             .height(30)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
             .fontColor(COL_FG)
             .border({ width: 1, color: COL_BORDER })
@@ -139,15 +139,15 @@ export struct SnippetsDialog {
       .alignItems(VerticalAlign.Center)
     }
     .width('100%')
-    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .padding({ left: SP_M, right: SP_M, top: SP_M, bottom: SP_M })
 
     if (this.snippets.length === 0) {
       Text('暂无片段，先在上方添加一条吧')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
         .width('100%')
         .textAlign(TextAlign.Center)
-        .padding(24)
+        .padding(SP_XL)
     } else {
       List() {
         ForEach(this.snippets, (s: Snippet): void => {
@@ -155,13 +155,13 @@ export struct SnippetsDialog {
             Row() {
               Column() {
                 Text(s.name)
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(COL_FG)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .width('100%')
                 Text(s.command)
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(COL_FG_DIM)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -213,7 +213,7 @@ export struct SnippetsDialog {
                 })
             }
             .width('100%')
-            .padding({ top: 8, bottom: 8, left: 12, right: 6 })
+            .padding({ top: SP_S, bottom: SP_S, left: SP_M, right: SP_S })
             .border({ width: { bottom: 1 }, color: COL_BORDER })
             .alignItems(VerticalAlign.Center)
           }

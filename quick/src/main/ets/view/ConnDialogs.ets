@@ -1,7 +1,7 @@
 // 连接 / 认证相关弹窗（从 Index.ets 抽出）
 // 这类弹窗由原生事件驱动，数据由父组件传入、动作走回调。
 import { T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
-  T_BG_ELEVATED, FS_XS, FS_SM, FS_MD, RADIUS_SM, T_DANGER } from '../model/Theme';
+  T_BG_ELEVATED, FONT_XS, FONT_S, RAD_XS, T_DANGER, SP_S, SP_XL, SP_L } from '../model/Theme';
 import { QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpPrompt, QuickOtpItem } from '../model/Types';
 import { DialogShell } from './DialogShell';
 
@@ -35,28 +35,28 @@ export struct QuickHostKeyDialog {
 
   @Builder
   body() {
-    Column({ space: 14 }) {
+    Column({ space: SP_L }) {
         Text(this.info.is_key_changed ? '主机密钥已变更' : '首次连接 · 验证主机密钥')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.info.is_key_changed ? '#FFD666' : COL_FG)
         Text(`${this.info.host}:${this.info.port}`)
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(`${this.info.key_type}\n${this.info.fingerprint}`)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .maxLines(6)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
           .textAlign(TextAlign.Center)
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           Button('拒绝')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
             .fontColor(COL_FG)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
@@ -66,7 +66,7 @@ export struct QuickHostKeyDialog {
           Button('信任并继续')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(T_ACCENT)
             .fontColor(Color.White)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
@@ -77,7 +77,7 @@ export struct QuickHostKeyDialog {
         .width('100%')
       }
       .width('100%')
-      .padding(20)
+      .padding(SP_XL)
       .alignItems(HorizontalAlign.Center)
   }
 
@@ -111,18 +111,18 @@ export struct QuickAuthDialog {
 
   @Builder
   body() {
-    Column({ space: 14 }) {
+    Column({ space: SP_L }) {
         Text('需要认证')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontWeight(FontWeight.Medium)
           .fontColor(COL_FG)
         Text(`${this.prompt.username}@${this.prompt.host}`)
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(this.prompt.reason)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .maxLines(4)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -132,7 +132,7 @@ export struct QuickAuthDialog {
           .width('100%')
           .height(38)
           .type(InputType.Password)
-          .borderRadius(RADIUS_SM)
+          .borderRadius(RAD_XS)
           .backgroundColor('#33FFFFFF')
           .fontColor(COL_FG)
           .placeholderColor(T_TEXT_MUTED)
@@ -142,11 +142,11 @@ export struct QuickAuthDialog {
           .onSubmit((): void => {
             this.onSubmit();
           })
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           Button('取消')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
             .fontColor(COL_FG)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
@@ -156,7 +156,7 @@ export struct QuickAuthDialog {
           Button('确定')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(T_ACCENT)
             .fontColor(Color.White)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
@@ -167,7 +167,7 @@ export struct QuickAuthDialog {
         .width('100%')
       }
       .width('100%')
-      .padding(20)
+      .padding(SP_XL)
       .alignItems(HorizontalAlign.Center)
   }
 }
@@ -199,18 +199,18 @@ export struct QuickOtpDialog {
 
   @Builder
   body() {
-    Column({ space: 14 }) {
+    Column({ space: SP_L }) {
         Text('两步验证')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontWeight(FontWeight.Medium)
           .fontColor(COL_FG)
         Text(this.prompt.connectionName)
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(this.prompt.instructions ?? this.prompt.prompts[0]?.prompt ?? '请输入动态口令')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .maxLines(4)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -220,7 +220,7 @@ export struct QuickOtpDialog {
           .width('100%')
           .height(38)
           .type(InputType.Password)
-          .borderRadius(RADIUS_SM)
+          .borderRadius(RAD_XS)
           .backgroundColor('#33FFFFFF')
           .fontColor(COL_FG)
           .placeholderColor(T_TEXT_MUTED)
@@ -230,11 +230,11 @@ export struct QuickOtpDialog {
           .onSubmit((): void => {
             this.onSubmit();
           })
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           Button('取消')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
             .fontColor(COL_FG)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
@@ -244,7 +244,7 @@ export struct QuickOtpDialog {
           Button('确定')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(T_ACCENT)
             .fontColor(Color.White)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
@@ -255,7 +255,7 @@ export struct QuickOtpDialog {
         .width('100%')
       }
       .width('100%')
-      .padding(20)
+      .padding(SP_XL)
       .alignItems(HorizontalAlign.Center)
   }
 }
@@ -290,18 +290,18 @@ export struct MfaDialog {
 
   @Builder
   body() {
-    Column({ space: 14 }) {
+    Column({ space: SP_L }) {
         Text('需要验证')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontWeight(FontWeight.Medium)
           .fontColor(COL_FG)
         Text(this.mfaHost)
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(this.mfaPrompt)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .maxLines(4)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -311,7 +311,7 @@ export struct MfaDialog {
           .width('100%')
           .height(38)
           .type(this.mfaEcho ? InputType.Normal : InputType.Password)
-          .borderRadius(RADIUS_SM)
+          .borderRadius(RAD_XS)
           .backgroundColor('#33FFFFFF')
           .fontColor(COL_FG)
           .placeholderColor(T_TEXT_MUTED)
@@ -321,11 +321,11 @@ export struct MfaDialog {
           .onSubmit((): void => {
             this.onSubmit();
           })
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           Button('取消')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
             .fontColor(COL_FG)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
@@ -335,7 +335,7 @@ export struct MfaDialog {
           Button('确定')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(T_ACCENT)
             .fontColor(Color.White)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
@@ -346,7 +346,7 @@ export struct MfaDialog {
         .width('100%')
       }
       .width('100%')
-      .padding(20)
+      .padding(SP_XL)
       .alignItems(HorizontalAlign.Center)
   }
 }
@@ -380,21 +380,21 @@ export struct ConnectingDialog {
 
   @Builder
   body() {
-    Column({ space: 14 }) {
+    Column({ space: SP_L }) {
         if (this.connecting) {
           LoadingProgress()
             .width(52)
             .height(52)
             .color(T_ACCENT)
           Text('正在连接 ' + this.connectingName)
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .fontColor(COL_FG)
           Text('最长等待 20 秒，超时将提示失败')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_MUTED)
           Button('取消连接')
             .height(32)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
             .fontColor(COL_FG)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
@@ -411,11 +411,11 @@ export struct ConnectingDialog {
             .borderRadius(26)
             .backgroundColor('#33FF5555')
           Text('连接失败')
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .fontWeight(FontWeight.Medium)
             .fontColor(COL_FG)
           Text(this.failMsg)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_SECONDARY)
             .maxLines(3)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -424,7 +424,7 @@ export struct ConnectingDialog {
           Button('确定')
             .width(120)
             .height(34)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
             .fontColor(COL_FG)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
@@ -434,7 +434,7 @@ export struct ConnectingDialog {
         }
       }
       .width('100%')
-      .padding(20)
+      .padding(SP_XL)
       .alignItems(HorizontalAlign.Center)
   }
 }

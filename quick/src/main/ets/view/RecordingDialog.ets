@@ -4,7 +4,7 @@ import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { T_BG_PANEL_ALT, T_BG_ELEVATED, T_BORDER_STRONG, T_BORDER_SUBTLE,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DANGER,
-  FS_XS, FS_SM, FS_MD, RADIUS_SM, SP_L, SP_M } from '../model/Theme';
+  FONT_XS, FONT_S, RAD_XS, SP_L, SP_M, SP_S } from '../model/Theme';
 import { RecFileEntry } from '../model/RecConfig';
 import { DialogShell } from './DialogShell';
 
@@ -252,10 +252,10 @@ export struct RecordingDialog {
   @Builder
   headerExtra() {
     Text('刷新')
-      .fontSize(FS_SM)
+      .fontSize(FONT_XS)
       .fontColor(T_TEXT_SECONDARY)
-      .padding({ left: 10, right: 10, top: 3, bottom: 3 })
-      .borderRadius(RADIUS_SM)
+      .padding({ left: SP_M, right: SP_M, top: 3, bottom: 3 })
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: T_BORDER_SUBTLE })
       .onClick((): void => {
         this.refresh();
@@ -270,36 +270,36 @@ export struct RecordingDialog {
           Column() {
             if (this.files.length === 0) {
               Text('暂无录制文件')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(T_TEXT_MUTED)
-                .margin({ top: 12 })
+                .margin({ top: SP_M })
             } else {
               List({ space: 2 }) {
                 ForEach(this.files, (item: RecFileEntry, index: number) => {
                   ListItem() {
                     Column() {
                       Text(item.name)
-                        .fontSize(FS_SM)
+                        .fontSize(FONT_XS)
                         .fontColor(this.selIndex === index ? T_TEXT_PRIMARY : T_TEXT_SECONDARY)
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
                         .width('100%')
                       Row() {
                         Text(item.mtimeText)
-                          .fontSize(FS_XS)
+                          .fontSize(FONT_XS)
                           .fontColor(T_TEXT_MUTED)
                         Text(item.sizeText)
-                          .fontSize(FS_XS)
+                          .fontSize(FONT_XS)
                           .fontColor(T_TEXT_MUTED)
-                          .margin({ left: 8 })
+                          .margin({ left: SP_S })
                       }
                       .width('100%')
                       .margin({ top: 2 })
                     }
                     .alignItems(HorizontalAlign.Start)
                     .width('100%')
-                    .padding({ left: 8, right: 8, top: 6, bottom: 6 })
-                    .borderRadius(RADIUS_SM)
+                    .padding({ left: SP_S, right: SP_S, top: SP_S, bottom: SP_S })
+                    .borderRadius(RAD_XS)
                     .backgroundColor(this.selIndex === index ? T_BG_ELEVATED : Color.Transparent)
                     .onClick((): void => {
                       this.select(index);
@@ -314,7 +314,7 @@ export struct RecordingDialog {
           }
           .width(250)
           .height('100%')
-          .padding({ right: 10 })
+          .padding({ right: SP_M })
           .alignItems(HorizontalAlign.Start)
 
           // 中线：列表与预览之间的竖直分隔
@@ -323,36 +323,36 @@ export struct RecordingDialog {
             .height('100%')
             .strokeWidth(1)
             .color(T_BORDER_SUBTLE)
-            .margin({ right: 12 })
+            .margin({ right: SP_M })
 
           // 右侧：操作栏 + 预览
           Column() {
             if (this.selIndex < 0 || this.selIndex >= this.files.length) {
               Text('选择左侧文件查看内容')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(T_TEXT_MUTED)
             } else if (this.renaming) {
               Row() {
                 TextInput({ text: this.renameText })
                   .layoutWeight(1)
                   .height(32)
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .backgroundColor(T_BG_PANEL_ALT)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .onChange((v: string): void => {
                     this.renameText = v;
                   })
                 Text('确定')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(T_ACCENT)
-                  .margin({ left: 10 })
+                  .margin({ left: SP_M })
                   .onClick((): void => {
                     this.doRename();
                   })
                 Text('取消')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_SECONDARY)
-                  .margin({ left: 10 })
+                  .margin({ left: SP_M })
                   .onClick((): void => {
                     this.renaming = false;
                   })
@@ -362,40 +362,40 @@ export struct RecordingDialog {
             } else {
               Row() {
                 Text(this.files[this.selIndex].rel)
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_MUTED)
                   .layoutWeight(1)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                 Text('导出')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(T_ACCENT)
                   .onClick((): void => {
                     this.doExport(this.files[this.selIndex]);
                   })
                 Text('重命名')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_SECONDARY)
-                  .margin({ left: 12 })
+                  .margin({ left: SP_M })
                   .onClick((): void => {
                     this.renameText = this.files[this.selIndex].name;
                     this.renaming = true;
                   })
                 Text('删除')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(T_DANGER)
-                  .margin({ left: 12 })
+                  .margin({ left: SP_M })
                   .onClick((): void => {
                     this.doDelete();
                   })
               }
               .width('100%')
               .alignItems(VerticalAlign.Center)
-              .margin({ bottom: 8 })
+              .margin({ bottom: SP_S })
 
               Scroll() {
                 Text(this.preview === '' ? '（空文件）' : this.preview)
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_SECONDARY)
                   .lineHeight(16)
                   .copyOption(CopyOptions.LocalDevice)
@@ -408,9 +408,9 @@ export struct RecordingDialog {
 
               if (this.previewTruncated) {
                 Text('仅预览前 256 KB')
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_MUTED)
-                  .margin({ top: 6 })
+                  .margin({ top: SP_S })
               }
             }
           }
@@ -424,30 +424,30 @@ export struct RecordingDialog {
         // ── 底部：统计与清空 ────────────────────────────────────────
         Row() {
           Text('共 ' + this.files.length + ' 个文件')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_MUTED)
             .layoutWeight(1)
           if (this.confirmClear) {
             Text('确认清空全部？')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(T_DANGER)
             Text('确认')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(T_DANGER)
-              .margin({ left: 10 })
+              .margin({ left: SP_M })
               .onClick((): void => {
                 this.doClearAll();
               })
             Text('取消')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_SECONDARY)
-              .margin({ left: 10 })
+              .margin({ left: SP_M })
               .onClick((): void => {
                 this.confirmClear = false;
               })
           } else {
             Text('清空全部')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(T_DANGER)
               .onClick((): void => {
                 this.confirmClear = true;
@@ -456,7 +456,7 @@ export struct RecordingDialog {
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
-        .margin({ top: 10 })
+        .margin({ top: SP_M })
     }
     .width('100%')
     .height('100%')

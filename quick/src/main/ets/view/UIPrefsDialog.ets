@@ -3,8 +3,8 @@
 // 与终端/壁纸/全局外观共享的设置项由父组件以 @Link 传入，动作走回调。
 import { T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED, T_BORDER_SUBTLE,
   T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD,
-  T_TERM_BG } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
+  T_TERM_BG, SP_M, SP_XS, SP_S, SP_L, SP_XL } from '../model/Theme';
 import { HighlightRule, TERM_THEMES, TermTheme, ShortcutGroup, ShortcutRowData, UIPrefItem,
   setTermThemeByKey } from '../model/Types';
 import { AboutContent } from './AboutDialog';
@@ -117,14 +117,14 @@ export struct UIPrefsDialog {
   @Builder
   recSegBtn(label: string, value: string) {
     Text(label)
-      .fontSize(FS_SM)
+      .fontSize(FONT_XS)
       .fontColor(this.recRotation === value ? COL_FG : T_TEXT_SECONDARY)
       .textAlign(TextAlign.Center)
-      .padding({ top: 6, bottom: 6 })
+      .padding({ top: SP_S, bottom: SP_S })
       .layoutWeight(1)
-      .borderRadius(RADIUS_SM)
+      .borderRadius(RAD_XS)
       .backgroundColor(this.recRotation === value ? T_BG_ELEVATED : T_BG_PANEL_ALT)
-      .margin({ right: 6 })
+      .margin({ right: SP_S })
       .onClick((): void => {
         this.recRotation = value;
         this.onSaveTermPrefs();
@@ -136,10 +136,10 @@ export struct UIPrefsDialog {
   prefRow(label: string, desc: string) {
     Column() {
       Text(label)
-        .fontSize(FS_MD)
+        .fontSize(FONT_S)
         .fontColor(COL_FG)
       Text(desc)
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
         .margin({ top: 3 })
     }
@@ -149,7 +149,7 @@ export struct UIPrefsDialog {
 
   @Builder
   stepBox(value: string, onDec: () => void, onInc: () => void) {
-    Row({ space: 8 }) {
+    Row({ space: SP_S }) {
       Text('−')
         .fontSize(16)
         .fontColor(COL_FG)
@@ -160,7 +160,7 @@ export struct UIPrefsDialog {
         .backgroundColor('#30333c')
         .onClick(onDec)
       Text(value)
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG)
         .constraintSize({ minWidth: 52 })
         .textAlign(TextAlign.Center)
@@ -180,11 +180,11 @@ export struct UIPrefsDialog {
   @Builder
   segChip(label: string, active: boolean, onClick: () => void) {
     Text(label)
-      .fontSize(FS_SM)
+      .fontSize(FONT_XS)
       .fontColor(active ? COL_FG : T_TEXT_SECONDARY)
       .height(28)
-      .padding({ left: 12, right: 12 })
-      .borderRadius(RADIUS_SM)
+      .padding({ left: SP_M, right: SP_M })
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: active ? COL_ACCENT : T_BORDER_STRONG })
       .backgroundColor(active ? '#4a90e233' : Color.Transparent)
       .onClick(onClick)
@@ -193,8 +193,8 @@ export struct UIPrefsDialog {
   // 光标颜色选择面板（当前色预览 + hex + 色块网格）
   @Builder
   cursorColorPopup() {
-    Column({ space: 10 }) {
-      Row({ space: 8 }) {
+    Column({ space: SP_M }) {
+      Row({ space: SP_S }) {
         Row()
           .width(20)
           .height(20)
@@ -202,7 +202,7 @@ export struct UIPrefsDialog {
           .border({ width: 1, color: T_BORDER_STRONG })
           .backgroundColor(/^#[0-9a-fA-F]{6}$/.test(this.cursorColorHex) ? this.cursorColorHex : Color.Transparent)
         Text(this.cursorColorHex)
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG)
       }
       .width('100%')
@@ -214,7 +214,7 @@ export struct UIPrefsDialog {
             .width(26)
             .height(26)
             .borderRadius(6)
-            .margin(4)
+            .margin(SP_XS)
             .backgroundColor(c)
             .border({ width: 2, color: this.cursorColorHex.toUpperCase() === c.toUpperCase() ? COL_FG : Color.Transparent })
             .onClick((): void => {
@@ -227,9 +227,9 @@ export struct UIPrefsDialog {
       }
       .width(212)
     }
-    .padding(12)
+    .padding(SP_M)
     .width(230)
-    .borderRadius(RADIUS_MD)
+    .borderRadius(RAD_S)
     .backgroundColor(COL_PANEL)
     .border({ width: 1, color: T_BORDER_STRONG })
   }
@@ -237,21 +237,21 @@ export struct UIPrefsDialog {
   @Builder
   fontPrefsContent() {
     Scroll() {
-      Column({ space: 16 }) {
+      Column({ space: SP_L }) {
         // 终端字体大小（内联：@Builder 传值非响应式，直接绑定才能实时刷新）
         Row() {
           Column() {
             Text('终端字体大小')
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(COL_FG)
             Text('终端文字的像素大小。')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
               .margin({ top: 3 })
             }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          Row({ space: 8 }) {
+          Row({ space: SP_S }) {
             Text('−')
               .fontSize(16)
               .fontColor(COL_FG)
@@ -265,7 +265,7 @@ export struct UIPrefsDialog {
                 this.onApplyTermPrefs();
               })
             Text(this.termFontPx + 'px')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG)
               .constraintSize({ minWidth: 52 })
               .textAlign(TextAlign.Center)
@@ -291,16 +291,16 @@ export struct UIPrefsDialog {
         Row() {
           Column() {
             Text('终端行距')
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(COL_FG)
             Text('调整终端行距，可设置得更紧凑或更宽松。')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
               .margin({ top: 3 })
             }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          Row({ space: 8 }) {
+          Row({ space: SP_S }) {
             Text('−')
               .fontSize(16)
               .fontColor(COL_FG)
@@ -314,7 +314,7 @@ export struct UIPrefsDialog {
                 this.onApplyTermPrefs();
               })
             Text(this.termLineSpacing + '%')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG)
               .constraintSize({ minWidth: 52 })
               .textAlign(TextAlign.Center)
@@ -340,10 +340,10 @@ export struct UIPrefsDialog {
         Row() {
           Column() {
             Text('终端字体加粗')
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(COL_FG)
             Text('让普通终端输出使用加粗字重。')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
               .margin({ top: 3 })
             }
@@ -363,21 +363,21 @@ export struct UIPrefsDialog {
         Column() {
           Column() {
             Text('光标类型')
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(COL_FG)
             Text('选择终端输入光标的形状。')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
               .margin({ top: 3 })
             }
           .alignItems(HorizontalAlign.Start)
-          Row({ space: 6 }) {
+          Row({ space: SP_S }) {
             Text('块状')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(this.cursorStyle === 'block' ? COL_FG : T_TEXT_SECONDARY)
               .height(28)
-              .padding({ left: 12, right: 12 })
-              .borderRadius(RADIUS_SM)
+              .padding({ left: SP_M, right: SP_M })
+              .borderRadius(RAD_XS)
               .border({ width: 1, color: this.cursorStyle === 'block' ? COL_ACCENT : T_BORDER_STRONG })
               .backgroundColor(this.cursorStyle === 'block' ? '#4a90e233' : Color.Transparent)
               .onClick((): void => {
@@ -386,11 +386,11 @@ export struct UIPrefsDialog {
                 this.onDraw();
               })
             Text('竖线')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(this.cursorStyle === 'bar' ? COL_FG : T_TEXT_SECONDARY)
               .height(28)
-              .padding({ left: 12, right: 12 })
-              .borderRadius(RADIUS_SM)
+              .padding({ left: SP_M, right: SP_M })
+              .borderRadius(RAD_XS)
               .border({ width: 1, color: this.cursorStyle === 'bar' ? COL_ACCENT : T_BORDER_STRONG })
               .backgroundColor(this.cursorStyle === 'bar' ? '#4a90e233' : Color.Transparent)
               .onClick((): void => {
@@ -399,11 +399,11 @@ export struct UIPrefsDialog {
                 this.onDraw();
               })
             Text('下划线')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(this.cursorStyle === 'underline' ? COL_FG : T_TEXT_SECONDARY)
               .height(28)
-              .padding({ left: 12, right: 12 })
-              .borderRadius(RADIUS_SM)
+              .padding({ left: SP_M, right: SP_M })
+              .borderRadius(RAD_XS)
               .border({ width: 1, color: this.cursorStyle === 'underline' ? COL_ACCENT : T_BORDER_STRONG })
               .backgroundColor(this.cursorStyle === 'underline' ? '#4a90e233' : Color.Transparent)
               .onClick((): void => {
@@ -412,7 +412,7 @@ export struct UIPrefsDialog {
                 this.onDraw();
               })
             }
-          .margin({ top: 6 })
+          .margin({ top: SP_S })
           }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
@@ -421,15 +421,15 @@ export struct UIPrefsDialog {
         Column() {
           Column() {
             Text('光标颜色')
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(COL_FG)
             Text('输入十六进制 RGB 颜色。')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
               .margin({ top: 3 })
             }
           .alignItems(HorizontalAlign.Start)
-          Row({ space: 8 }) {
+          Row({ space: SP_S }) {
             Row()
               .width(22)
               .height(22)
@@ -454,8 +454,8 @@ export struct UIPrefsDialog {
             TextInput({ text: this.cursorColorHex, placeholder: '#D4D4D4' })
               .width(140)
               .height(30)
-              .fontSize(FS_SM)
-              .borderRadius(RADIUS_SM)
+              .fontSize(FONT_XS)
+              .borderRadius(RAD_XS)
               .backgroundColor(T_BG_ELEVATED)
               .fontColor(COL_FG)
               .placeholderColor(COL_FG_DIM)
@@ -467,7 +467,7 @@ export struct UIPrefsDialog {
                   }
               })
             }
-          .margin({ top: 6 })
+          .margin({ top: SP_S })
           .alignItems(VerticalAlign.Center)
           }
         .width('100%')
@@ -491,15 +491,15 @@ export struct UIPrefsDialog {
         .fontColor([this.uiPrefSel === index ? COL_FG : T_TEXT_SECONDARY])
         .width(24)
       Text(label)
-        .fontSize(FS_MD)
+        .fontSize(FONT_S)
         .fontColor(this.uiPrefSel === index ? COL_FG : T_TEXT_SECONDARY)
         .layoutWeight(1)
-        .margin({ left: 8 })
+        .margin({ left: SP_S })
     }
     .width('100%')
     .height(34)
-    .padding({ left: 10, right: 10 })
-    .borderRadius(RADIUS_SM)
+    .padding({ left: SP_M, right: SP_M })
+    .borderRadius(RAD_XS)
     .backgroundColor(this.uiPrefSel === index ? T_BG_ELEVATED : Color.Transparent)
     .onClick((): void => {
       this.uiPrefSel = index;
@@ -511,7 +511,7 @@ export struct UIPrefsDialog {
   alertRow(label: string, value: number, onChg: (v: number) => void) {
     Row() {
       Text(label)
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_SECONDARY)
         .width(72)
       Slider({ value: value, min: 50, max: 99, step: 1, style: SliderStyle.OutSet })
@@ -521,13 +521,13 @@ export struct UIPrefsDialog {
           onChg(Math.round(v));
         })
       Text(Math.round(value) + '%')
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
         .width(40)
         .textAlign(TextAlign.End)
     }
     .width('100%')
-    .margin({ top: 6 })
+    .margin({ top: SP_S })
     .alignItems(VerticalAlign.Center)
   }
 
@@ -561,7 +561,7 @@ export struct UIPrefsDialog {
             }
           .width(150)
           .height('100%')
-          .padding({ top: 8, left: 6, right: 6 })
+          .padding({ top: SP_S, left: SP_S, right: SP_S })
           // 不设背景：与右侧内容区同为面板毛玻璃底色，仅以竖线分隔
           .border({ width: { right: 1 }, color: COL_BORDER })
 
@@ -569,14 +569,14 @@ export struct UIPrefsDialog {
           Column() {
             if (this.uiPrefSel === 1) {
               // 输入分类（全内联绑定）
-              Column({ space: 18 }) {
+              Column({ space: SP_XL }) {
                 Row() {
                   Column() {
                     Text('确认多行粘贴')
-                      .fontSize(FS_MD)
+                      .fontSize(FONT_S)
                       .fontColor(COL_FG)
                     Text('发送多行内容前显示确认窗口。')
-                      .fontSize(FS_XS)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_FG_DIM)
                       .margin({ top: 3 })
                     }
@@ -594,10 +594,10 @@ export struct UIPrefsDialog {
                 Row() {
                   Column() {
                     Text('额外粘贴快捷键')
-                      .fontSize(FS_MD)
+                      .fontSize(FONT_S)
                       .fontColor(COL_FG)
                     Text('启用 Ctrl+Alt+V、Shift+Insert 和鼠标中键粘贴。')
-                      .fontSize(FS_XS)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_FG_DIM)
                       .margin({ top: 3 })
                     }
@@ -621,13 +621,13 @@ export struct UIPrefsDialog {
             } else if (this.uiPrefSel === 3) {
               // 壁纸分类：图片（内置 / 自定义）与纯色两类
               Scroll() {
-                Column({ space: 16 }) {
+                Column({ space: SP_L }) {
                 Column() {
                   Text('壁纸')
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(COL_FG)
                   Text('选择一张壁纸，界面会沉浸式地适配它的颜色（强调色、面板、深浅）。')
-                    .fontSize(FS_XS)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
                   }
@@ -636,16 +636,16 @@ export struct UIPrefsDialog {
 
                 // ── 纯色壁纸 ──
                 Text('纯色壁纸')
-                  .fontSize(FS_MD)
+                  .fontSize(FONT_S)
                   .fontColor(COL_FG)
-                Row({ space: 10 }) {
+                Row({ space: SP_M }) {
                   ForEach(['none', 'light', 'dark', 'fantasy', 'ms'], (wp: string) => {
-                    Column({ space: 4 }) {
+                    Column({ space: SP_XS }) {
                       Stack({ alignContent: Alignment.TopEnd }) {
                         Row()
                           .width(78)
                           .height(48)
-                          .borderRadius(RADIUS_SM)
+                          .borderRadius(RAD_XS)
                           .linearGradient({
                             angle: 135,
                             colors: this.onWallpaperGradient(wp),
@@ -676,7 +676,7 @@ export struct UIPrefsDialog {
                       })
                       Text(wp === 'none' ? '无' : wp === 'light' ? '简约·浅' : wp === 'dark' ? '简约·暗'
                         : wp === 'fantasy' ? '幻想3048' : 'MS')
-                        .fontSize(FS_XS)
+                        .fontSize(FONT_XS)
                         .fontColor(COL_FG_DIM)
                       }
                     .alignItems(HorizontalAlign.Center)
@@ -687,16 +687,16 @@ export struct UIPrefsDialog {
 
                 // ── 图片壁纸 ──
                 Text('图片壁纸')
-                  .fontSize(FS_MD)
+                  .fontSize(FONT_S)
                   .fontColor(COL_FG)
-                Row({ space: 10 }) {
+                Row({ space: SP_M }) {
                   // 内置 MS
-                  Column({ space: 4 }) {
+                  Column({ space: SP_XS }) {
                     Stack({ alignContent: Alignment.TopEnd }) {
                       Image($r('app.media.wallpaper_ms'))
                         .width(78)
                         .height(48)
-                        .borderRadius(RADIUS_SM)
+                        .borderRadius(RAD_XS)
                         .objectFit(ImageFit.Cover)
                         .border({ width: 2, color: this.wallpaper === 'img:ms' ? COL_ACCENT : T_BORDER_STRONG })
                       if (this.wallpaper === 'img:ms') {
@@ -712,7 +712,7 @@ export struct UIPrefsDialog {
                         }
                       }
                     Text('MS')
-                      .fontSize(FS_XS)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_FG_DIM)
                     }
                   .alignItems(HorizontalAlign.Center)
@@ -723,12 +723,12 @@ export struct UIPrefsDialog {
                     this.onDraw();
                   })
                   // 内置 Miku
-                  Column({ space: 4 }) {
+                  Column({ space: SP_XS }) {
                     Stack({ alignContent: Alignment.TopEnd }) {
                       Image($r('app.media.wallpaper_miku'))
                         .width(78)
                         .height(48)
-                        .borderRadius(RADIUS_SM)
+                        .borderRadius(RAD_XS)
                         .objectFit(ImageFit.Cover)
                         .border({ width: 2, color: this.wallpaper === 'img:miku' ? COL_ACCENT : T_BORDER_STRONG })
                       if (this.wallpaper === 'img:miku') {
@@ -744,7 +744,7 @@ export struct UIPrefsDialog {
                         }
                       }
                     Text('Miku')
-                      .fontSize(FS_XS)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_FG_DIM)
                     }
                   .alignItems(HorizontalAlign.Center)
@@ -755,12 +755,12 @@ export struct UIPrefsDialog {
                     this.onDraw();
                   })
                   // 内置 Miku 赛博朋克
-                  Column({ space: 4 }) {
+                  Column({ space: SP_XS }) {
                     Stack({ alignContent: Alignment.TopEnd }) {
                       Image($r('app.media.wallpaper_miku_cyberpunk'))
                         .width(78)
                         .height(48)
-                        .borderRadius(RADIUS_SM)
+                        .borderRadius(RAD_XS)
                         .objectFit(ImageFit.Cover)
                         .border({ width: 2, color: this.wallpaper === 'img:miku_cp' ? COL_ACCENT : T_BORDER_STRONG })
                       if (this.wallpaper === 'img:miku_cp') {
@@ -776,7 +776,7 @@ export struct UIPrefsDialog {
                         }
                       }
                     Text('初音·赛博')
-                      .fontSize(FS_XS)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_FG_DIM)
                     }
                   .alignItems(HorizontalAlign.Center)
@@ -787,12 +787,12 @@ export struct UIPrefsDialog {
                     this.onDraw();
                   })
                   // 内置 MS 青
-                  Column({ space: 4 }) {
+                  Column({ space: SP_XS }) {
                     Stack({ alignContent: Alignment.TopEnd }) {
                       Image($r('app.media.wallpaper_ms_cyan'))
                         .width(78)
                         .height(48)
-                        .borderRadius(RADIUS_SM)
+                        .borderRadius(RAD_XS)
                         .objectFit(ImageFit.Cover)
                         .border({ width: 2, color: this.wallpaper === 'img:ms_cyan' ? COL_ACCENT : T_BORDER_STRONG })
                       if (this.wallpaper === 'img:ms_cyan') {
@@ -808,7 +808,7 @@ export struct UIPrefsDialog {
                         }
                       }
                     Text('MS·青')
-                      .fontSize(FS_XS)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_FG_DIM)
                     }
                   .alignItems(HorizontalAlign.Center)
@@ -819,12 +819,12 @@ export struct UIPrefsDialog {
                     this.onDraw();
                   })
                   // 内置 MS 紫
-                  Column({ space: 4 }) {
+                  Column({ space: SP_XS }) {
                     Stack({ alignContent: Alignment.TopEnd }) {
                       Image($r('app.media.wallpaper_ms_purple'))
                         .width(78)
                         .height(48)
-                        .borderRadius(RADIUS_SM)
+                        .borderRadius(RAD_XS)
                         .objectFit(ImageFit.Cover)
                         .border({ width: 2, color: this.wallpaper === 'img:ms_purple' ? COL_ACCENT : T_BORDER_STRONG })
                       if (this.wallpaper === 'img:ms_purple') {
@@ -840,7 +840,7 @@ export struct UIPrefsDialog {
                         }
                       }
                     Text('MS·紫')
-                      .fontSize(FS_XS)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_FG_DIM)
                     }
                   .alignItems(HorizontalAlign.Center)
@@ -851,12 +851,12 @@ export struct UIPrefsDialog {
                     this.onDraw();
                   })
                   // 内置 Windows
-                  Column({ space: 4 }) {
+                  Column({ space: SP_XS }) {
                     Stack({ alignContent: Alignment.TopEnd }) {
                       Image($r('app.media.wallpaper_windows'))
                         .width(78)
                         .height(48)
-                        .borderRadius(RADIUS_SM)
+                        .borderRadius(RAD_XS)
                         .objectFit(ImageFit.Cover)
                         .border({ width: 2, color: this.wallpaper === 'img:win' ? COL_ACCENT : T_BORDER_STRONG })
                       if (this.wallpaper === 'img:win') {
@@ -872,7 +872,7 @@ export struct UIPrefsDialog {
                         }
                       }
                     Text('Windows')
-                      .fontSize(FS_XS)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_FG_DIM)
                     }
                   .alignItems(HorizontalAlign.Center)
@@ -887,9 +887,9 @@ export struct UIPrefsDialog {
                 .alignItems(VerticalAlign.Top)
 
                 // ── 图片壁纸：自定义 ──
-                Row({ space: 10 }) {
+                Row({ space: SP_M }) {
                   // 自定义
-                  Column({ space: 4 }) {
+                  Column({ space: SP_XS }) {
                     Row() {
                       SymbolGlyph($r('sys.symbol.arrow_up'))
                         .fontSize(16)
@@ -897,13 +897,13 @@ export struct UIPrefsDialog {
                       }
                     .width(78)
                     .height(48)
-                    .borderRadius(RADIUS_SM)
+                    .borderRadius(RAD_XS)
                     .backgroundColor(T_BG_ELEVATED)
                     .border({ width: 2, color: this.wallpaper === 'custom' ? COL_ACCENT : T_BORDER_STRONG })
                     .alignItems(VerticalAlign.Center)
                     .justifyContent(FlexAlign.Center)
                     Text('自定义')
-                      .fontSize(FS_XS)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_FG_DIM)
                     }
                   .alignItems(HorizontalAlign.Center)
@@ -912,7 +912,7 @@ export struct UIPrefsDialog {
                   })
                   Button('选择文件...')
                     .height(30)
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .backgroundColor(COL_ACCENT)
                     .fontColor(Color.White)
                     .onClick((): void => {
@@ -925,13 +925,13 @@ export struct UIPrefsDialog {
                 // 遮罩透明度（越右壁纸越透出；纯色壁纸时无效果）
                 Column() {
                   Text('遮罩')
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(COL_FG)
                   Text('壁纸透过面板 / 终端背景的程度，越往右壁纸越透出。')
-                    .fontSize(FS_XS)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
-                  Row({ space: 10 }) {
+                  Row({ space: SP_M }) {
                     Slider({
                       value: this.wallpaperOpacity,
                       min: 0,
@@ -951,13 +951,13 @@ export struct UIPrefsDialog {
                         this.onDraw();
                       })
                     Text(this.wallpaperOpacity + '%')
-                      .fontSize(FS_SM)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_FG)
                       .width(44)
                       .textAlign(TextAlign.End)
                     }
                   .width('100%')
-                  .margin({ top: 10 })
+                  .margin({ top: SP_M })
                   .alignItems(VerticalAlign.Center)
                   }
                 .width('100%')
@@ -966,13 +966,13 @@ export struct UIPrefsDialog {
                 // 弹窗透明度（设置/关于/系统信息/新建会话弹窗面板的底色 alpha）
                 Column() {
                   Text('弹窗透明度')
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(COL_FG)
                   Text('弹窗面板底色的不透明度，越往左弹窗越透、壁纸越明显。')
-                    .fontSize(FS_XS)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
-                  Row({ space: 10 }) {
+                  Row({ space: SP_M }) {
                     Slider({
                       value: this.dialogOpacity,
                       min: 0,
@@ -991,13 +991,13 @@ export struct UIPrefsDialog {
                         this.onSyncWallpaperTint();
                       })
                     Text(this.dialogOpacity + '%')
-                      .fontSize(FS_SM)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_FG)
                       .width(44)
                       .textAlign(TextAlign.End)
                     }
                   .width('100%')
-                  .margin({ top: 10 })
+                  .margin({ top: SP_M })
                   .alignItems(VerticalAlign.Center)
                   }
                 .width('100%')
@@ -1014,13 +1014,13 @@ export struct UIPrefsDialog {
               // 渲染分类：鸿蒙无软件/GPU 渲染器切换（ArkUI 恒走 GPU 加速管线），
               // 提供实际可用的重绘帧率限制
               Scroll() {
-              Column({ space: 18 }) {
+              Column({ space: SP_XL }) {
                 Column() {
                   Text('渲染器')
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(COL_FG)
                   Text('鸿蒙版始终使用系统 GPU 加速渲染（ArkUI RenderService），无需选择渲染后端。')
-                    .fontSize(FS_XS)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
                   }
@@ -1029,19 +1029,19 @@ export struct UIPrefsDialog {
 
                 Column() {
                   Text('重绘帧率')
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(COL_FG)
                   Text('限制终端重绘频率：高频日志输出时降低帧率可减少负载与耗电。')
-                    .fontSize(FS_XS)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
-                  Row({ space: 6 }) {
+                  Row({ space: SP_S }) {
                     Text('自动')
-                      .fontSize(FS_SM)
+                      .fontSize(FONT_XS)
                       .fontColor(this.rendererFps === 0 ? COL_FG : T_TEXT_SECONDARY)
                       .height(28)
-                      .padding({ left: 12, right: 12 })
-                      .borderRadius(RADIUS_SM)
+                      .padding({ left: SP_M, right: SP_M })
+                      .borderRadius(RAD_XS)
                       .border({ width: 1, color: this.rendererFps === 0 ? COL_ACCENT : T_BORDER_STRONG })
                       .backgroundColor(this.rendererFps === 0 ? '#4a90e233' : Color.Transparent)
                       .onClick((): void => {
@@ -1049,11 +1049,11 @@ export struct UIPrefsDialog {
                         this.onSaveTermPrefs();
                       })
                     Text('30 FPS')
-                      .fontSize(FS_SM)
+                      .fontSize(FONT_XS)
                       .fontColor(this.rendererFps === 30 ? COL_FG : T_TEXT_SECONDARY)
                       .height(28)
-                      .padding({ left: 12, right: 12 })
-                      .borderRadius(RADIUS_SM)
+                      .padding({ left: SP_M, right: SP_M })
+                      .borderRadius(RAD_XS)
                       .border({ width: 1, color: this.rendererFps === 30 ? COL_ACCENT : T_BORDER_STRONG })
                       .backgroundColor(this.rendererFps === 30 ? '#4a90e233' : Color.Transparent)
                       .onClick((): void => {
@@ -1061,11 +1061,11 @@ export struct UIPrefsDialog {
                         this.onSaveTermPrefs();
                       })
                     Text('60 FPS')
-                      .fontSize(FS_SM)
+                      .fontSize(FONT_XS)
                       .fontColor(this.rendererFps === 60 ? COL_FG : T_TEXT_SECONDARY)
                       .height(28)
-                      .padding({ left: 12, right: 12 })
-                      .borderRadius(RADIUS_SM)
+                      .padding({ left: SP_M, right: SP_M })
+                      .borderRadius(RAD_XS)
                       .border({ width: 1, color: this.rendererFps === 60 ? COL_ACCENT : T_BORDER_STRONG })
                       .backgroundColor(this.rendererFps === 60 ? '#4a90e233' : Color.Transparent)
                       .onClick((): void => {
@@ -1073,22 +1073,22 @@ export struct UIPrefsDialog {
                         this.onSaveTermPrefs();
                       })
                     }
-                  .margin({ top: 6 })
+                  .margin({ top: SP_S })
                   }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
 
                 Column() {
                   Text('配色方案')
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(COL_FG)
                   Text('终端 ANSI 16 色与默认前景色；终端背景仍由壁纸/遮罩控制。')
-                    .fontSize(FS_XS)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
-                  Column({ space: 6 }) {
+                  Column({ space: SP_S }) {
                     ForEach(TERM_THEMES, (t: TermTheme): void => {
-                      Row({ space: 8 }) {
+                      Row({ space: SP_S }) {
                         // 色板预览：主题 16 色前 8 色
                         Row({ space: 2 }) {
                           ForEach(t.ansi16.slice(0, 8), (c: string): void => {
@@ -1098,19 +1098,19 @@ export struct UIPrefsDialog {
                         .borderRadius(4)
                         .clip(true)
                         Text(t.name)
-                          .fontSize(FS_SM)
+                          .fontSize(FONT_XS)
                           .fontColor(this.termThemeKey === t.key ? COL_FG : T_TEXT_SECONDARY)
                           .layoutWeight(1)
                         if (this.termThemeKey === t.key) {
                           Text('✓')
-                            .fontSize(FS_SM)
+                            .fontSize(FONT_XS)
                             .fontColor(COL_ACCENT)
                           }
                         }
                       .width('100%')
                       .height(34)
-                      .padding({ left: 10, right: 10 })
-                      .borderRadius(RADIUS_SM)
+                      .padding({ left: SP_M, right: SP_M })
+                      .borderRadius(RAD_XS)
                       .border({ width: 1, color: this.termThemeKey === t.key ? COL_ACCENT : T_BORDER_STRONG })
                       .backgroundColor(this.termThemeKey === t.key ? '#4a90e233' : Color.Transparent)
                       .alignItems(VerticalAlign.Center)
@@ -1123,22 +1123,22 @@ export struct UIPrefsDialog {
                     }, (t: TermTheme): string => t.key)
                     }
                   .width('100%')
-                  .margin({ top: 6 })
+                  .margin({ top: SP_S })
                   }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
 
                 Column() {
                   Text('命令完成通知')
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(COL_FG)
                   Text('应用切到后台后，命令输出停止时发送系统通知提醒你回来。')
-                    .fontSize(FS_XS)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
                   Row() {
                     Text('后台执行完成时通知我')
-                      .fontSize(FS_SM)
+                      .fontSize(FONT_XS)
                       .fontColor(T_TEXT_SECONDARY)
                       .layoutWeight(1)
                     Toggle({ type: ToggleType.Switch, isOn: this.notifyOnDone })
@@ -1149,7 +1149,7 @@ export struct UIPrefsDialog {
                       })
                     }
                   .width('100%')
-                  .margin({ top: 6 })
+                  .margin({ top: SP_S })
                   .alignItems(VerticalAlign.Center)
                   }
                 .width('100%')
@@ -1157,15 +1157,15 @@ export struct UIPrefsDialog {
 
                 Column() {
                   Text('监控告警')
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(COL_FG)
                   Text('CPU / 内存 / 磁盘连续两次采样超过阈值时推送系统通知；仅应用在后台时提醒，同一指标 15 分钟内不重复。')
-                    .fontSize(FS_XS)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
                   Row() {
                     Text('启用阈值告警')
-                      .fontSize(FS_SM)
+                      .fontSize(FONT_XS)
                       .fontColor(T_TEXT_SECONDARY)
                       .layoutWeight(1)
                     Toggle({ type: ToggleType.Switch, isOn: this.alertEnabled })
@@ -1176,7 +1176,7 @@ export struct UIPrefsDialog {
                       })
                     }
                   .width('100%')
-                  .margin({ top: 6 })
+                  .margin({ top: SP_S })
                   .alignItems(VerticalAlign.Center)
                   this.alertRow('CPU 阈值', this.alertCpu, (v: number): void => {
                     this.alertCpu = v;
@@ -1204,23 +1204,23 @@ export struct UIPrefsDialog {
               .scrollBar(BarState.Auto)
             } else if (this.uiPrefSel === 4) {
               // 文本高亮分类：预设规则 + 自定义规则
-              Column({ space: 18 }) {
+              Column({ space: SP_XL }) {
                 Text('文本高亮')
-                  .fontSize(FS_MD)
+                  .fontSize(FONT_S)
                   .fontColor(COL_FG)
                 Text('按规则自动为终端文本着色（IP、日志级别、时间戳等），规则随偏好保存。')
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(COL_FG_DIM)
                   .margin({ top: 3 })
 
                 Column() {
                   Row() {
                     Text('预设规则')
-                      .fontSize(FS_MD)
+                      .fontSize(FONT_S)
                       .fontColor(COL_FG)
                       .layoutWeight(1)
                     Text('一键全关')
-                      .fontSize(FS_SM)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_ACCENT)
                       .onClick((): void => {
                         this.highlightRules = this.highlightRules.map((r: HighlightRule): HighlightRule =>
@@ -1231,7 +1231,7 @@ export struct UIPrefsDialog {
                     }
                   .width('100%')
                   Text('覆盖 IP、URL、日志等级、时间和路径')
-                    .fontSize(FS_XS)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .width('100%')
                     .margin({ top: 2 })
@@ -1239,7 +1239,7 @@ export struct UIPrefsDialog {
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
 
-                Column({ space: 8 }) {
+                Column({ space: SP_S }) {
                   ForEach(this.highlightRules.filter((r: HighlightRule): boolean => r.builtin),
                     (r: HighlightRule): void => {
                       this.hlRuleCardBuilder(r)
@@ -1249,11 +1249,11 @@ export struct UIPrefsDialog {
 
                 Row() {
                   Text('自定义规则')
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(COL_FG)
                     .layoutWeight(1)
                   Text('一键全开')
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_ACCENT)
                     .onClick((): void => {
                       this.highlightRules = this.highlightRules.map((r: HighlightRule): HighlightRule =>
@@ -1266,18 +1266,18 @@ export struct UIPrefsDialog {
                 .alignItems(VerticalAlign.Center)
 
                 Column() {
-                  Row({ space: 6 }) {
+                  Row({ space: SP_S }) {
                     SymbolGlyph($r('sys.symbol.plus_circle'))
                       .fontSize(18)
                       .fontColor([T_TEXT_SECONDARY])
                     Text('添加规则')
-                      .fontSize(FS_SM)
+                      .fontSize(FONT_XS)
                       .fontColor(T_TEXT_SECONDARY)
                     }
                   .width('100%')
                   .height(44)
                   .justifyContent(FlexAlign.Center)
-                  .borderRadius(RADIUS_SM)
+                  .borderRadius(RAD_XS)
                   .border({ width: 1, color: T_BORDER_STRONG })
                   .onClick((): void => {
                     this.hlEditId = '';
@@ -1303,10 +1303,10 @@ export struct UIPrefsDialog {
                 Column() {
                   ForEach(this.shortcutGroups, (g: ShortcutGroup) => {
                     Text(g.title)
-                      .fontSize(FS_XS)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_FG_DIM)
                       .width('100%')
-                      .margin({ top: g.title === '终端' ? 0 : 12, bottom: 4 })
+                      .margin({ top: g.title === '终端' ? 0 : SP_M, bottom: SP_XS })
                     ForEach(g.rows, (r: ShortcutRowData) => {
                       this.ShortcutRowItem(r.keys, r.desc)
                     }, (r: ShortcutRowData): string => g.title + '|' + r.keys)
@@ -1321,13 +1321,13 @@ export struct UIPrefsDialog {
               .scrollBar(BarState.Auto)
             } else if (this.uiPrefSel === 6) {
               // 侧栏分类：快速连接 / 运行状态 / 文件系统的显示与隐藏
-              Column({ space: 18 }) {
+              Column({ space: SP_XL }) {
                 Column() {
                   Text('快速连接')
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(COL_FG)
                   Text('隐藏后点击标签栏最前面的图标可重新打开。')
-                    .fontSize(FS_XS)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
                   }
@@ -1335,7 +1335,7 @@ export struct UIPrefsDialog {
                 .alignItems(HorizontalAlign.Start)
                 Row() {
                   Text('显示快速连接')
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .fontColor(T_TEXT_SECONDARY)
                     .layoutWeight(1)
                   Toggle({ type: ToggleType.Switch, isOn: !this.sidebarCollapsed })
@@ -1350,10 +1350,10 @@ export struct UIPrefsDialog {
 
                 Column() {
                   Text('运行状态')
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(COL_FG)
                   Text('隐藏后点击设置齿轮右侧的图标可重新打开。')
-                    .fontSize(FS_XS)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
                   }
@@ -1361,7 +1361,7 @@ export struct UIPrefsDialog {
                 .alignItems(HorizontalAlign.Start)
                 Row() {
                   Text('显示运行状态')
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .fontColor(T_TEXT_SECONDARY)
                     .layoutWeight(1)
                   Toggle({ type: ToggleType.Switch, isOn: !this.monitorCollapsed })
@@ -1376,10 +1376,10 @@ export struct UIPrefsDialog {
 
                 Column() {
                   Text('文件系统')
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(COL_FG)
                   Text('隐藏后点击命令行右下角的图标可重新打开。')
-                    .fontSize(FS_XS)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
                   }
@@ -1387,7 +1387,7 @@ export struct UIPrefsDialog {
                 .alignItems(HorizontalAlign.Start)
                 Row() {
                   Text('显示文件系统')
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .fontColor(T_TEXT_SECONDARY)
                     .layoutWeight(1)
                   Toggle({ type: ToggleType.Switch, isOn: !this.sftpCollapsed })
@@ -1405,14 +1405,14 @@ export struct UIPrefsDialog {
             } else if (this.uiPrefSel === 7) {
               // 录制分类：启停时机、落盘格式、轮转策略与路径模板
               Scroll() {
-                Column({ space: 16 }) {
+                Column({ space: SP_L }) {
                   Row() {
                     Column() {
                       Text('连接后自动录制')
-                        .fontSize(FS_MD)
+                        .fontSize(FONT_S)
                         .fontColor(COL_FG)
                       Text('会话连接成功后立即开始记录，无需手动开启')
-                        .fontSize(FS_XS)
+                        .fontSize(FONT_XS)
                         .fontColor(COL_FG_DIM)
                         .margin({ top: 3 })
                     }
@@ -1430,10 +1430,10 @@ export struct UIPrefsDialog {
                   Row() {
                     Column() {
                       Text('原始字节流')
-                        .fontSize(FS_MD)
+                        .fontSize(FONT_S)
                         .fontColor(COL_FG)
                       Text('保留 ANSI 转义序列，便于事后原样回放；关闭则记录纯文本')
-                        .fontSize(FS_XS)
+                        .fontSize(FONT_XS)
                         .fontColor(COL_FG_DIM)
                         .margin({ top: 3 })
                     }
@@ -1451,10 +1451,10 @@ export struct UIPrefsDialog {
                   Row() {
                     Column() {
                       Text('每行时间戳')
-                        .fontSize(FS_MD)
+                        .fontSize(FONT_S)
                         .fontColor(COL_FG)
                       Text('文本模式下为每行输出添加时间戳（原始字节流不使用）')
-                        .fontSize(FS_XS)
+                        .fontSize(FONT_XS)
                         .fontColor(COL_FG_DIM)
                         .margin({ top: 3 })
                     }
@@ -1472,10 +1472,10 @@ export struct UIPrefsDialog {
                   Row() {
                     Column() {
                       Text('标注输入/输出方向')
-                        .fontSize(FS_MD)
+                        .fontSize(FONT_S)
                         .fontColor(COL_FG)
                       Text('区分本机输入与远端输出，便于事后检索')
-                        .fontSize(FS_XS)
+                        .fontSize(FONT_XS)
                         .fontColor(COL_FG_DIM)
                         .margin({ top: 3 })
                     }
@@ -1493,10 +1493,10 @@ export struct UIPrefsDialog {
                   Row() {
                     Column() {
                       Text('写入会话信息头')
-                        .fontSize(FS_MD)
+                        .fontSize(FONT_S)
                         .fontColor(COL_FG)
                       Text('文件开头记录协议、主机、用户名等上下文')
-                        .fontSize(FS_XS)
+                        .fontSize(FONT_XS)
                         .fontColor(COL_FG_DIM)
                         .margin({ top: 3 })
                     }
@@ -1512,13 +1512,13 @@ export struct UIPrefsDialog {
                   .width('100%')
 
                   // 轮转策略：单文件 / 按天新建 / 超过大小后新建
-                  Column({ space: 10 }) {
+                  Column({ space: SP_M }) {
                     Column() {
                       Text('文件轮转')
-                        .fontSize(FS_MD)
+                        .fontSize(FONT_S)
                         .fontColor(COL_FG)
                       Text('长时间录制时自动切分文件，避免单文件过大')
-                        .fontSize(FS_XS)
+                        .fontSize(FONT_XS)
                         .fontColor(COL_FG_DIM)
                         .margin({ top: 3 })
                     }
@@ -1533,16 +1533,16 @@ export struct UIPrefsDialog {
                     if (this.recRotation === 'size') {
                       Row() {
                         Text('单文件上限')
-                          .fontSize(FS_SM)
+                          .fontSize(FONT_XS)
                           .fontColor(COL_FG)
                           .layoutWeight(1)
                         TextInput({ text: this.recRotationMb.toString() })
                           .type(InputType.Number)
                           .width(90)
                           .height(32)
-                          .fontSize(FS_SM)
+                          .fontSize(FONT_XS)
                           .backgroundColor(T_BG_PANEL_ALT)
-                          .borderRadius(RADIUS_SM)
+                          .borderRadius(RAD_XS)
                           .onChange((v: string): void => {
                             const n = parseInt(v, 10);
                             if (!isNaN(n) && n > 0) {
@@ -1551,9 +1551,9 @@ export struct UIPrefsDialog {
                             }
                           })
                         Text('MB')
-                          .fontSize(FS_SM)
+                          .fontSize(FONT_XS)
                           .fontColor(COL_FG_DIM)
-                          .margin({ left: 6 })
+                          .margin({ left: SP_S })
                       }
                       .width('100%')
                     }
@@ -1561,13 +1561,13 @@ export struct UIPrefsDialog {
                   .width('100%')
 
                   // 路径模板：留空则用内核内置模板
-                  Column({ space: 8 }) {
+                  Column({ space: SP_S }) {
                     Column() {
                       Text('路径模板')
-                        .fontSize(FS_MD)
+                        .fontSize(FONT_S)
                         .fontColor(COL_FG)
                       Text('留空使用内核默认模板；可用占位符 {group} {session} {yyyy} {MM} {dd} {HH} {mm} {ss} {SSS} {session_short_id}')
-                        .fontSize(FS_XS)
+                        .fontSize(FONT_XS)
                         .fontColor(COL_FG_DIM)
                         .margin({ top: 3 })
                     }
@@ -1576,9 +1576,9 @@ export struct UIPrefsDialog {
                     TextInput({ text: this.recPathTemplate, placeholder: '留空使用默认模板' })
                       .width('100%')
                       .height(34)
-                      .fontSize(FS_SM)
+                      .fontSize(FONT_XS)
                       .backgroundColor(T_BG_PANEL_ALT)
-                      .borderRadius(RADIUS_SM)
+                      .borderRadius(RAD_XS)
                       .onChange((v: string): void => {
                         this.recPathTemplate = v;
                         this.onSaveTermPrefs();
@@ -1588,18 +1588,18 @@ export struct UIPrefsDialog {
 
                   Row() {
                     Text('管理录制文件（预览 / 重命名 / 删除 / 导出）')
-                      .fontSize(FS_SM)
+                      .fontSize(FONT_XS)
                       .fontColor(COL_FG)
                       .layoutWeight(1)
                     Text('打开')
-                      .fontSize(FS_SM)
+                      .fontSize(FONT_XS)
                       .fontColor(T_ACCENT)
                       .onClick((): void => {
                         this.onOpenRecManager();
                       })
                   }
                   .width('100%')
-                  .padding({ top: 4 })
+                  .padding({ top: SP_XS })
                 }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
@@ -1639,17 +1639,17 @@ export struct UIPrefsDialog {
               .scrollBar(BarState.Auto)
             } else {
               Text(this.uiPrefItems[this.uiPrefSel].label)
-                .fontSize(FS_MD + 2)
+                .fontSize(FONT_S + 2)
                 .fontColor(COL_FG)
               Text('该分类的设置项开发中，敬请期待')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
-                .margin({ top: 8 })
+                .margin({ top: SP_S })
               }
             }
           .layoutWeight(1)
           .height('100%')
-          .padding(20)
+          .padding(SP_XL)
           .alignItems(HorizontalAlign.Start)
           }
         .layoutWeight(1)
@@ -1696,24 +1696,24 @@ export struct UIPrefsDialog {
     Row() {
       Row() {
         Text(keys)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .constraintSize({ minWidth: 96, maxWidth: 190 })
-      .padding({ left: 8, right: 8 })
+      .padding({ left: SP_S, right: SP_S })
       .height(22)
-      .borderRadius(RADIUS_SM)
+      .borderRadius(RAD_XS)
       .backgroundColor(T_BG_ROOT)
       .border({ width: 1, color: T_BORDER_STRONG })
       .alignItems(VerticalAlign.Center)
       .justifyContent(FlexAlign.Center)
       Text(desc)
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_SECONDARY)
         .layoutWeight(1)
-        .margin({ left: 10 })
+        .margin({ left: SP_M })
         .maxLines(2)
     }
     .width('100%')

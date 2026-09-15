@@ -2,7 +2,7 @@
 // 菜单在打开瞬间位置/目标即已确定，故位置与面板底色由父组件计算后传入普通属性；
 // 所有动作走回调，实现留在父组件。
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_BORDER_STRONG, T_BORDER_SUBTLE, T_ACCENT,
-  T_DANGER, T_BG_PANEL, FS_SM, FS_MD, FS_XS, RADIUS_SM, RADIUS_MD } from '../model/Theme';
+  T_DANGER, T_BG_PANEL, FONT_XS, FONT_S, RAD_XS, RAD_S, SP_M, SP_S } from '../model/Theme';
 import { AiCustomAction } from '../model/ai/AiTypes';
 
 const COL_FG: string = T_TEXT_PRIMARY;
@@ -55,18 +55,18 @@ export struct TermCtxMenu {
       Column() {
         Row() {
           SymbolGlyph($r('sys.symbol.text_clipboard'))
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor([T_TEXT_SECONDARY])
             .width(24)
           Text('粘贴')
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .fontColor(T_TEXT_PRIMARY)
             .layoutWeight(1)
           }
         .width('100%')
         .height(38)
-        .padding({ left: 10, right: 10 })
-        .borderRadius(RADIUS_SM)
+        .padding({ left: SP_M, right: SP_M })
+        .borderRadius(RAD_XS)
         .onClick((): void => {
           this.onClose();
           this.onPaste();
@@ -74,18 +74,18 @@ export struct TermCtxMenu {
         if (this.hasSelection) {
           Row() {
             SymbolGlyph($r('sys.symbol.plus_square_on_square'))
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor([T_TEXT_SECONDARY])
               .width(24)
             Text('复制选区')
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(T_TEXT_PRIMARY)
               .layoutWeight(1)
             }
           .width('100%')
           .height(38)
-          .padding({ left: 10, right: 10 })
-          .borderRadius(RADIUS_SM)
+          .padding({ left: SP_M, right: SP_M })
+          .borderRadius(RAD_XS)
           .onClick((): void => {
             this.onClose();
             this.onCopy();
@@ -96,18 +96,18 @@ export struct TermCtxMenu {
           // 不依赖选区：选中内容一概没有时也能直接开问答面板
           Row() {
             Text('AI')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(T_ACCENT)
               .width(24)
             Text('AI 问答')
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(T_TEXT_PRIMARY)
               .layoutWeight(1)
             }
           .width('100%')
           .height(38)
-          .padding({ left: 10, right: 10 })
-          .borderRadius(RADIUS_SM)
+          .padding({ left: SP_M, right: SP_M })
+          .borderRadius(RAD_XS)
           .onClick((): void => {
             this.onClose();
             // 延迟触发：避开菜单遮罩的合成事件，确保结果面板正常弹出
@@ -120,11 +120,11 @@ export struct TermCtxMenu {
           ForEach(this.aiActions, (a: AiCustomAction) => {
             Row() {
               Text('AI')
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(T_ACCENT)
                 .width(24)
               Text(a.name)
-                .fontSize(FS_MD)
+                .fontSize(FONT_S)
                 .fontColor(T_TEXT_PRIMARY)
                 .layoutWeight(1)
                 .maxLines(1)
@@ -132,8 +132,8 @@ export struct TermCtxMenu {
               }
             .width('100%')
             .height(38)
-            .padding({ left: 10, right: 10 })
-            .borderRadius(RADIUS_SM)
+            .padding({ left: SP_M, right: SP_M })
+            .borderRadius(RAD_XS)
             .onClick((): void => {
               const id = a.id;
               this.onClose();
@@ -146,18 +146,18 @@ export struct TermCtxMenu {
         }
         Row() {
           SymbolGlyph($r('sys.symbol.magnifyingglass'))
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor([T_TEXT_SECONDARY])
             .width(24)
           Text('查找')
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .fontColor(T_TEXT_PRIMARY)
             .layoutWeight(1)
           }
         .width('100%')
         .height(38)
-        .padding({ left: 10, right: 10 })
-        .borderRadius(RADIUS_SM)
+        .padding({ left: SP_M, right: SP_M })
+        .borderRadius(RAD_XS)
         .onClick((): void => {
           this.onClose();
           // 延迟打开：同一次点击的合成事件可能落在菜单遮罩上导致其立即关闭
@@ -168,36 +168,36 @@ export struct TermCtxMenu {
         Divider().color(T_BORDER_SUBTLE).margin({ top: 3, bottom: 3 })
         Row() {
           SymbolGlyph(this.recording ? $r('sys.symbol.stop_circle') : $r('sys.symbol.record_circle'))
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor([this.recording ? T_DANGER : T_TEXT_SECONDARY])
             .width(24)
           Text(this.recording ? '停止录制' : '开始录制')
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .fontColor(this.recording ? T_DANGER : T_TEXT_PRIMARY)
             .layoutWeight(1)
           }
         .width('100%')
         .height(38)
-        .padding({ left: 10, right: 10 })
-        .borderRadius(RADIUS_SM)
+        .padding({ left: SP_M, right: SP_M })
+        .borderRadius(RAD_XS)
         .onClick((): void => {
           this.onClose();
           this.onToggleRecord();
         })
         Row() {
           SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor([T_TEXT_SECONDARY])
             .width(24)
           Text('导出录制')
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .fontColor(T_TEXT_PRIMARY)
             .layoutWeight(1)
           }
         .width('100%')
         .height(38)
-        .padding({ left: 10, right: 10 })
-        .borderRadius(RADIUS_SM)
+        .padding({ left: SP_M, right: SP_M })
+        .borderRadius(RAD_XS)
         .onClick((): void => {
           this.onClose();
           // 延迟触发：避开菜单遮罩的合成事件，确保文件选择器正常弹出
@@ -207,18 +207,18 @@ export struct TermCtxMenu {
         })
         Row() {
           SymbolGlyph($r('sys.symbol.folder'))
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor([T_TEXT_SECONDARY])
             .width(24)
           Text('录制文件')
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .fontColor(T_TEXT_PRIMARY)
             .layoutWeight(1)
           }
         .width('100%')
         .height(38)
-        .padding({ left: 10, right: 10 })
-        .borderRadius(RADIUS_SM)
+        .padding({ left: SP_M, right: SP_M })
+        .borderRadius(RAD_XS)
         .onClick((): void => {
           this.onClose();
           // 延迟触发：同一次点击的合成事件会让新弹窗立即被遮罩关闭
@@ -228,18 +228,18 @@ export struct TermCtxMenu {
         })
         Row() {
           SymbolGlyph($r('sys.symbol.doc_text'))
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor([T_TEXT_SECONDARY])
             .width(24)
           Text('导出日志')
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .fontColor(T_TEXT_PRIMARY)
             .layoutWeight(1)
           }
         .width('100%')
         .height(38)
-        .padding({ left: 10, right: 10 })
-        .borderRadius(RADIUS_SM)
+        .padding({ left: SP_M, right: SP_M })
+        .borderRadius(RAD_XS)
         .onClick((): void => {
           this.onClose();
           // 延迟触发：避开菜单遮罩的合成事件，确保文件选择器正常弹出
@@ -250,46 +250,46 @@ export struct TermCtxMenu {
         Divider().color(T_BORDER_SUBTLE).margin({ top: 3, bottom: 3 })
         Row() {
           SymbolGlyph($r('sys.symbol.eraser_line'))
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor([T_TEXT_SECONDARY])
             .width(24)
           Text('清屏')
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .fontColor(T_TEXT_PRIMARY)
             .layoutWeight(1)
           }
         .width('100%')
         .height(38)
-        .padding({ left: 10, right: 10 })
-        .borderRadius(RADIUS_SM)
+        .padding({ left: SP_M, right: SP_M })
+        .borderRadius(RAD_XS)
         .onClick((): void => {
           this.onClose();
           this.onClear();
         })
         Row() {
           SymbolGlyph($r('sys.symbol.trash'))
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor([T_TEXT_SECONDARY])
             .width(24)
           Text('全部清除')
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .fontColor(T_TEXT_PRIMARY)
             .layoutWeight(1)
           }
         .width('100%')
         .height(38)
-        .padding({ left: 10, right: 10 })
-        .borderRadius(RADIUS_SM)
+        .padding({ left: SP_M, right: SP_M })
+        .borderRadius(RAD_XS)
         .onClick((): void => {
           this.onClose();
           this.onClearAll();
         })
       }
       .width(130)
-      .padding(6)
+      .padding(SP_S)
       .backgroundColor(this.panelBg)
       .backdropBlur(24)
-      .borderRadius(RADIUS_SM)
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: T_BORDER_STRONG })
       .position({ x: this.menuX, y: this.menuY })
     }
@@ -328,48 +328,48 @@ export struct TabCtxMenu {
         })
       Column() {
         Text('复制连接')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontColor(T_TEXT_PRIMARY)
           .width('100%')
           .height(36)
-          .padding({ left: 12 })
-          .borderRadius(RADIUS_SM)
+          .padding({ left: SP_M })
+          .borderRadius(RAD_XS)
           .onClick((): void => {
             this.onDuplicateTab(this.tabId);
             this.onClose();
           })
         Divider().color(T_BORDER_SUBTLE).margin({ top: 2, bottom: 2 })
         Text('关闭')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontColor(T_TEXT_PRIMARY)
           .width('100%')
           .height(36)
-          .padding({ left: 12 })
-          .borderRadius(RADIUS_SM)
+          .padding({ left: SP_M })
+          .borderRadius(RAD_XS)
           .onClick((): void => {
             const id = this.tabId;
             this.onClose();
             this.onCloseTab(id);
           })
         Text('关闭其他')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontColor(T_TEXT_PRIMARY)
           .width('100%')
           .height(36)
-          .padding({ left: 12 })
-          .borderRadius(RADIUS_SM)
+          .padding({ left: SP_M })
+          .borderRadius(RAD_XS)
           .onClick((): void => {
             const id = this.tabId;
             this.onClose();
             this.onCloseOthers(id);
           })
         Text('关闭右侧标签')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontColor(T_TEXT_PRIMARY)
           .width('100%')
           .height(36)
-          .padding({ left: 12 })
-          .borderRadius(RADIUS_SM)
+          .padding({ left: SP_M })
+          .borderRadius(RAD_XS)
           .onClick((): void => {
             const id = this.tabId;
             this.onClose();
@@ -377,23 +377,25 @@ export struct TabCtxMenu {
           })
         Divider().color(T_BORDER_SUBTLE).margin({ top: 2, bottom: 2 })
         Text('关闭全部')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontColor(T_DANGER)
           .width('100%')
           .height(36)
-          .padding({ left: 12 })
-          .borderRadius(RADIUS_SM)
+          .padding({ left: SP_M })
+          .borderRadius(RAD_XS)
           .onClick((): void => {
             this.onClose();
             this.onCloseAll();
           })
       }
       .width(180)
-      .padding(6)
-      .backgroundColor(T_BG_PANEL)
-      .borderRadius(RADIUS_SM)
+      .padding(SP_S)
+      // 底色由父组件按「弹窗不透明度」设置注入，与终端菜单保持一致（此前误用 T_BG_PANEL 写死）
+      .backgroundColor(this.panelBg)
+      .backdropBlur(24)
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: T_BORDER_STRONG })
-      // 跟随触发点弹出（右键=鼠标位置；长按=居中回退）
+      // 跟随触发标签弹出（位置由父组件按标签矩形换算后传入）
       .position({ x: this.menuX, y: this.menuY })
     }
     .width('100%')

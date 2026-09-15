@@ -30,22 +30,11 @@ export const T_DELETE_RED: string = '#f85149';
 export const T_TERM_BG: string = '#0d1117';           // --df-bg-terminal
 export const T_TERM_FG: string = '#c9d1d9';           // terminal.foreground
 
-// 字号（基准值，移动端略放大保证可读性）
-export const FS_XS: number = 11;
-export const FS_SM: number = 12;
-export const FS_MD: number = 13;
-export const FS_LG: number = 15;
-export const FS_XL: number = 18;
-
-// 圆角
-export const RADIUS_SM: number = 4;
-export const RADIUS_MD: number = 6;
-export const RADIUS_LG: number = 10;
-
 // ============================================================================
 // 设计基座（P1）
-// 上方颜色与 FS_/RADIUS_ 为既有常量，保持原值不动，避免影响现存 UI。
-// 以下为新增 token，新代码一律引用这里；旧常量的迁移按 P4 分批进行。
+// 上方颜色为既有常量，保持原值不动，避免影响现存 UI。
+// 以下为唯一 token 来源，新代码一律引用这里。
+// 旧的 FS_/RADIUS_ 常量与散落的间距/圆角/动效数值已在 P4 全量迁移，定义已删除。
 // ============================================================================
 
 // ── 动效时长（对齐系统四档，不要自创数值）────────────────────────────────
@@ -116,7 +105,7 @@ export const T_INPUT_BG: string = '#1b1d23';
 export const T_BTN_NEUTRAL: string = '#30333c';
 
 // 面板卡片
-export const DIALOG_RADIUS: number = RAD_M;      // 12：替代 RAADIUS_LG(10)/RADIUS_MD(6) 混用
+export const DIALOG_RADIUS: number = RAD_M;      // 12：替代旧 RADIUS_LG(10)/RADIUS_MD(6) 混用
 export const DIALOG_BLUR: number = 24;           // backdropBlur 半径（沿用既有值）
 export const DIALOG_MAX_H: string = '88%';       // 面板最大高度占比
 

@@ -18,8 +18,7 @@ import { SshKeyEntry, SshKeyStore } from '../model/SshKey';
 import {
   T_BG_PANEL, T_BG_ELEVATED, T_BORDER_SUBTLE, T_BORDER_STRONG, T_TEXT_PRIMARY,
   T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DANGER, T_SUCCESS, T_WARNING,
-  T_BTN_SECONDARY, FS_XS, FS_SM, FS_MD, FS_LG, RADIUS_SM, RADIUS_MD
-} from '../model/Theme';
+  T_BTN_SECONDARY, FONT_XS, FONT_S, FONT_M, RAD_XS, RAD_S, SP_XS, SP_M, SP_L, SP_S, SP_XL } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 
 /** 「装到服务器」的目标：必须是已连接的会话 */
@@ -318,15 +317,15 @@ export struct KeyManagerDialog {
     password: boolean) {
     Column() {
       Text(label)
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_SECONDARY)
         .width('100%')
       TextInput({ text: value, placeholder: placeholder })
         .type(password ? InputType.Password : InputType.Normal)
         .width('100%')
         .height(34)
-        .margin({ top: 4 })
-        .borderRadius(RADIUS_SM)
+        .margin({ top: SP_XS })
+        .borderRadius(RAD_XS)
         .backgroundColor('#33FFFFFF')
         .fontColor(T_TEXT_PRIMARY)
         .placeholderColor(T_TEXT_MUTED)
@@ -341,13 +340,13 @@ export struct KeyManagerDialog {
   @Builder
   smallBtn(label: string, color: string, action: () => void) {
     Text(label)
-      .fontSize(FS_XS)
+      .fontSize(FONT_XS)
       .fontColor(color)
       .backgroundColor(T_BTN_SECONDARY)
-      .borderRadius(RADIUS_SM)
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: T_BORDER_SUBTLE })
       .padding({ left: 9, right: 9, top: 5, bottom: 5 })
-      .margin({ right: 6, top: 6 })
+      .margin({ right: SP_S, top: SP_S })
       .onClick((): void => {
         action();
       })
@@ -359,7 +358,7 @@ export struct KeyManagerDialog {
       Row() {
         Column() {
           Text(k.name)
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .fontColor(T_TEXT_PRIMARY)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -367,7 +366,7 @@ export struct KeyManagerDialog {
           Text((k.algorithm.length > 0 ? k.algorithm : '未知算法')
             + ' · ' + (k.fingerprint.length > 0 ? k.fingerprint : '未解析')
             + ' · ' + fmtTime(k.createdAt))
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_MUTED)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -379,21 +378,21 @@ export struct KeyManagerDialog {
 
         if (this.isSelected(k)) {
           Text('使用中')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor('#000000')
             .backgroundColor(T_SUCCESS)
-            .borderRadius(RADIUS_SM)
-            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-            .margin({ left: 6 })
+            .borderRadius(RAD_XS)
+            .padding({ left: SP_S, right: SP_S, top: 2, bottom: 2 })
+            .margin({ left: SP_S })
         }
         if (k.encrypted) {
           Text('有口令')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(T_WARNING)
             .border({ width: 1, color: T_WARNING })
-            .borderRadius(RADIUS_SM)
-            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-            .margin({ left: 6 })
+            .borderRadius(RAD_XS)
+            .padding({ left: SP_S, right: SP_S, top: 2, bottom: 2 })
+            .margin({ left: SP_S })
         }
       }
       .width('100%')
@@ -422,17 +421,17 @@ export struct KeyManagerDialog {
       .width('100%')
     }
     .width('100%')
-    .padding(10)
+    .padding(SP_M)
     .backgroundColor(T_BG_ELEVATED)
-    .borderRadius(RADIUS_MD)
+    .borderRadius(RAD_S)
     .border({ width: 1, color: T_BORDER_SUBTLE })
   }
 
   @Builder
   genForm() {
-    Column({ space: 10 }) {
+    Column({ space: SP_M }) {
       Text('生成新密钥')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_PRIMARY)
         .width('100%')
       this.field('备注名', '例如：github / 生产跳板机', this.genName, (v: string): void => {
@@ -442,7 +441,7 @@ export struct KeyManagerDialog {
         (v: string): void => {
           this.genComment = v;
         }, false)
-      Row({ space: 10 }) {
+      Row({ space: SP_M }) {
         Column() {
           this.field('口令（可选）', '留空则不加密', this.genPass, (v: string): void => {
             this.genPass = v;
@@ -460,15 +459,15 @@ export struct KeyManagerDialog {
       .alignItems(VerticalAlign.Top)
 
       Text('算法固定 ed25519。设置口令会用 OpenSSH 标准方式加密私钥，连接时需要输入。')
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_MUTED)
         .width('100%')
 
-      Row({ space: 10 }) {
+      Row({ space: SP_M }) {
         Button('取消')
           .layoutWeight(1)
           .height(34)
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .backgroundColor('#33FFFFFF')
           .fontColor(T_TEXT_PRIMARY)
           .onClick((): void => {
@@ -477,7 +476,7 @@ export struct KeyManagerDialog {
         Button('生成')
           .layoutWeight(1)
           .height(34)
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .backgroundColor(T_ACCENT)
           .fontColor(Color.White)
           .onClick((): void => {
@@ -487,26 +486,26 @@ export struct KeyManagerDialog {
       .width('100%')
     }
     .width('100%')
-    .padding(12)
+    .padding(SP_M)
     .backgroundColor(T_BG_ELEVATED)
-    .borderRadius(RADIUS_MD)
+    .borderRadius(RAD_S)
     .border({ width: 1, color: T_BORDER_STRONG })
   }
 
   @Builder
   body() {
     Scroll() {
-      Column({ space: 12 }) {
+      Column({ space: SP_M }) {
         Text('密钥存放在应用沙箱内，私钥以密文保存、不落明文；连接时解密后直接交给 SSH 层。')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .width('100%')
 
-        Row({ space: 10 }) {
+        Row({ space: SP_M }) {
           Button('生成新密钥')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .backgroundColor(T_ACCENT)
             .fontColor(Color.White)
             .onClick((): void => {
@@ -515,7 +514,7 @@ export struct KeyManagerDialog {
           Button('导入私钥')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .backgroundColor('#33FFFFFF')
             .fontColor(T_TEXT_PRIMARY)
             .onClick((): void => {
@@ -530,10 +529,10 @@ export struct KeyManagerDialog {
 
         if (this.keys.length === 0) {
           Text('还没有密钥。可以生成一把新的，或从文件管理器导入既有的私钥。')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_MUTED)
             .width('100%')
-            .padding({ top: 20, bottom: 20 })
+            .padding({ top: SP_XL, bottom: SP_XL })
             .textAlign(TextAlign.Center)
         } else {
           ForEach(this.keys, (k: SshKeyEntry): void => {
@@ -542,7 +541,7 @@ export struct KeyManagerDialog {
         }
       }
       .width('100%')
-      .padding(16)
+      .padding(SP_L)
     }
     .width('100%')
     .align(Alignment.TopStart)
@@ -570,13 +569,13 @@ export struct KeyManagerDialog {
 
   @Builder
   promptLayerBody() {
-      Column({ space: 10 }) {
+      Column({ space: SP_M }) {
         Text(this.promptTitle)
-          .fontSize(FS_LG)
+          .fontSize(FONT_M)
           .fontColor(T_TEXT_PRIMARY)
           .width('100%')
         Text(this.promptHint)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .width('100%')
         this.field('口令', '密钥口令', this.promptPass, (v: string): void => {
@@ -584,15 +583,15 @@ export struct KeyManagerDialog {
         }, true)
         if (this.promptError.length > 0) {
           Text(this.promptError)
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(T_DANGER)
             .width('100%')
         }
-        Row({ space: 10 }) {
+        Row({ space: SP_M }) {
           Button('取消')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .backgroundColor('#33FFFFFF')
             .fontColor(T_TEXT_PRIMARY)
             .onClick((): void => {
@@ -601,7 +600,7 @@ export struct KeyManagerDialog {
           Button('确定')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .backgroundColor(T_ACCENT)
             .fontColor(Color.White)
             .onClick((): void => {
@@ -611,7 +610,7 @@ export struct KeyManagerDialog {
         .width('100%')
       }
       .width('100%')
-      .padding(16)
+      .padding(SP_L)
   }
 
   @Builder
@@ -631,23 +630,23 @@ export struct KeyManagerDialog {
 
   @Builder
   targetLayerBody() {
-      Column({ space: 10 }) {
+      Column({ space: SP_M }) {
         Text('安装到哪台服务器')
-          .fontSize(FS_LG)
+          .fontSize(FONT_M)
           .fontColor(T_TEXT_PRIMARY)
           .width('100%')
         Text('公钥将追加到该主机 ~/.ssh/authorized_keys')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .width('100%')
         ForEach(this.connected, (t: SshTarget): void => {
           Text(t.label)
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .fontColor(T_TEXT_PRIMARY)
             .width('100%')
-            .padding(10)
+            .padding(SP_M)
             .backgroundColor(T_BG_ELEVATED)
-            .borderRadius(RADIUS_SM)
+            .borderRadius(RAD_XS)
             .border({ width: 1, color: T_BORDER_SUBTLE })
             .onClick((): void => {
               const k = this.targetKey;
@@ -659,7 +658,7 @@ export struct KeyManagerDialog {
         Button('取消')
           .width('100%')
           .height(34)
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .backgroundColor('#33FFFFFF')
           .fontColor(T_TEXT_PRIMARY)
           .onClick((): void => {
@@ -667,7 +666,7 @@ export struct KeyManagerDialog {
           })
       }
       .width('100%')
-      .padding(16)
+      .padding(SP_L)
   }
 
   @Builder
@@ -687,19 +686,19 @@ export struct KeyManagerDialog {
 
   @Builder
   renameLayerBody() {
-      Column({ space: 10 }) {
+      Column({ space: SP_M }) {
         Text('重命名密钥')
-          .fontSize(FS_LG)
+          .fontSize(FONT_M)
           .fontColor(T_TEXT_PRIMARY)
           .width('100%')
         this.field('备注名', '例如：github', this.renameText, (v: string): void => {
           this.renameText = v;
         }, false)
-        Row({ space: 10 }) {
+        Row({ space: SP_M }) {
           Button('取消')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .backgroundColor('#33FFFFFF')
             .fontColor(T_TEXT_PRIMARY)
             .onClick((): void => {
@@ -708,7 +707,7 @@ export struct KeyManagerDialog {
           Button('保存')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_MD)
+            .fontSize(FONT_S)
             .backgroundColor(T_ACCENT)
             .fontColor(Color.White)
             .onClick((): void => {
@@ -718,7 +717,7 @@ export struct KeyManagerDialog {
         .width('100%')
       }
       .width('100%')
-      .padding(16)
+      .padding(SP_L)
   }
 
   build() {

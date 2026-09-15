@@ -8,7 +8,7 @@ import { DiskInfo } from '../model/Types';
 import { TermTab, ProcRow, GpuRow, NpuRow } from '../model/TermTab';
 import { T_BG_ROOT, T_BG_PANEL, T_BORDER_SUBTLE,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S, SP_XS, SP_S, SP_M } from '../model/Theme';
 
 // 加速卡面板最多同时铺开的卡片数（GPU / NPU 各一张，其余折叠为计数行）
 const ACCEL_CARD_LIMIT: number = 1;
@@ -83,7 +83,7 @@ struct StatRow {
   build() {
     Row() {
       Text(this.label)
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_SECONDARY)
         .width(52)
         .maxLines(1)
@@ -94,9 +94,9 @@ struct StatRow {
           .height('100%')
           .backgroundColor(this.barColor)
         Text(Math.round(this.percent()) + '%')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_PRIMARY)
-          .margin({ left: 6 })
+          .margin({ left: SP_S })
       }
       .width('100%')
       .height(14)
@@ -106,12 +106,12 @@ struct StatRow {
       .clip(true)
 
       Text(this.detail())
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_MUTED)
         .textAlign(TextAlign.End)
         .maxLines(1)
         .width(72)
-        .margin({ left: 6 })
+        .margin({ left: SP_S })
     }
     .width('100%')
     .height(22)
@@ -156,24 +156,24 @@ struct NetGraph {
     Column() {
       Row() {
         Text('↑')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_SUCCESS)
         Text(this.upText())
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .margin({ left: 2 })
         Text('↓')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_ACCENT)
-          .margin({ left: 6 })
+          .margin({ left: SP_S })
         Text(this.downText())
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .margin({ left: 2 })
         Blank()
         if (this.ifaceText() !== '') {
           Text(this.ifaceText())
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_MUTED)
         }
       }
@@ -217,7 +217,7 @@ struct TrendRow {
   build() {
     Row() {
       Text(this.label)
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_MUTED)
         .width(30)
         .maxLines(1)
@@ -237,7 +237,7 @@ struct TrendRow {
       .layoutWeight(1)
       .alignItems(VerticalAlign.Bottom)
       Text(Math.round(this.current()) + '%')
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_MUTED)
         .width(32)
         .textAlign(TextAlign.End)
@@ -328,18 +328,18 @@ export struct MonitorPanel {
         Circle({ width: 8, height: 8 })
           .fill(this.tab.connected ? T_SUCCESS : (this.tab.status.indexOf('连接中') >= 0 ? T_WARNING : T_TEXT_MUTED))
         Text('运行状态')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontWeight(FontWeight.Medium)
           .fontColor(T_TEXT_PRIMARY)
-          .margin({ left: 6 })
+          .margin({ left: SP_S })
         // 系统信息入口（紧跟标题，与右侧折叠钮拉开距离防误触）：仅已连接可用
         SymbolGlyph($r('sys.symbol.info_circle'))
           .fontSize(16)
           .fontColor([this.tab.connected ? T_ACCENT : T_TEXT_MUTED])
           .width(22)
           .height(22)
-          .borderRadius(RADIUS_SM)
-          .margin({ left: 4 })
+          .borderRadius(RAD_XS)
+          .margin({ left: SP_XS })
           .opacity(this.tab.connected ? 1 : 0.4)
           .onClick((): void => {
             if (this.tab.connected) {
@@ -363,7 +363,7 @@ export struct MonitorPanel {
       // host 行：IP 右侧常驻硬件架构，下一行操作系统（sysinfoQuery 采集后显示）
       Row() {
         Text(this.tab.session ? this.tab.session.displayHost() : '未连接')
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -377,19 +377,19 @@ export struct MonitorPanel {
           })
         if (this.sysKvOf('ARCH') !== '') {
           Text(this.sysKvOf('ARCH'))
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_MUTED)
             .maxLines(1)
-            .margin({ left: 6 })
+            .margin({ left: SP_S })
         }
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
-      .margin({ top: 4 })
+      .margin({ top: SP_XS })
 
       if (this.sysKvOf('OS') !== '') {
         Text(this.sysKvOf('OS'))
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .width('100%')
           .margin({ top: 2 })
@@ -397,11 +397,11 @@ export struct MonitorPanel {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
 
-      Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
+      Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
 
       // ── 服务器资源 ──────────────────────────────────────────────────────
       Text('服务器资源')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_SECONDARY)
         .width('100%')
         .maxLines(1)
@@ -411,17 +411,17 @@ export struct MonitorPanel {
         StatRow({ tab: this.tab, label: '缓存', barColor: T_WARNING, mode: 'cache' })
       }
       .width('100%')
-      .margin({ top: 6 })
+      .margin({ top: SP_S })
 
       // 系统负载（1/5/15 分钟平均，新监控数据源提供）
       Row() {
         Text('负载')
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .width(52)
           .maxLines(1)
         Text(this.tab.loadText)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .layoutWeight(1)
           .maxLines(1)
@@ -435,38 +435,38 @@ export struct MonitorPanel {
       TrendRow({ tab: this.tab, label: 'CPU', mode: 'cpu' })
       TrendRow({ tab: this.tab, label: '内存', mode: 'mem' })
 
-      Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
+      Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
 
       // ── 网络（远端 + 本机）─────────────────────────────────────────────
       NetGraph({ tab: this.tab, local: false })
       Text('本机')
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_MUTED)
         .width('100%')
-        .margin({ top: 6 })
+        .margin({ top: SP_S })
       NetGraph({ tab: this.tab, local: true })
 
-      Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
+      Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
 
       // ── 磁盘（路径 | 可用/大小，行底为用量色块）─────────────────────────
       Row() {
         Text('路径')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .layoutWeight(1)
         Text('可用/大小')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
       }
       .width('100%')
-      .padding({ left: 6, right: 6 })
+      .padding({ left: SP_S, right: SP_S })
 
       if (this.tab.diskList.length === 0) {
         Text(this.tab.connected ? '采集中...' : '未连接')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .width('100%')
-          .padding({ left: 6, top: 3, bottom: 3 })
+          .padding({ left: SP_S, top: 3, bottom: 3 })
       }
       Scroll() {
         Column() {
@@ -481,18 +481,18 @@ export struct MonitorPanel {
                   : (d.percent as number) > 0.75 ? '#5affff00' : '#334d9eff')
               Row() {
                 Text(d.path)
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_PRIMARY)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .layoutWeight(1)
                 Text(d.avail + '/' + d.size)
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_SECONDARY)
-                  .margin({ left: 6 })
+                  .margin({ left: SP_S })
               }
               .width('100%')
-              .padding({ left: 6, right: 6 })
+              .padding({ left: SP_S, right: SP_S })
             }
             .width('100%')
             .height(20)
@@ -512,7 +512,7 @@ export struct MonitorPanel {
       // 三者都靠脚本探测，无对应硬件/工具时 available=false 或列表为空，
       // 整个区块不渲染，普通服务器上不占版面。
       if (this.accelVisible()) {
-        Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
+        Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
 
         Scroll() {
           Column() {
@@ -528,12 +528,12 @@ export struct MonitorPanel {
             }
             if (this.gpuInxiHint() !== '') {
               Text(this.gpuInxiHint())
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(T_TEXT_MUTED)
                 .width('100%')
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .padding({ left: 6, top: 2, bottom: 2 })
+                .padding({ left: SP_S, top: 2, bottom: 2 })
             }
             ForEach(this.npus().slice(0, ACCEL_CARD_LIMIT), (n: NpuRow) => {
               this.AccelCard('NPU' + n.index, n.name, n.utilization_aicore_percent,
@@ -555,56 +555,56 @@ export struct MonitorPanel {
         .scrollBar(BarState.Off)
       }
 
-      Divider().color(T_BORDER_SUBTLE).margin({ top: 8, bottom: 8 })
+      Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
 
       // ── 进程（ps top-18 by CPU，活动标签 3s 轮询）──
       Row() {
         Text('进程')
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .layoutWeight(1)
         // 可操作性提示：进程行支持点开菜单（终止 / 优先级 / 端口）
         Text('点击行操作')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
-          .margin({ right: 6 })
+          .margin({ right: SP_S })
         if (this.tab.procUser !== '') {
           Text(this.tab.procUser)
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_MUTED)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
       }
       .width('100%')
-      .padding({ left: 6, right: 6 })
+      .padding({ left: SP_S, right: SP_S })
 
       Row() {
         Text('CPU%')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .width(40)
           .textAlign(TextAlign.End)
         Text('MEM%')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .width(40)
           .textAlign(TextAlign.End)
         Text('命令')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .layoutWeight(1)
-          .margin({ left: 6 })
+          .margin({ left: SP_S })
       }
       .width('100%')
-      .padding({ left: 6, right: 6, top: 2 })
+      .padding({ left: SP_S, right: SP_S, top: 2 })
 
       if (this.tab.procs.length === 0) {
         Text(this.tab.connected ? '采集中...' : '未连接')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .width('100%')
-          .padding({ left: 6, top: 3, bottom: 3 })
+          .padding({ left: SP_S, top: 3, bottom: 3 })
       } else {
         Scroll() {
           Column() {
@@ -636,7 +636,7 @@ export struct MonitorPanel {
         Column() {
           Row() {
             Text(this.tab.execTitle.length > 0 ? this.tab.execTitle : '执行结果')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(this.tab.execOk ? T_SUCCESS : T_DANGER)
               .layoutWeight(1)
               .maxLines(1)
@@ -656,7 +656,7 @@ export struct MonitorPanel {
 
           Scroll() {
             Text(this.tab.execOut)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_SECONDARY)
               .width('100%')
           }
@@ -666,16 +666,16 @@ export struct MonitorPanel {
           .scrollBar(BarState.Off)
         }
         .width('100%')
-        .padding(6)
-        .margin({ bottom: 6 })
-        .borderRadius(RADIUS_SM)
+        .padding(SP_S)
+        .margin({ bottom: SP_S })
+        .borderRadius(RAD_XS)
         .backgroundColor('#22888888')
       }
 
       // 版本行 + 关于入口（exclamationmark_circle，颜色对齐上方系统信息图标的 accent）
       Row({ space: 5 }) {
         Text('QuickTerm v2.1.0')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
         SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
           .fontSize(14)
@@ -688,13 +688,13 @@ export struct MonitorPanel {
       }
       .width('100%')
       .justifyContent(FlexAlign.Center)
-      .margin({ top: 6 })
+      .margin({ top: SP_S })
     }
     .width('100%')
     .height('100%')
-    .padding(10)
+    .padding(SP_M)
     .backgroundColor(this.wallpaperTint) // 半透明面板底：壁纸透出且文字可读
-    .borderRadius(RADIUS_MD)
+    .borderRadius(RAD_S)
     .border({ width: 1, color: T_BORDER_SUBTLE })
     .alignItems(HorizontalAlign.Start)
   }
@@ -709,21 +709,21 @@ export struct MonitorPanel {
     Column() {
       Row() {
         Text(tag)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_ACCENT)
           .maxLines(1)
         Text(name)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_PRIMARY)
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ left: 4 })
+          .margin({ left: SP_XS })
       }
       .width('100%')
       .height(16)
       .alignItems(VerticalAlign.Center)
-      .padding({ left: 6, right: 6 })
+      .padding({ left: SP_S, right: SP_S })
 
       Row() {
         // 利用率色块条：宽度即利用率，颜色按阈值告警（绿/黄/红）
@@ -740,19 +740,19 @@ export struct MonitorPanel {
         .clip(true)
 
         Text(fmtPercent(util))
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_PRIMARY)
           .width(32)
           .textAlign(TextAlign.End)
-          .margin({ left: 4 })
+          .margin({ left: SP_XS })
         Text(fmtAccelMem(usedMb, totalMb, sharedMem))
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .layoutWeight(1)
           .textAlign(TextAlign.End)
           .maxLines(1)
         Text(fmtTemp(temp))
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .width(28)
           .textAlign(TextAlign.End)
@@ -760,7 +760,7 @@ export struct MonitorPanel {
       .width('100%')
       .height(18)
       .alignItems(VerticalAlign.Center)
-      .padding({ left: 6, right: 6 })
+      .padding({ left: SP_S, right: SP_S })
     }
     .width('100%')
     .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
@@ -770,11 +770,11 @@ export struct MonitorPanel {
   @Builder
   AccelMore(tag: string, total: number) {
     Text('另有 ' + (total - ACCEL_CARD_LIMIT) + ' 张 ' + tag + ' 未展开')
-      .fontSize(FS_XS)
+      .fontSize(FONT_XS)
       .fontColor(T_TEXT_MUTED)
       .width('100%')
       .height(16)
-      .padding({ left: 6 })
+      .padding({ left: SP_S })
   }
 
   // 容器摘要行：运行/总数 + docker 版本，点击进入容器管理
@@ -782,14 +782,14 @@ export struct MonitorPanel {
   DockerLine() {
     Row() {
       Text('Docker')
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(T_ACCENT)
       Text(this.dockerTail() + ' 容器')
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_PRIMARY)
-        .margin({ left: 4 })
+        .margin({ left: SP_XS })
       Text(this.dockerVersion())
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_MUTED)
         .layoutWeight(1)
         .maxLines(1)
@@ -804,7 +804,7 @@ export struct MonitorPanel {
     .width('100%')
     .height(20)
     .alignItems(VerticalAlign.Center)
-    .padding({ left: 6, right: 6 })
+    .padding({ left: SP_S, right: SP_S })
     .onClick((): void => {
       this.onDocker();
     })
@@ -832,26 +832,26 @@ struct ProcLineView {
         .backgroundColor('#334d9eff')
       Row() {
         Text(this.p.cpu)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .width(40)
           .textAlign(TextAlign.End)
         Text(this.p.mem)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .width(40)
           .textAlign(TextAlign.End)
         Text(this.p.command)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_PRIMARY)
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ left: 6 })
+          .margin({ left: SP_S })
       }
       .width('100%')
       .height('100%')
-      .padding({ left: 6, right: 6 })
+      .padding({ left: SP_S, right: SP_S })
       .alignItems(VerticalAlign.Center)
     }
     .width('100%')

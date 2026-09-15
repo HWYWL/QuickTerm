@@ -1,8 +1,8 @@
 // 高亮规则编辑弹窗（从 Index.ets 抽出）
 // 表单字段（name/pattern/color/ignoreCase）经 @Link 写回父组件；保存/关闭走回调。
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
-  T_BORDER_SUBTLE, T_BORDER_STRONG, T_BG_ELEVATED, FS_XS, FS_SM, FS_MD, RADIUS_SM,
-  SP_L, SP_M } from '../model/Theme';
+  T_BORDER_SUBTLE, T_BORDER_STRONG, T_BG_ELEVATED, FONT_XS, FONT_S, RAD_XS,
+  SP_L, SP_M, SP_XS, SP_S } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 
 const COL_FG: string = T_TEXT_PRIMARY;
@@ -57,19 +57,19 @@ export struct HlRuleDialog {
 
   @Builder
   body() {
-    Column({ space: 12 }) {
+    Column({ space: SP_M }) {
         Column() {
           Text('规则名称')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_SECONDARY)
             .width('100%')
           TextInput({ text: this.name, placeholder: '例如：业务错误码' })
             .height(34)
-            .borderRadius(RADIUS_SM)
+            .borderRadius(RAD_XS)
             .backgroundColor('#33FFFFFF')
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
-            .margin({ top: 4 })
+            .margin({ top: SP_XS })
             .onChange((v: string): void => {
               this.name = v;
             })
@@ -79,16 +79,16 @@ export struct HlRuleDialog {
 
         Column() {
           Text('正则表达式')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_SECONDARY)
             .width('100%')
           TextInput({ text: this.pattern, placeholder: '例如：\\bERROR\\b' })
             .height(34)
-            .borderRadius(RADIUS_SM)
+            .borderRadius(RAD_XS)
             .backgroundColor('#33FFFFFF')
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
-            .margin({ top: 4 })
+            .margin({ top: SP_XS })
             .onChange((v: string): void => {
               this.pattern = v;
             })
@@ -98,10 +98,10 @@ export struct HlRuleDialog {
 
         Row() {
           Text('高亮颜色')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_SECONDARY)
             .layoutWeight(1)
-          Row({ space: 6 }) {
+          Row({ space: SP_S }) {
             Row()
               .width(20)
               .height(20)
@@ -114,7 +114,7 @@ export struct HlRuleDialog {
             TextInput({ text: this.color })
               .width(90)
               .height(30)
-              .borderRadius(RADIUS_SM)
+              .borderRadius(RAD_XS)
               .backgroundColor('#33FFFFFF')
               .fontColor(COL_FG)
               .onChange((v: string): void => {
@@ -131,9 +131,9 @@ export struct HlRuleDialog {
 
         // 颜色选择器（点击色块展开）：预设色板 + 色相滑块 + Hex 输入
         if (this.showPicker) {
-          Column({ space: 8 }) {
+          Column({ space: SP_S }) {
             Text('系统预设颜色')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
               .width('100%')
             Grid() {
@@ -156,9 +156,9 @@ export struct HlRuleDialog {
             .rowsGap(6)
             .height(96)
 
-            Row({ space: 8 }) {
+            Row({ space: SP_S }) {
               Text('色相')
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
                 .width(30)
               Slider({ value: this.hue, min: 0, max: 360, step: 1 })
@@ -179,15 +179,15 @@ export struct HlRuleDialog {
             .alignItems(VerticalAlign.Center)
             }
           .width('100%')
-          .padding(10)
-          .borderRadius(RADIUS_SM)
+          .padding(SP_M)
+          .borderRadius(RAD_XS)
           .backgroundColor('#26262B')
           .border({ width: 1, color: T_BORDER_STRONG })
           }
 
         Row() {
           Text('忽略大小写')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_SECONDARY)
             .layoutWeight(1)
           Toggle({ type: ToggleType.Switch, isOn: this.ignoreCase })
@@ -199,11 +199,11 @@ export struct HlRuleDialog {
         .width('100%')
         .alignItems(VerticalAlign.Center)
 
-        Row({ space: 10 }) {
+        Row({ space: SP_M }) {
           Button('取消')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
             .fontColor(COL_FG)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
@@ -213,7 +213,7 @@ export struct HlRuleDialog {
           Button('确定')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(COL_ACCENT)
             .fontColor(Color.White)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
@@ -222,7 +222,7 @@ export struct HlRuleDialog {
             })
           }
         .width('100%')
-        .margin({ top: 4 })
+        .margin({ top: SP_XS })
       }
     .width('100%')
     .padding({ left: SP_L, right: SP_L, bottom: SP_L, top: SP_M })

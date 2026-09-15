@@ -33,8 +33,9 @@ import { FormatUtil } from '../model/FormatUtil';
 import { KeyEncoder } from '../model/KeyEncoder';
 import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED,
   T_BORDER_SUBTLE, T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM, RADIUS_MD,
-  T_BTN_SECONDARY, T_INPUT_BG, T_BTN_NEUTRAL, DIALOG_W_S, DIALOG_MASK, withAlpha } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
+  T_BTN_SECONDARY, T_INPUT_BG, T_BTN_NEUTRAL, DIALOG_W_S, DIALOG_MASK, withAlpha,
+  DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_SCROLL, SP_S, SP_XS, SP_M, SP_XL, SP_L } from '../model/Theme';
 import { DialogShell } from '../view/DialogShell';
 import { WelcomeView } from '../view/WelcomeView';
 import { SessionDialogView } from '../view/SessionDialogView';
@@ -8698,14 +8699,14 @@ struct Index {
           .fontColor([COL_ACCENT])
           .width(22)
         Text('进入当前目录')
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .layoutWeight(1)
       }
       .width('100%')
       .height(34)
-      .padding({ left: 8, right: 8 })
-      .borderRadius(RADIUS_SM)
+      .padding({ left: SP_S, right: SP_S })
+      .borderRadius(RAD_XS)
       .backgroundColor(this.cdSelIndex < 0 ? '#4a90e255' : COL_PANEL)
       .alignItems(VerticalAlign.Center)
       .onClick((): void => {
@@ -8720,7 +8721,7 @@ struct Index {
                 .fontColor(['#5b9bd5'])
                 .width(22)
               Text(e.name + '/')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG)
                 .layoutWeight(1)
                 .maxLines(1)
@@ -8728,8 +8729,8 @@ struct Index {
               }
             .width('100%')
             .height(30)
-            .padding({ left: 8, right: 8 })
-            .borderRadius(RADIUS_SM)
+            .padding({ left: SP_S, right: SP_S })
+            .borderRadius(RAD_XS)
             .backgroundColor(this.cdSelIndex === i ? '#4a90e255' : Color.Transparent)
             .onClick((): void => {
               this.confirmCdEntry(i);
@@ -8740,12 +8741,12 @@ struct Index {
       .width('100%')
       .constraintSize({ maxHeight: 176 })
       .scrollBar(BarState.Off)
-      .margin({ top: 4 })
+      .margin({ top: SP_XS })
     }
     .width(260)
-    .padding(6)
+    .padding(SP_S)
     .backgroundColor(COL_SIDEBAR)
-    .borderRadius(RADIUS_SM)
+    .borderRadius(RAD_XS)
     .border({ width: 1, color: T_BORDER_STRONG })
     .shadow({ radius: 12, color: '#000000a0' })
     .position({
@@ -9307,7 +9308,7 @@ struct Index {
       .justifyContent(FlexAlign.Center)
       // 展开时把手并入面板：底色对齐面板、描边转透明，与面板拼成一块完整表面。
       .backgroundColor(this.rdpSideOpen ? '#F01C1E24' : '#CC1C1E24')
-      .borderRadius({ topLeft: RADIUS_SM, bottomLeft: RADIUS_SM })
+      .borderRadius({ topLeft: RAD_XS, bottomLeft: RAD_XS })
       .border({ width: 1, color: this.rdpSideOpen ? Color.Transparent : T_BORDER_STRONG })
       // 阴影挂在把手自身而不是外层 Row：展开时工具条贴屏幕右缘，不需要浮起感；
       // 收起时只有把手露在屏幕边，轻阴影刚好勾出它的轮廓。
@@ -9348,11 +9349,11 @@ struct Index {
         }))
 
       // 工具条面板：会话信息 + 全部操作
-      Column({ space: 8 }) {
+      Column({ space: SP_S }) {
         // 会话名 + 连接状态
-        Column({ space: 4 }) {
+        Column({ space: SP_XS }) {
           Text(this.rdpSession !== null ? this.rdpSession.displayName() : '远程桌面')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_PRIMARY)
             .fontWeight(FontWeight.Medium)
             .maxLines(2)
@@ -9365,7 +9366,7 @@ struct Index {
               .borderRadius(3)
               .backgroundColor(this.rdpConnected ? '#3FB950' : '#E5A50A')
             Text(this.rdpStatus)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_MUTED)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -9381,13 +9382,13 @@ struct Index {
 
         // 刷新画面（请求原生重发关键帧）
         Text('刷新画面')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_PRIMARY)
           .width('100%')
           .height(32)
           .textAlign(TextAlign.Center)
           .backgroundColor('#26FFFFFF')
-          .borderRadius(RADIUS_SM)
+          .borderRadius(RAD_XS)
           .border({ width: 1, color: T_BORDER_STRONG })
           .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
           .onClick((): void => {
@@ -9403,7 +9404,7 @@ struct Index {
           Text(this.vncDisplay.layoutReported
             ? ('显示器（' + this.vncDisplay.screens.length.toString() + ' 块）')
             : '显示器（未上报布局）')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_MUTED)
             .width('100%')
             .textAlign(TextAlign.Start)
@@ -9414,7 +9415,7 @@ struct Index {
             ForEach(this.vncDisplay.screens, (s: VncScreenItem, index: number): void => {
               Text('屏幕 ' + (index + 1).toString() + ' · ' +
                 s.width.toString() + 'x' + s.height.toString())
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(this.vncScreenSelected(s) ? Color.White : T_TEXT_PRIMARY)
                 .width('100%')
                 .height(32)
@@ -9422,7 +9423,7 @@ struct Index {
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .backgroundColor(this.vncScreenSelected(s) ? T_ACCENT : '#26FFFFFF')
-                .borderRadius(RADIUS_SM)
+                .borderRadius(RAD_XS)
                 .border({ width: 1, color: T_BORDER_STRONG })
                 .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                 .onClick((): void => {
@@ -9432,13 +9433,13 @@ struct Index {
               'vnc_screen_' + s.id.toString() + '_' + index.toString())
 
             Text('全部桌面')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(this.vncIsFullDesktop() ? Color.White : T_TEXT_PRIMARY)
               .width('100%')
               .height(32)
               .textAlign(TextAlign.Center)
               .backgroundColor(this.vncIsFullDesktop() ? T_ACCENT : '#26FFFFFF')
-              .borderRadius(RADIUS_SM)
+              .borderRadius(RAD_XS)
               .border({ width: 1, color: T_BORDER_STRONG })
               .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick((): void => {
@@ -9446,41 +9447,41 @@ struct Index {
               })
           } else {
             Text('全屏')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(this.vncRatioSelected('full') ? Color.White : T_TEXT_PRIMARY)
               .width('100%')
               .height(32)
               .textAlign(TextAlign.Center)
               .backgroundColor(this.vncRatioSelected('full') ? T_ACCENT : '#26FFFFFF')
-              .borderRadius(RADIUS_SM)
+              .borderRadius(RAD_XS)
               .border({ width: 1, color: T_BORDER_STRONG })
               .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick((): void => {
                 this.selectVncRatio('full');
               })
 
-            Row({ space: 6 }) {
+            Row({ space: SP_S }) {
               Text('左半')
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(this.vncRatioSelected('left') ? Color.White : T_TEXT_PRIMARY)
                 .layoutWeight(1)
                 .height(32)
                 .textAlign(TextAlign.Center)
                 .backgroundColor(this.vncRatioSelected('left') ? T_ACCENT : '#26FFFFFF')
-                .borderRadius(RADIUS_SM)
+                .borderRadius(RAD_XS)
                 .border({ width: 1, color: T_BORDER_STRONG })
                 .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                 .onClick((): void => {
                   this.selectVncRatio('left');
                 })
               Text('右半')
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(this.vncRatioSelected('right') ? Color.White : T_TEXT_PRIMARY)
                 .layoutWeight(1)
                 .height(32)
                 .textAlign(TextAlign.Center)
                 .backgroundColor(this.vncRatioSelected('right') ? T_ACCENT : '#26FFFFFF')
-                .borderRadius(RADIUS_SM)
+                .borderRadius(RAD_XS)
                 .border({ width: 1, color: T_BORDER_STRONG })
                 .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                 .onClick((): void => {
@@ -9489,28 +9490,28 @@ struct Index {
             }
             .width('100%')
 
-            Row({ space: 6 }) {
+            Row({ space: SP_S }) {
               Text('上半')
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(this.vncRatioSelected('top') ? Color.White : T_TEXT_PRIMARY)
                 .layoutWeight(1)
                 .height(32)
                 .textAlign(TextAlign.Center)
                 .backgroundColor(this.vncRatioSelected('top') ? T_ACCENT : '#26FFFFFF')
-                .borderRadius(RADIUS_SM)
+                .borderRadius(RAD_XS)
                 .border({ width: 1, color: T_BORDER_STRONG })
                 .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                 .onClick((): void => {
                   this.selectVncRatio('top');
                 })
               Text('下半')
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(this.vncRatioSelected('bottom') ? Color.White : T_TEXT_PRIMARY)
                 .layoutWeight(1)
                 .height(32)
                 .textAlign(TextAlign.Center)
                 .backgroundColor(this.vncRatioSelected('bottom') ? T_ACCENT : '#26FFFFFF')
-                .borderRadius(RADIUS_SM)
+                .borderRadius(RAD_XS)
                 .border({ width: 1, color: T_BORDER_STRONG })
                 .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                 .onClick((): void => {
@@ -9523,13 +9524,13 @@ struct Index {
 
         // 性能监视悬浮面板开关
         Text('性能监视')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(this.rdpShowStats ? Color.White : T_TEXT_PRIMARY)
           .width('100%')
           .height(32)
           .textAlign(TextAlign.Center)
           .backgroundColor(this.rdpShowStats ? T_ACCENT : '#26FFFFFF')
-          .borderRadius(RADIUS_SM)
+          .borderRadius(RAD_XS)
           .border({ width: 1, color: T_BORDER_STRONG })
           .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
           .onClick((): void => {
@@ -9538,13 +9539,13 @@ struct Index {
 
         // 静音 / 取消静音
         Text(this.rdpMuted ? '取消静音' : '静音')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(this.rdpMuted ? Color.White : T_TEXT_PRIMARY)
           .width('100%')
           .height(32)
           .textAlign(TextAlign.Center)
           .backgroundColor(this.rdpMuted ? T_ACCENT : '#26FFFFFF')
-          .borderRadius(RADIUS_SM)
+          .borderRadius(RAD_XS)
           .border({ width: 1, color: T_BORDER_STRONG })
           .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
           .onClick((): void => {
@@ -9553,13 +9554,13 @@ struct Index {
 
         // Ctrl+Alt+Del 组合键
         Text('Ctrl+Alt+Del')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_PRIMARY)
           .width('100%')
           .height(32)
           .textAlign(TextAlign.Center)
           .backgroundColor('#26FFFFFF')
-          .borderRadius(RADIUS_SM)
+          .borderRadius(RAD_XS)
           .border({ width: 1, color: T_BORDER_STRONG })
           .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
           .onClick((): void => {
@@ -9568,36 +9569,36 @@ struct Index {
 
         // 断开连接
         Text('断开连接')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(Color.White)
           .width('100%')
           .height(32)
           .textAlign(TextAlign.Center)
           .backgroundColor('#E5484D')
-          .borderRadius(RADIUS_SM)
+          .borderRadius(RAD_XS)
           .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
           .onClick((): void => {
             this.disconnectRdp();
           })
       }
       .width(RDP_SIDE_W)
-      .padding(8)
+      .padding(SP_S)
       .justifyContent(FlexAlign.Center)
       .backgroundColor('#F01C1E24')
       // 展开时与把手合并为同一表面：左侧圆角归零、描边整体转透明。
       // 留着左侧描边会在接缝处出现一条与面板等高的竖线；
       // 留着左侧圆角会在接缝处留下两个缺口；外侧描边就是那圈「淡淡黑边」。
-      .borderRadius({ topLeft: this.rdpSideOpen ? 0 : RADIUS_SM,
-        bottomLeft: this.rdpSideOpen ? 0 : RADIUS_SM })
+      .borderRadius({ topLeft: this.rdpSideOpen ? 0 : RAD_XS,
+        bottomLeft: this.rdpSideOpen ? 0 : RAD_XS })
       .border({ width: 1, color: this.rdpSideOpen ? Color.Transparent : T_BORDER_STRONG })
     }
     .translate({ x: this.rdpSideDragging ? this.rdpSideDragDx
       : (this.rdpSideOpen ? 0 : RDP_SIDE_W) })
-    .animation(this.rdpSideDragging ? { duration: 0 } : { duration: 240, curve: Curve.EaseOut })
+    .animation(this.rdpSideDragging ? { duration: 0 } : { duration: DUR_PANEL, curve: CURVE_STD })
     // 展开时由 Row 自己补底色，把把手上下那两块 18 宽的空窗填成面板色，
     // 工具条才是一整块；收起时置空，只留把手那 18×112 露在屏幕边缘。
     .backgroundColor(this.rdpSideOpen ? '#F01C1E24' : '#00000000')
-    .borderRadius({ topLeft: RADIUS_SM, bottomLeft: RADIUS_SM })
+    .borderRadius({ topLeft: RAD_XS, bottomLeft: RAD_XS })
     // 注意：阴影不要再挂回 Row。Row 的高度由面板决定（远高于把手），
     // 阴影会沿整个 Row 轮廓铺设，在把手上下方的空窗位置画出暗色带。
   }
@@ -9721,19 +9722,19 @@ struct Index {
 
   @Builder
   rdpCertBody() {
-    Column({ space: 14 }) {
+    Column({ space: SP_L }) {
         Text('远程桌面证书验证')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontWeight(FontWeight.Medium)
           .fontColor(COL_FG)
         Text(this.rdpProbe !== null ? (this.rdpProbe.host + ':' + this.rdpProbe.port) : '')
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.rdpProbe !== null && this.rdpProbe.riskFlags.length > 0) {
           Text('风险: ' + this.rdpProbe.riskFlags.join(' / '))
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor('#E5A50A')
             .width('100%')
             .textAlign(TextAlign.Center)
@@ -9741,7 +9742,7 @@ struct Index {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         Text('SHA256 指纹\n' + (this.rdpProbe !== null ? this.rdpProbe.fingerprintSha256 : ''))
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .maxLines(8)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -9749,18 +9750,18 @@ struct Index {
           .textAlign(TextAlign.Center)
         if (this.rdpProbe !== null && this.rdpProbe.subject.length > 0) {
           Text('证书主体: ' + this.rdpProbe.subject)
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_MUTED)
             .width('100%')
             .textAlign(TextAlign.Center)
             .maxLines(3)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           Button('拒绝')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
             .fontColor(COL_FG)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
@@ -9770,7 +9771,7 @@ struct Index {
           Button('接受')
             .layoutWeight(1)
             .height(34)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .backgroundColor(T_ACCENT)
             .fontColor(Color.White)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
@@ -9781,7 +9782,7 @@ struct Index {
         .width('100%')
       }
     .width('100%')
-    .padding(20)
+    .padding(SP_XL)
     .alignItems(HorizontalAlign.Center)
   }
 
@@ -9793,21 +9794,21 @@ struct Index {
     Row() {
       Circle({ width: 8, height: 8 })
         .fill(T_DANGER)
-        .margin({ right: 6 })
+        .margin({ right: SP_S })
       Text(this.termRecording
         ? ('录制中 ' + this.recElapsed)
         : ('后台录制中 · ' + this.recordingTabIds().length + ' 个会话'))
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_PRIMARY)
         .layoutWeight(1)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.termRecording) {
         Text('停止')
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(T_DANGER)
-          .padding({ left: 10, right: 10, top: 2, bottom: 2 })
-          .borderRadius(RADIUS_SM)
+          .padding({ left: SP_M, right: SP_M, top: 2, bottom: 2 })
+          .borderRadius(RAD_XS)
           .border({ width: 1, color: T_DANGER })
           .onClick((): void => {
             // 走既有流程：停止后自动弹出系统保存选择器
@@ -9815,11 +9816,11 @@ struct Index {
           })
       }
       Text('录制文件')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_SECONDARY)
-        .padding({ left: 10, right: 10, top: 2, bottom: 2 })
-        .margin({ left: 8 })
-        .borderRadius(RADIUS_SM)
+        .padding({ left: SP_M, right: SP_M, top: 2, bottom: 2 })
+        .margin({ left: SP_S })
+        .borderRadius(RAD_XS)
         .border({ width: 1, color: T_BORDER_SUBTLE })
         .onClick((): void => {
           this.showRecManager = true;
@@ -9827,9 +9828,9 @@ struct Index {
     }
     .width('100%')
     .height(26)
-    .padding({ left: 10, right: 6 })
+    .padding({ left: SP_M, right: SP_S })
     .backgroundColor(T_BG_ELEVATED)
-    .borderRadius(RADIUS_SM)
+    .borderRadius(RAD_XS)
     .margin({ bottom: 2 })
     .alignItems(VerticalAlign.Center)
   }
@@ -9851,25 +9852,25 @@ struct Index {
       if (this.activeEnvTag.length > 0) {
         Row() {
           Text(envLabel(this.activeEnvTag))
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontWeight(FontWeight.Bold)
             .fontColor('#FFFFFF')
-            .margin({ right: 8 })
+            .margin({ right: SP_S })
           Text(this.activeEnvName)
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor('#E6FFFFFF')
             .layoutWeight(1)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text('环境标记')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor('#B3FFFFFF')
         }
         .width('100%')
         .height(24)
-        .padding({ left: 10, right: 10 })
+        .padding({ left: SP_M, right: SP_M })
         .backgroundColor(envTint(this.activeEnvTag, 'AA'))
-        .borderRadius(RADIUS_SM)
+        .borderRadius(RAD_XS)
         .margin({ bottom: 2 })
         .alignItems(VerticalAlign.Center)
       }
@@ -9946,7 +9947,7 @@ struct Index {
           })
         // 顶部内联搜索栏（Ctrl+F 弹出）：搜索已打印日志，回车跳下一个
         if (this.showSearchBar) {
-          Row({ space: 6 }) {
+          Row({ space: SP_S }) {
             TextInput({ text: this.searchTerm, placeholder: '搜索已打印日志' })
               .id('term_search_input')
               .layoutWeight(1)
@@ -10007,7 +10008,7 @@ struct Index {
               })
             }
           .width('100%')
-          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+          .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_S })
           .backgroundColor(withAlpha('#1e2026', this.dialogOpacity))
           .backdropBlur(24)
           .border({ width: { bottom: 1 }, color: COL_BORDER })
@@ -10025,7 +10026,7 @@ struct Index {
     // 文件模块折叠时终端画布向下扩展占满：内容保持顶部对齐，新日志继续向下滚动
     .height((this.sftpCollapsed ? 100 : this.terminalHeightPct) + '%')
     // 高度变化（折叠/展开/分隔条拖动收尾）平滑过渡
-    .animation({ duration: 280, curve: Curve.Friction })
+    .animation({ duration: DUR_PANEL, curve: CURVE_SCROLL })
     .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层与壁纸（画布自绘半透明背景）
     .border({ width: { bottom: 1 }, color: COL_BORDER })
   }
@@ -10034,44 +10035,44 @@ struct Index {
   pathToolbar() {
     Row() {
       Text('Files')
-        .fontSize(FS_MD)
+        .fontSize(FONT_S)
         .fontColor(this.fileTab === 0 ? Color.White : COL_FG_DIM)
-        .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-        .borderRadius(RADIUS_SM)
+        .padding({ left: SP_M, right: SP_M, top: 5, bottom: 5 })
+        .borderRadius(RAD_XS)
         .backgroundColor(this.fileTab === 0 ? COL_ACCENT : Color.Transparent)
         .hoverEffect(HoverEffect.None)
         .onClick((): void => {
           this.fileTab = 0;
         })
       Text('收藏')
-        .fontSize(FS_MD)
+        .fontSize(FONT_S)
         .fontColor(this.fileTab === 1 ? Color.White : COL_FG_DIM)
-        .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-        .borderRadius(RADIUS_SM)
+        .padding({ left: SP_M, right: SP_M, top: 5, bottom: 5 })
+        .borderRadius(RAD_XS)
         .backgroundColor(this.fileTab === 1 ? COL_ACCENT : Color.Transparent)
-        .margin({ left: 6 })
+        .margin({ left: SP_S })
         .hoverEffect(HoverEffect.None)
         .onClick((): void => {
           this.fileTab = 1;
         })
       Text('Tunnels')
-        .fontSize(FS_MD)
+        .fontSize(FONT_S)
         .fontColor(this.fileTab === 2 ? Color.White : COL_FG_DIM)
-        .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-        .borderRadius(RADIUS_SM)
+        .padding({ left: SP_M, right: SP_M, top: 5, bottom: 5 })
+        .borderRadius(RAD_XS)
         .backgroundColor(this.fileTab === 2 ? COL_ACCENT : Color.Transparent)
-        .margin({ left: 6 })
+        .margin({ left: SP_S })
         .hoverEffect(HoverEffect.None)
         .onClick((): void => {
           this.fileTab = 2;
         })
       Text(this.sftpPath)
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
-        .margin({ left: 10 })
+        .margin({ left: SP_M })
       SymbolGlyph($r('sys.symbol.plus_square_on_square'))
         .fontSize(15)
         .fontColor([COL_FG_DIM])
@@ -10100,7 +10101,7 @@ struct Index {
         })
       Button('上传')
         .height(28)
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .backgroundColor(COL_ACCENT)
         .fontColor(Color.White)
         .margin({ left: 2 })
@@ -10110,22 +10111,22 @@ struct Index {
         })
       Button('记录')
         .height(28)
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .backgroundColor(T_BTN_SECONDARY)
         .fontColor(COL_FG)
         .border({ width: 1, color: COL_BORDER })
-        .margin({ left: 4 })
+        .margin({ left: SP_XS })
         .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
         .onClick((): void => {
           this.openTransfers();
         })
       Button('刷新')
         .height(28)
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .backgroundColor(T_BTN_SECONDARY)
         .fontColor(COL_FG)
         .border({ width: 1, color: COL_BORDER })
-        .margin({ left: 4 })
+        .margin({ left: SP_XS })
         .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
         .onClick((): void => {
           this.sftpList();
@@ -10136,8 +10137,8 @@ struct Index {
         .fontColor([COL_FG_DIM])
         .width(28)
         .height(28)
-        .borderRadius(RADIUS_SM)
-        .margin({ left: 4 })
+        .borderRadius(RAD_XS)
+        .margin({ left: SP_XS })
         .hoverEffect(HoverEffect.None)
         .onClick((): void => {
           this.sftpCollapsed = true;
@@ -10146,7 +10147,7 @@ struct Index {
     }
     .width('100%')
     .height(40)
-    .padding({ left: 8, right: 8 })
+    .padding({ left: SP_S, right: SP_S })
     .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层
     .alignItems(VerticalAlign.Center)
     .border({ width: { bottom: 1 }, color: COL_BORDER })
@@ -10156,15 +10157,15 @@ struct Index {
   treePanel() {
     Column() {
       Text('目录树')
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
         .width('100%')
-        .padding({ left: 12, top: 8, bottom: 6 })
+        .padding({ left: SP_M, top: SP_S, bottom: SP_S })
       if (this.sftpTreeNodes.length === 0) {
         Text(this.isTerminalActive() && this.activeTab.connected ? '加载中...' : '连接后自动加载')
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
-          .padding({ left: 12, top: 6 })
+          .padding({ left: SP_M, top: SP_S })
       } else {
         List({ space: 0 }) {
           ForEach(this.sftpTreeNodes, (node: SftpTreeNode) => {
@@ -10183,9 +10184,9 @@ struct Index {
                 SymbolGlyph($r('sys.symbol.folder'))
                   .fontSize(12)
                   .fontColor(['#e2c08d'])
-                  .margin({ left: 2, right: 6 })
+                  .margin({ left: 2, right: SP_S })
                 Text(node.name)
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(node.path === this.sftpPath ? Color.White : COL_FG)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -10193,8 +10194,8 @@ struct Index {
                 }
               .width('100%')
               .height(28)
-              .padding({ left: 6, right: 6 })
-              .borderRadius(RADIUS_SM)
+              .padding({ left: SP_S, right: SP_S })
+              .borderRadius(RAD_XS)
               .backgroundColor(node.path === this.sftpPath
                 ? '#4a90e233'
                 : (this.hoveredTree === node.path ? COL_PANEL : Color.Transparent))
@@ -10222,7 +10223,7 @@ struct Index {
       }
       .width('100%')
       .height(28)
-      .padding({ left: 10, right: 10 })
+      .padding({ left: SP_M, right: SP_M })
       .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层
       .border({ width: { top: 1 }, color: COL_BORDER })
       .alignItems(VerticalAlign.Center)
@@ -10246,7 +10247,7 @@ struct Index {
               .width(26)
             Column() {
               Text(this.uploadName)
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -10261,11 +10262,11 @@ struct Index {
                 Text(this.uploadTotal > 0
                   ? Math.floor(this.uploadDone * 100 / this.uploadTotal) + '%'
                   : this.sftpFmtSize(this.uploadDone))
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(COL_FG_DIM)
                   .width(44)
                   .textAlign(TextAlign.End)
-                  .margin({ left: 6 })
+                  .margin({ left: SP_S })
                 }
               .width('100%')
               .alignItems(VerticalAlign.Center)
@@ -10274,18 +10275,18 @@ struct Index {
             .alignItems(HorizontalAlign.Start)
             Button('取消')
               .height(24)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .backgroundColor(Color.Transparent)
               .fontColor(COL_RED)
               .border({ width: 1, color: COL_BORDER })
-              .margin({ left: 6 })
+              .margin({ left: SP_S })
               .onClick((): void => {
                 this.cancelUpload();
               })
             }
           .width('100%')
           .height(44)
-          .padding({ left: 6, right: 6 })
+          .padding({ left: SP_S, right: SP_S })
           .backgroundColor(Color.Transparent) // 融入毛玻璃文件面板
           .border({ width: { bottom: 1 }, color: COL_BORDER })
           .alignItems(VerticalAlign.Center)
@@ -10299,7 +10300,7 @@ struct Index {
               .width(26)
             Column() {
               Text(this.downloadName)
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -10314,11 +10315,11 @@ struct Index {
                 Text(this.downloadTotal > 0
                   ? Math.floor(this.downloadDone * 100 / this.downloadTotal) + '%'
                   : this.sftpFmtSize(this.downloadDone))
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(COL_FG_DIM)
                   .width(44)
                   .textAlign(TextAlign.End)
-                  .margin({ left: 6 })
+                  .margin({ left: SP_S })
                 }
               .width('100%')
               .alignItems(VerticalAlign.Center)
@@ -10327,18 +10328,18 @@ struct Index {
             .alignItems(HorizontalAlign.Start)
             Button('取消')
               .height(24)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .backgroundColor(Color.Transparent)
               .fontColor(COL_RED)
               .border({ width: 1, color: COL_BORDER })
-              .margin({ left: 6 })
+              .margin({ left: SP_S })
               .onClick((): void => {
                 this.cancelDownload();
               })
             }
           .width('100%')
           .height(44)
-          .padding({ left: 6, right: 6 })
+          .padding({ left: SP_S, right: SP_S })
           .backgroundColor(Color.Transparent) // 融入毛玻璃文件面板
           .border({ width: { bottom: 1 }, color: COL_BORDER })
           .alignItems(VerticalAlign.Center)
@@ -10353,23 +10354,23 @@ struct Index {
               this.toggleSelectAll();
             })
           Text('名称')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
             .layoutWeight(1)
           Text('大小')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
             .width(70)
             .textAlign(TextAlign.End)
           Text('修改时间')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
             .width(130)
             .textAlign(TextAlign.End)
           }
         .width('100%')
         .height(32)
-        .padding({ left: 10, right: 12 })
+        .padding({ left: SP_M, right: SP_M })
         .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层
         .alignItems(VerticalAlign.Center)
         .border({ width: { bottom: 1 }, color: COL_BORDER })
@@ -10377,7 +10378,7 @@ struct Index {
         if (this.sftpEntries.length === 0 && !this.sftpLoading) {
           Column() {
             Text(this.isTerminalActive() && this.activeTab.connected ? '目录为空或加载失败' : '连接后自动加载文件')
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(COL_FG_DIM)
             }
           .layoutWeight(1)
@@ -10393,11 +10394,11 @@ struct Index {
                     .fontColor(COL_ACCENT)
                     .width(26)
                   SymbolGlyph(e.isDir ? $r('sys.symbol.folder') : $r('sys.symbol.doc_text'))
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor([this.entryIconColor(e)])
-                    .margin({ right: 8 })
+                    .margin({ right: SP_S })
                   Text(e.name)
-                    .fontSize(FS_MD)
+                    .fontSize(FONT_S)
                     .fontColor(this.selectedNames.indexOf(e.name) >= 0 || this.fileMenuEntry?.name === e.name
                       ? Color.White
                       : COL_FG)
@@ -10405,19 +10406,19 @@ struct Index {
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                   Text(e.isDir ? '-' : this.sftpFmtSize(e.size))
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .width(70)
                     .textAlign(TextAlign.End)
                   Text(this.fmtFullTime(e.mtime))
-                    .fontSize(FS_SM)
+                    .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .width(130)
                     .textAlign(TextAlign.End)
                   }
                 .width('100%')
                 .height(34)
-                .padding({ left: 10, right: 12 })
+                .padding({ left: SP_M, right: SP_M })
                 .backgroundColor(this.selectedNames.indexOf(e.name) >= 0 || this.fileMenuEntry?.name === e.name
                   ? '#4a90e22e'
                   : (this.hoveredName === e.name ? COL_PANEL : Color.Transparent))
@@ -10455,26 +10456,26 @@ struct Index {
         Column() {
           Row() {
             Text('收藏')
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(COL_FG)
               .fontWeight(FontWeight.Medium)
               .layoutWeight(1)
           }
           .width('100%')
           .height(38)
-          .padding({ left: 10, right: 10 })
+          .padding({ left: SP_M, right: SP_M })
           .alignItems(VerticalAlign.Center)
           .border({ width: { bottom: 1 }, color: COL_BORDER })
 
           if (this.favorites.length === 0) {
             Column() {
               Text('暂无收藏')
-                .fontSize(FS_MD)
+                .fontSize(FONT_S)
                 .fontColor(COL_FG_DIM)
               Text('在文件列表右键选择“添加到收藏夹”')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
-                .margin({ top: 4 })
+                .margin({ top: SP_XS })
             }
             .layoutWeight(1)
             .width('100%')
@@ -10485,11 +10486,11 @@ struct Index {
                 ListItem() {
                   Row() {
                     SymbolGlyph($r('sys.symbol.folder'))
-                      .fontSize(FS_MD)
+                      .fontSize(FONT_S)
                       .fontColor(['#e2c08d'])
-                      .margin({ right: 8 })
+                      .margin({ right: SP_S })
                     Text(p)
-                      .fontSize(FS_MD)
+                      .fontSize(FONT_S)
                       .fontColor(COL_FG)
                       .layoutWeight(1)
                       .maxLines(1)
@@ -10505,7 +10506,7 @@ struct Index {
                   }
                   .width('100%')
                   .height(34)
-                  .padding({ left: 10, right: 8 })
+                  .padding({ left: SP_M, right: SP_S })
                   .onClick((): void => {
                     this.sftpOpenFavorite(p);
                   })
@@ -10524,13 +10525,13 @@ struct Index {
         Column() {
           Row() {
             Text('隧道')
-              .fontSize(FS_MD)
+              .fontSize(FONT_S)
               .fontColor(COL_FG)
               .fontWeight(FontWeight.Medium)
               .layoutWeight(1)
             Button('添加')
               .height(26)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .backgroundColor(COL_ACCENT)
               .fontColor(Color.White)
               .onClick((): void => {
@@ -10538,30 +10539,30 @@ struct Index {
               })
             Button('全部停止')
               .height(26)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .backgroundColor(Color.Transparent)
               .fontColor(COL_FG_DIM)
               .border({ width: 1, color: COL_BORDER })
-              .margin({ left: 6 })
+              .margin({ left: SP_S })
               .onClick((): void => {
                 this.stopAllTunnels();
               })
             }
           .width('100%')
           .height(38)
-          .padding({ left: 10, right: 10 })
+          .padding({ left: SP_M, right: SP_M })
           .alignItems(VerticalAlign.Center)
           .border({ width: { bottom: 1 }, color: COL_BORDER })
 
           if (this.tunnels.length === 0) {
             Column() {
               Text('暂无隧道')
-                .fontSize(FS_MD)
+                .fontSize(FONT_S)
                 .fontColor(COL_FG_DIM)
               Text('添加本地(-L)/远程(-R)/动态(-D)端口转发')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
-                .margin({ top: 4 })
+                .margin({ top: SP_XS })
               }
             .layoutWeight(1)
             .width('100%')
@@ -10647,21 +10648,21 @@ struct Index {
     Column() {
       Row() {
         Text(tun.kind)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(Color.White)
           .fontWeight(FontWeight.Medium)
-          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .padding({ left: SP_S, right: SP_S, top: 2, bottom: 2 })
           .borderRadius(4)
           .backgroundColor(this.tunnelKindColor(tun.kind))
         Text(tun.name.length > 0 ? tun.name : `${tun.listen}:${tun.actualPort > 0 ? tun.actualPort : tun.listenPort}`)
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontColor(COL_FG)
-          .margin({ left: 8 })
+          .margin({ left: SP_S })
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
         Text(this.tunnelStateText(tun.state))
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(this.tunnelStateColor(tun.state))
         }
       .width('100%')
@@ -10669,7 +10670,7 @@ struct Index {
 
       Row() {
         Text(`${tun.listen}:${tun.actualPort > 0 ? tun.actualPort : tun.listenPort} → ${tun.target}:${tun.targetPort}`)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -10679,7 +10680,7 @@ struct Index {
 
       if (tun.msg.length > 0) {
         Text(tun.msg)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(COL_RED)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -10687,7 +10688,7 @@ struct Index {
       }
     }
     .width('100%')
-    .padding({ left: 10, right: 12, top: 7, bottom: 7 })
+    .padding({ left: SP_M, right: SP_M, top: 7, bottom: 7 })
     .alignItems(HorizontalAlign.Start)
     .border({ width: { bottom: 1 }, color: COL_BORDER })
   }
@@ -10777,7 +10778,7 @@ struct Index {
         // 显隐转场：向下滑出 / 从下方滑入
         .transition(TransitionEffect.translate({ y: 420 })
           .combine(TransitionEffect.OPACITY)
-          .animation({ duration: 280, curve: Curve.Friction }))
+          .animation({ duration: DUR_PANEL, curve: CURVE_SCROLL }))
       }
       }
       .width('100%')
@@ -10790,15 +10791,15 @@ struct Index {
       }
       .width(36)
       .height(36)
-      .borderRadius(RADIUS_SM)
+      .borderRadius(RAD_XS)
       .backgroundColor('#66000000')
-      .margin(10)
+      .margin(SP_M)
       .justifyContent(FlexAlign.Center)
       .alignItems(VerticalAlign.Center)
       .visibility(this.sftpCollapsed ? Visibility.Visible : Visibility.None)
       // 出现/消失淡入淡出
       .transition(TransitionEffect.OPACITY
-        .animation({ duration: 200, curve: Curve.EaseInOut }))
+        .animation({ duration: DUR_BASE, curve: CURVE_STD }))
       .onClick((): void => {
         this.sftpCollapsed = false;
       })
@@ -10976,7 +10977,7 @@ struct Index {
       // 显隐转场：向右滑出 / 从右滑入
       .transition(TransitionEffect.translate({ x: this.monitorWidth })
         .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 280, curve: Curve.Friction }))
+        .animation({ duration: DUR_PANEL, curve: CURVE_SCROLL }))
     }
   }
 
@@ -10985,12 +10986,12 @@ struct Index {
   MenuRow(label: string, color: ResourceColor, action: () => void) {
     Row() {
       Text(label)
-        .fontSize(FS_MD)
+        .fontSize(FONT_S)
         .fontColor(color)
         .width('100%')
         .height(34)
-        .padding({ left: 12 })
-        .borderRadius(RADIUS_SM)
+        .padding({ left: SP_M })
+        .borderRadius(RAD_XS)
         .onClick(() => {
           this.blankMenuOpen = false;
           action();
@@ -11006,21 +11007,21 @@ struct Index {
     Row() {
       Circle({ width: 8, height: 8 })
         .fill(r.color)
-        .margin({ right: 8 })
+        .margin({ right: SP_S })
       Column() {
-        Row({ space: 6 }) {
+        Row({ space: SP_S }) {
           Text(r.name)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG)
           if (r.ignoreCase) {
             Text('忽略大小写')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
             }
           }
         .alignItems(VerticalAlign.Center)
         Text(r.pattern)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -11060,8 +11061,8 @@ struct Index {
       }
     }
     .width('100%')
-    .padding({ top: 10, bottom: 10, left: 12, right: 8 })
-    .borderRadius(RADIUS_SM)
+    .padding({ top: SP_M, bottom: SP_M, left: SP_M, right: SP_S })
+    .borderRadius(RAD_XS)
     .backgroundColor('#26FFFFFF')
     .alignItems(VerticalAlign.Center)
   }
@@ -11523,10 +11524,10 @@ struct Index {
         .constraintSize({ maxHeight: 480 })
       }
       .width(210)
-      .padding(6)
+      .padding(SP_S)
       .backgroundColor(withAlpha(COL_PANEL, this.dialogOpacity))
       .backdropBlur(24)
-      .borderRadius(RADIUS_SM)
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: T_BORDER_STRONG })
       .alignItems(HorizontalAlign.Start)
       .position({ x: this.menuX, y: this.menuY })
@@ -11550,7 +11551,7 @@ struct Index {
         Text(this.preserveSpaces(this.sftpTextContent))
           .width('100%')
           .textAlign(TextAlign.Start)
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontColor(COL_FG)
           .fontFamily('monospace')
           .lineHeight(20)
@@ -11564,7 +11565,7 @@ struct Index {
           }
           .width('100%')
           .textAlign(TextAlign.Start)
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontFamily('monospace')
           .lineHeight(20)
           .constraintSize({ minHeight: 20 })
@@ -11575,7 +11576,7 @@ struct Index {
     .alignItems(HorizontalAlign.Start)
     .justifyContent(FlexAlign.Start)
     // 内边距与上层 TextArea 完全一致，保证高亮文字与输入光标同行同位
-    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_S })
     .constraintSize({ minHeight: fill ? '100%' : 0 })
   }
 
@@ -11602,11 +11603,11 @@ struct Index {
   sftpTextEditorBody() {
     Column() {
         // 标题栏
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           Text(this.sftpTextReadonly ? '查看' : '编辑')
             .fontSize(11)
             .fontColor(COL_ACCENT)
-            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+            .padding({ left: SP_S, right: SP_S, top: 3, bottom: 3 })
             .borderRadius(4)
             .border({ width: 1, color: COL_ACCENT })
           Text(this.sftpTextPath)
@@ -11676,7 +11677,7 @@ struct Index {
             Button('编辑')
               .fontSize(12)
               .height(28)
-              .padding({ left: 14, right: 14 })
+              .padding({ left: SP_L, right: SP_L })
               .backgroundColor(COL_ACCENT)
               .fontColor('#FFFFFF')
               .onClick((): void => {
@@ -11687,7 +11688,7 @@ struct Index {
             Button('查看')
               .fontSize(12)
               .height(28)
-              .padding({ left: 14, right: 14 })
+              .padding({ left: SP_L, right: SP_L })
               .backgroundColor(COL_BORDER)
               .fontColor(COL_FG)
               .onClick((): void => {
@@ -11697,7 +11698,7 @@ struct Index {
             Button('保存')
               .fontSize(12)
               .height(28)
-              .padding({ left: 14, right: 14 })
+              .padding({ left: SP_L, right: SP_L })
               .backgroundColor(this.sftpTextDirty ? COL_ACCENT : COL_BORDER)
               .fontColor(this.sftpTextDirty ? '#FFFFFF' : COL_FG_DIM)
               .onClick((): void => {
@@ -11719,12 +11720,12 @@ struct Index {
           })
         }
         .width('100%')
-        .padding({ left: 14, right: 10, top: 10, bottom: 10 })
+        .padding({ left: SP_L, right: SP_M, top: SP_M, bottom: SP_M })
 
         // 查找 / 替换 / 跳转到行（大小写不敏感，命中数上限 SFTP_MATCH_LIMIT）
         if (this.sftpSearchOpen) {
-          Column({ space: 6 }) {
-            Row({ space: 6 }) {
+          Column({ space: SP_S }) {
+            Row({ space: SP_S }) {
               TextInput({ text: this.sftpSearchQuery, placeholder: '查找' })
                 .layoutWeight(1)
                 .height(30)
@@ -11782,7 +11783,7 @@ struct Index {
             }
             .width('100%')
 
-            Row({ space: 6 }) {
+            Row({ space: SP_S }) {
               TextInput({ text: this.sftpReplaceQuery, placeholder: '替换为' })
                 .layoutWeight(1)
                 .height(30)
@@ -11796,7 +11797,7 @@ struct Index {
               Button('替换')
                 .fontSize(11)
                 .height(28)
-                .padding({ left: 10, right: 10 })
+                .padding({ left: SP_M, right: SP_M })
                 .backgroundColor(COL_BORDER)
                 .fontColor(COL_FG)
                 .enabled(this.sftpMatchCount > 0)
@@ -11806,7 +11807,7 @@ struct Index {
               Button('全部替换')
                 .fontSize(11)
                 .height(28)
-                .padding({ left: 10, right: 10 })
+                .padding({ left: SP_M, right: SP_M })
                 .backgroundColor(COL_BORDER)
                 .fontColor(COL_FG)
                 .enabled(this.sftpMatchCount > 0)
@@ -11817,7 +11818,7 @@ struct Index {
             .width('100%')
           }
           .width('100%')
-          .padding({ left: 14, right: 14, bottom: 10 })
+          .padding({ left: SP_L, right: SP_L, bottom: SP_M })
         }
 
         // 内容区：查看 → 语法高亮；编辑 → 可输入的 TextArea（二选一，不叠加）。
@@ -11836,10 +11837,10 @@ struct Index {
                 .fontColor(COL_FG)
                 .caretColor(COL_ACCENT)
                 .selectedBackgroundColor('#3DFFFFFF')
-                .fontSize(FS_MD)
+                .fontSize(FONT_S)
                 .fontFamily('monospace')
                 .lineHeight(20)
-                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_S })
                 .barState(BarState.Auto)
                 .focusable(true)
                 .onChange((v: string): void => {
@@ -11891,7 +11892,7 @@ struct Index {
         .backgroundColor(Color.Transparent)
 
         // 状态栏
-        Row({ space: 12 }) {
+        Row({ space: SP_M }) {
           Text(this.sftpLangLabel())
             .fontSize(11)
             .fontColor(COL_FG_DIM)
@@ -11916,7 +11917,7 @@ struct Index {
           }
         }
         .width('100%')
-        .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+        .padding({ left: SP_L, right: SP_L, top: 7, bottom: 7 })
         .border({ width: { top: 1 }, color: COL_BORDER })
       }
       .width('100%')
@@ -11949,11 +11950,11 @@ struct Index {
   sftpImageViewerBody() {
     Column() {
         // 标题栏
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           Text('图片')
             .fontSize(11)
             .fontColor('#d2a8ff')
-            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+            .padding({ left: SP_S, right: SP_S, top: 3, bottom: 3 })
             .borderRadius(4)
             .border({ width: 1, color: '#d2a8ff' })
           Text(this.sftpImagePath)
@@ -11965,13 +11966,13 @@ struct Index {
           Text('关闭')
             .fontSize(12)
             .fontColor(COL_FG_DIM)
-            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            .padding({ left: SP_S, right: SP_S, top: SP_XS, bottom: SP_XS })
             .onClick((): void => {
               this.closeSftpImageViewer();
             })
         }
         .width('100%')
-        .padding({ left: 14, right: 12, top: 10, bottom: 10 })
+        .padding({ left: SP_L, right: SP_M, top: SP_M, bottom: SP_M })
         .border({ width: { bottom: 1 }, color: COL_BORDER })
 
         // 位图区：加载中 / 解码失败 / 正常三态互斥
@@ -11989,25 +11990,25 @@ struct Index {
             .scrollBar(BarState.Auto)
           }
           if (this.sftpImageLoading) {
-            Column({ space: 10 }) {
+            Column({ space: SP_M }) {
               LoadingProgress()
                 .width(36)
                 .height(36)
                 .color(COL_ACCENT)
               Text('正在加载远端图片…')
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
             }
           } else if (this.sftpImageError !== '') {
-            Column({ space: 8 }) {
+            Column({ space: SP_S }) {
               Text('⚠')
                 .fontSize(28)
                 .fontColor(T_WARNING)
               Text(this.sftpImageError)
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
                 .textAlign(TextAlign.Center)
-                .padding({ left: 24, right: 24 })
+                .padding({ left: SP_XL, right: SP_XL })
             }
           }
         }
@@ -12017,7 +12018,7 @@ struct Index {
         .backgroundColor(T_TERM_BG)
 
         // 状态栏 + 缩放控制
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           Text(this.sftpFmtSize(this.sftpImageSize))
             .fontSize(11)
             .fontColor(COL_FG_DIM)
@@ -12028,7 +12029,7 @@ struct Index {
           Text('缩小')
             .fontSize(11)
             .fontColor(COL_FG)
-            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            .padding({ left: SP_S, right: SP_S, top: SP_XS, bottom: SP_XS })
             .backgroundColor(COL_BORDER)
             .borderRadius(4)
             .onClick((): void => {
@@ -12042,7 +12043,7 @@ struct Index {
           Text('放大')
             .fontSize(11)
             .fontColor(COL_FG)
-            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            .padding({ left: SP_S, right: SP_S, top: SP_XS, bottom: SP_XS })
             .backgroundColor(COL_BORDER)
             .borderRadius(4)
             .onClick((): void => {
@@ -12051,7 +12052,7 @@ struct Index {
           Text('适应窗口')
             .fontSize(11)
             .fontColor(COL_FG)
-            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            .padding({ left: SP_S, right: SP_S, top: SP_XS, bottom: SP_XS })
             .backgroundColor(COL_BORDER)
             .borderRadius(4)
             .onClick((): void => {
@@ -12059,7 +12060,7 @@ struct Index {
             })
         }
         .width('100%')
-        .padding({ left: 14, right: 12, top: 7, bottom: 7 })
+        .padding({ left: SP_L, right: SP_M, top: 7, bottom: 7 })
         .border({ width: { top: 1 }, color: COL_BORDER })
       }
       // 撑满外壳的 80% 固定高：位图区靠 layoutWeight(1) 吃掉中间剩余空间
@@ -12175,7 +12176,7 @@ struct Index {
           // 显隐转场：向左滑出 / 从左滑入
           .transition(TransitionEffect.translate({ x: -this.sidebarWidth })
             .combine(TransitionEffect.OPACITY)
-            .animation({ duration: 280, curve: Curve.Friction }))
+            .animation({ duration: DUR_PANEL, curve: CURVE_SCROLL }))
           }
 
         // ── 左侧栏可拖动分隔条（仅展开时显示）─────────────────────────────
@@ -12226,10 +12227,11 @@ struct Index {
               // 拖动偏移不再由 Index 持有：弹窗拖动已收进 DialogShell 内部状态
               this.showUIPrefs = true;
             },
+            // 坐标已是标签下沿的窗口 vp 值（覆盖层与窗口同原点，不再做顶部避让补偿）
             onContextMenu: (id: string, x: number, y: number): void => {
               this.menuOpenedAt = Date.now();
               this.menuMode = 'term';
-              this.setMenuPos(x, y - this.topAvoidVp);
+              this.setMenuPos(x, y);
               this.ctxTabId = id;
             },
             onReorder: (id: string, dir: number): boolean => this.reorderTab(id, dir),
@@ -12277,7 +12279,7 @@ struct Index {
         .layoutWeight(1)
         .height('100%')
         .margin({ top: 2, bottom: 2, left: 2, right: 2 })
-        .borderRadius(RADIUS_MD)
+        .borderRadius(RAD_S)
         .border({ width: 1, color: T_BORDER_SUBTLE })
         .clip(true)
         .backgroundColor(Color.Transparent) // SFTP 主区：壁纸模式下透出蒙层

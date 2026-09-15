@@ -1,7 +1,7 @@
 // 文件/目录属性弹窗（从 Index.ets 抽出）
 // 只读展示：名称 / 类型 / 完整路径 / 大小 / 修改时间
 // 外壳统一走 DialogShell（P2）：原先自带一份 panelBlur 副本 + 手写蒙层与进场动效
-import { T_TEXT_PRIMARY, T_TEXT_MUTED, FS_SM, SP_M, DIALOG_W_S } from '../model/Theme';
+import { T_TEXT_PRIMARY, T_TEXT_MUTED, FONT_XS, SP_M, DIALOG_W_S, SP_S } from '../model/Theme';
 import { SftpEntry } from '../model/Types';
 import { FormatUtil } from '../model/FormatUtil';
 import { DialogShell } from './DialogShell';
@@ -46,18 +46,18 @@ export struct FilePropsDialog {
   propsRow(label: string, value: string) {
     Row() {
       Text(label)
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_MUTED)
         .width(72)
       Text(value)
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_PRIMARY)
         .layoutWeight(1)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .width('100%')
-    .padding({ top: 6, bottom: 6 })
+    .padding({ top: SP_S, bottom: SP_S })
     .alignItems(VerticalAlign.Top)
   }
 }

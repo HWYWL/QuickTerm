@@ -9,7 +9,7 @@
 //   1. 蒙层 Column 没有设 backgroundColor，背后终端完全不压暗，视觉上不像模态；
 //   2. 标题栏关闭按钮是裸 SymbolGlyph(24×24)，没有热区与点击反馈（与 P1 基线不符）。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, T_BORDER_SUBTLE,
-  T_ACCENT, T_SUCCESS, FS_XS, FS_SM, RADIUS_SM, T_BG_ELEVATED, withAlpha } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, FONT_XS, RAD_XS, T_BG_ELEVATED, withAlpha, SP_M, SP_S } from '../model/Theme';
 import { SysInfoState } from '../model/SysInfoState';
 import { SysCpuUsage, SysMemRow, SysSwapRow, SysNetRow, SysFsRow } from '../model/TermTab';
 import { DialogShell } from './DialogShell';
@@ -37,11 +37,11 @@ export struct SysInfoDialog {
   @Builder
   sysInfoCardHead(title: string) {
     Text(title)
-      .fontSize(FS_SM)
+      .fontSize(FONT_XS)
       .fontWeight(FontWeight.Bold)
       .fontColor(COL_FG)
       .width('100%')
-      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_S })
       .backgroundColor(withAlpha(this.dialogPanel, this.dialogOpacity))
       .border({ width: { bottom: 1 }, color: COL_BORDER })
   }
@@ -51,11 +51,11 @@ export struct SysInfoDialog {
   sysInfoPairCell(k: string, v: string) {
     Row() {
       Text(k)
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
         .width(60)
       Text(v)
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG)
         .layoutWeight(1)
         .maxLines(2)
@@ -72,7 +72,7 @@ export struct SysInfoDialog {
       this.sysInfoPairCell(k2, v2)
     }
     .width('100%')
-    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+    .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_S })
     .border({ width: { bottom: 1 }, color: COL_BORDER })
     .alignItems(VerticalAlign.Center)
   }
@@ -83,16 +83,16 @@ export struct SysInfoDialog {
     Row() {
       ForEach(cells, (c: string, i: number) => {
         Text(c)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(header ? COL_FG_DIM : COL_FG)
           .maxLines(2)
           .textAlign(i === 0 ? TextAlign.Start : TextAlign.Center)
           .layoutWeight(weights[i] > 0 ? weights[i] : 1)
-          .padding({ right: i === 0 ? 6 : 2 })
+          .padding({ right: i === 0 ? SP_S : 2 })
       }, (c: string, i: number): string => i + '|' + c)
     }
     .width('100%')
-    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+    .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_S })
     .backgroundColor(header ? withAlpha(this.dialogPanel, this.dialogOpacity) : Color.Transparent)
     .border({ width: { bottom: 1 }, color: COL_BORDER })
   }
@@ -107,7 +107,7 @@ export struct SysInfoDialog {
     }
     .width('100%')
     .backgroundColor(Color.Transparent)
-    .borderRadius(RADIUS_SM)
+    .borderRadius(RAD_XS)
     .border({ width: 1, color: COL_BORDER })
     .clip(true)
   }
@@ -122,9 +122,9 @@ export struct SysInfoDialog {
       }, (cells: string[]): string => 'cpu|' + cells.join('|'))
     }
     .width('100%')
-    .margin({ top: 10 })
+    .margin({ top: SP_M })
     .backgroundColor(Color.Transparent)
-    .borderRadius(RADIUS_SM)
+    .borderRadius(RAD_XS)
     .border({ width: 1, color: COL_BORDER })
     .clip(true)
   }
@@ -135,10 +135,10 @@ export struct SysInfoDialog {
       this.sysInfoCardHead('GPU')
       if (this.info.gpuCells.length === 0) {
         Text('暂无数据')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
           .width('100%')
-          .padding(12)
+          .padding(SP_M)
       } else {
         this.sysInfoTableRow(['名称', '厂商', '驱动', '内存'], [4, 2, 2, 2], true)
         ForEach([this.info.gpuCells], (cells: string[]) => {
@@ -147,9 +147,9 @@ export struct SysInfoDialog {
       }
     }
     .width('100%')
-    .margin({ top: 10 })
+    .margin({ top: SP_M })
     .backgroundColor(Color.Transparent)
-    .borderRadius(RADIUS_SM)
+    .borderRadius(RAD_XS)
     .border({ width: 1, color: COL_BORDER })
     .clip(true)
   }
@@ -170,9 +170,9 @@ export struct SysInfoDialog {
       }
     }
     .width('100%')
-    .margin({ top: 10 })
+    .margin({ top: SP_M })
     .backgroundColor(Color.Transparent)
-    .borderRadius(RADIUS_SM)
+    .borderRadius(RAD_XS)
     .border({ width: 1, color: COL_BORDER })
     .clip(true)
   }
@@ -200,7 +200,7 @@ export struct SysInfoDialog {
       }
       .layoutWeight(1)
       .backgroundColor(Color.Transparent)
-      .borderRadius(RADIUS_SM)
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: COL_BORDER })
       .clip(true)
       Column() {
@@ -211,15 +211,15 @@ export struct SysInfoDialog {
         }
       }
       .layoutWeight(1)
-      .margin({ left: 10 })
+      .margin({ left: SP_M })
       .backgroundColor(Color.Transparent)
-      .borderRadius(RADIUS_SM)
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: COL_BORDER })
       .clip(true)
     }
     .width('100%')
     .alignItems(VerticalAlign.Top)
-    .margin({ top: 10 })
+    .margin({ top: SP_M })
   }
 
   // 网络接口：全部网卡收发累计（一次性快照无速率，速率列 '-'）
@@ -233,16 +233,16 @@ export struct SysInfoDialog {
       }, (n: SysNetRow): string => 'net|' + n.name)
       if (this.info.nets.length === 0 && !this.info.loading) {
         Text('暂无数据')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
           .width('100%')
-          .padding(12)
+          .padding(SP_M)
       }
     }
     .width('100%')
-    .margin({ top: 10 })
+    .margin({ top: SP_M })
     .backgroundColor(Color.Transparent)
-    .borderRadius(RADIUS_SM)
+    .borderRadius(RAD_XS)
     .border({ width: 1, color: COL_BORDER })
     .clip(true)
   }
@@ -258,16 +258,16 @@ export struct SysInfoDialog {
       }, (f: SysFsRow): string => 'fs|' + f.name + '|' + f.mount)
       if (this.info.fss.length === 0 && !this.info.loading) {
         Text('暂无数据')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
           .width('100%')
-          .padding(12)
+          .padding(SP_M)
       }
     }
     .width('100%')
-    .margin({ top: 10 })
+    .margin({ top: SP_M })
     .backgroundColor(Color.Transparent)
-    .borderRadius(RADIUS_SM)
+    .borderRadius(RAD_XS)
     .border({ width: 1, color: COL_BORDER })
     .clip(true)
   }
@@ -286,23 +286,23 @@ export struct SysInfoDialog {
         this.sysInfoFsCard()
         if (this.info.loading) {
           Text('采集中...')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
             .width('100%')
             .textAlign(TextAlign.Center)
-            .padding(12)
+            .padding(SP_M)
         } else if (Object.keys(this.info.kv).length === 0) {
           Text('获取失败')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
             .width('100%')
             .textAlign(TextAlign.Center)
-            .padding(12)
+            .padding(SP_M)
         }
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
-      .padding(12)
+      .padding(SP_M)
     }
     .align(Alignment.Top)
     .layoutWeight(1)

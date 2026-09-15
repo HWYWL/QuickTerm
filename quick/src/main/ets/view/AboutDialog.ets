@@ -4,7 +4,7 @@
 //
 // P2 起外壳统一走 DialogShell：底色与不透明度由外壳按 dialogOpacity 合成，
 // 父组件不再预先算好 panelBg 传进来（那是「在 Index 合成」的旧管线）。
-import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, FS_SM, DIALOG_W_L } from '../model/Theme';
+import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, FONT_XS, DIALOG_W_L, SP_S, SP_XL } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 import { hitRegion } from './Pressable';
 
@@ -26,20 +26,20 @@ export struct AboutContent {
             .fontWeight(FontWeight.Bold)
             .fontColor(T_TEXT_PRIMARY)
           Text('v2.1.0')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(T_TEXT_MUTED)
-            .margin({ left: 8 })
+            .margin({ left: SP_S })
         }
         .alignItems(VerticalAlign.Center)
         Text('📱 把 SSH 终端装进平板里！\n✨ Rust 内核轻量到飞起，连接稳如老狗\n🖥️ 多标签终端 / SFTP 文件管理 / 实时监控\n⚡ 密码秒连，摸鱼运维两不误～\n🧡 鸿蒙原生开发，为平板远程运维而生')
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
-          .margin({ top: 8 })
+          .margin({ top: SP_S })
           .lineHeight(20)
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      .margin({ left: 20 })
+      .margin({ left: SP_XL })
     }
     .alignItems(VerticalAlign.Center)
   }
@@ -74,7 +74,7 @@ export struct AboutDialog {
         AboutContent()
       }
       .width('100%')
-      .padding(24)
+      .padding(SP_XL)
       // 卡片右上角关闭：原实现用 position 绝对定位（x:490,y:6），
       // 这里改用 Stack 右上角对齐，避免耦合卡片固定宽度
       SymbolGlyph($r('sys.symbol.xmark'))
@@ -82,7 +82,7 @@ export struct AboutDialog {
         .fontColor([T_TEXT_MUTED])
         .width(24)
         .height(24)
-        .margin({ top: 8, right: 8 })
+        .margin({ top: SP_S, right: SP_S })
         // 视觉盒 24 → 热区 40
         .responseRegion(hitRegion(24, 8, 8))
         .clickEffect({ level: ClickEffectLevel.LIGHT })

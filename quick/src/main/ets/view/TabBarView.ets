@@ -7,7 +7,7 @@
 //       图标间距 32vp、标签栏高 36vp、标签行高 28vp，故取 padX=2 / padY=4。
 import { TermTab } from '../model/TermTab';
 import { T_BG_PANEL_ALT, T_TAB_ACTIVE_BG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, RADIUS_SM, DUR_BASE } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, RAD_XS, DUR_BASE, CURVE_STD, SP_S, SP_XS, SP_M } from '../model/Theme';
 import { PressableIcon, hitRegion } from './Pressable';
 
 @Component
@@ -35,6 +35,34 @@ export struct TabBarView {
   private tabW: number = 120;
   private lastHop: number = 0;
 
+  // 标签在窗口中的锚点（vp）：[左边缘 x, 下沿 y]
+  // 长按没有鼠标坐标、右键只有鼠标坐标，都拿不到标签自身位置，故直接查渲染树矩形。
+  private tabAnchor(id: string): number[] {
+    try {
+      const ui = this.getUIContext();
+      const rect = ui.getComponentUtils().getRectangleById('qterm_tab_' + id);
+      const x = ui.px2vp(rect.windowOffset.x);
+      const y = ui.px2vp(rect.windowOffset.y + rect.size.height);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        return [];
+      }
+      return [x, y];
+    } catch (err) {
+      // 组件尚未上树 / 已销毁：返回空数组，由调用方回退到触发点
+      return [];
+    }
+  }
+
+  // 打开标签上下文菜单：优先贴在标签下沿，取不到锚点时回退到触发点
+  private openTabMenu(tab: TermTab, fallbackX: number, fallbackY: number): void {
+    const anchor: number[] = this.tabAnchor(tab.id);
+    if (anchor.length === 2) {
+      this.onContextMenu(tab.id, anchor[0], anchor[1] + 4);
+      return;
+    }
+    this.onContextMenu(tab.id, fallbackX, fallbackY);
+  }
+
   @Builder
   singleTab(tab: TermTab) {
     Row() {
@@ -42,7 +70,7 @@ export struct TabBarView {
       Circle({ width: 8, height: 8 })
         .fill(tab.kind === 'welcome' ? T_TEXT_MUTED : (tab.connected ? T_SUCCESS :
           ((tab.status.indexOf('失败') >= 0 || tab.status.indexOf('错误') >= 0) ? T_DANGER : T_WARNING)))
-        .margin({ right: 8 })
+        .margin({ right: SP_S })
       Text(tab.title.length > 0 ? tab.title : (tab.kind === 'welcome' ? '欢迎' : '终端'))
         .fontSize(tab.title.length > 24 ? 10 : 12)
         .fontColor(tab.id === this.activeId ? T_TEXT_PRIMARY : T_TEXT_SECONDARY)
@@ -53,7 +81,7 @@ export struct TabBarView {
       if (this.recordingIds.includes(tab.id)) {
         Circle({ width: 7, height: 7 })
           .fill(T_DANGER)
-          .margin({ right: 6 })
+          .margin({ right: SP_S })
       }
       // 关闭按钮（welcome 无）
       if (tab.kind !== 'welcome') {
@@ -62,8 +90,8 @@ export struct TabBarView {
           .fontColor([T_TEXT_MUTED])
           .width(20)
           .height(20)
-          .borderRadius(RADIUS_SM)
-          .margin({ left: 4 })
+          .borderRadius(RAD_XS)
+          .margin({ left: SP_XS })
           .responseRegion(hitRegion(20, 4, 4)) // 20→28：占满标签行高，不与相邻标签重叠
           .clickEffect({ level: ClickEffectLevel.LIGHT })
           .onClick((): void => {
@@ -73,8 +101,9 @@ export struct TabBarView {
     }
     .width('100%')
     .height(28)
-    .padding({ left: 10, right: 6 })
-    .borderRadius(RADIUS_SM)
+    .id('qterm_tab_' + tab.id) // 菜单定位用：按此 id 取标签矩形（见 tabAnchor）
+    .padding({ left: SP_M, right: SP_S })
+    .borderRadius(RAD_XS)
     .border({ width: 2, color: tab.id === this.activeId ? T_ACCENT : Color.Transparent })
     .backgroundColor(tab.id === this.activeId ? '#00000055' : Color.Transparent)
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 }) // 选中反馈（切标签是高频操作，不加触感）
@@ -85,13 +114,13 @@ export struct TabBarView {
     .onMouse((event: MouseEvent): void => {
       const isRight = event.button === MouseButton.Right || event.button === 2;
       if (isRight && event.action === MouseAction.Press) {
-        this.onContextMenu(tab.id, event.windowX, event.windowY);
+        this.openTabMenu(tab, event.windowX, event.windowY);
       }
     })
     .gesture(LongPressGesture()
       .onAction((): void => {
         if (tab.kind !== 'welcome') {
-          this.onContextMenu(tab.id, -1, -1);
+          this.openTabMenu(tab, -1, -1);
         }
       }))
     .gesture(PanGesture({ direction: PanDirection.Horizontal, fingers: 1, distance: 5 })
@@ -124,12 +153,12 @@ export struct TabBarView {
           .fontColor([T_TEXT_SECONDARY])
           .width(28)
           .height(28)
-          .borderRadius(RADIUS_SM)
-          .margin({ right: 4 })
+          .borderRadius(RAD_XS)
+          .margin({ right: SP_XS })
           .responseRegion(hitRegion(28, 2, 4))
           .clickEffect({ level: ClickEffectLevel.LIGHT })
           .transition(TransitionEffect.OPACITY
-            .animation({ duration: DUR_BASE, curve: Curve.EaseInOut }))
+            .animation({ duration: DUR_BASE, curve: CURVE_STD }))
           .onClick((): void => {
             this.onShowSidebar();
           })
@@ -209,12 +238,12 @@ export struct TabBarView {
           .fontColor([T_TEXT_SECONDARY])
           .width(28)
           .height(28)
-          .borderRadius(RADIUS_SM)
-          .margin({ right: 4 })
+          .borderRadius(RAD_XS)
+          .margin({ right: SP_XS })
           .responseRegion(hitRegion(28, 2, 4))
           .clickEffect({ level: ClickEffectLevel.LIGHT })
           .transition(TransitionEffect.OPACITY
-            .animation({ duration: DUR_BASE, curve: Curve.EaseInOut }))
+            .animation({ duration: DUR_BASE, curve: CURVE_STD }))
           .onClick((): void => {
             this.onShowMonitor();
           })

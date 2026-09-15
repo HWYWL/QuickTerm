@@ -4,7 +4,7 @@
 // onApplySessions 回写并刷新列表。
 import { common } from '@kit.AbilityKit';
 import { T_BG_ELEVATED, T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_DANGER, FS_XS, FS_SM, FS_MD, RADIUS_SM } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, T_DANGER, FONT_XS, FONT_S, RAD_XS, SP_M, SP_S, SP_XS, SP_XL, SP_L } from '../model/Theme';
 import { Session } from '../model/Session';
 import { CloudCrypto } from '../model/cloud/CloudCrypto';
 import { CloudSyncStore } from '../model/cloud/CloudSyncStore';
@@ -387,10 +387,10 @@ export struct CloudSyncPanel {
   sectionTitle(title: string, desc: string) {
     Column() {
       Text(title)
-        .fontSize(FS_MD)
+        .fontSize(FONT_S)
         .fontColor(COL_FG)
       Text(desc)
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
         .margin({ top: 3 })
     }
@@ -400,15 +400,15 @@ export struct CloudSyncPanel {
 
   @Builder
   textField(label: string, value: string, placeholder: string, isPwd: boolean, onChange: (v: string) => void) {
-    Column({ space: 4 }) {
+    Column({ space: SP_XS }) {
       Text(label)
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
       TextInput({ text: value, placeholder: placeholder })
         .type(isPwd ? InputType.Password : InputType.Normal)
         .height(32)
-        .fontSize(FS_SM)
-        .borderRadius(RADIUS_SM)
+        .fontSize(FONT_XS)
+        .borderRadius(RAD_XS)
         .backgroundColor(T_BG_ELEVATED)
         .fontColor(COL_FG)
         .placeholderColor(COL_FG_DIM)
@@ -423,11 +423,11 @@ export struct CloudSyncPanel {
   @Builder
   chip(label: string, myProvider: string, onPick: () => void) {
     Text(label)
-      .fontSize(FS_SM)
+      .fontSize(FONT_XS)
       .fontColor(this.provider === myProvider ? COL_FG : T_TEXT_SECONDARY)
       .height(28)
-      .padding({ left: 12, right: 12 })
-      .borderRadius(RADIUS_SM)
+      .padding({ left: SP_M, right: SP_M })
+      .borderRadius(RAD_XS)
       .border({ width: 1, color: this.provider === myProvider ? COL_ACCENT : COL_BORDER })
       .backgroundColor(this.provider === myProvider ? '#4a90e233' : Color.Transparent)
       .onClick(onPick)
@@ -436,11 +436,11 @@ export struct CloudSyncPanel {
   @Builder
   actionButton(label: string, usable: boolean, onTap: () => void) {
     Text(label)
-      .fontSize(FS_SM)
+      .fontSize(FONT_XS)
       .fontColor(usable ? Color.White : T_TEXT_MUTED)
       .height(30)
-      .padding({ left: 14, right: 14 })
-      .borderRadius(RADIUS_SM)
+      .padding({ left: SP_L, right: SP_L })
+      .borderRadius(RAD_XS)
       .backgroundColor(usable ? COL_ACCENT : T_BG_ELEVATED)
       .onClick((): void => {
         if (usable) {
@@ -454,11 +454,11 @@ export struct CloudSyncPanel {
     Row() {
       Column({ space: 2 }) {
         Text(label)
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG)
         if (desc.length > 0) {
           Text(desc)
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
         }
       }
@@ -475,12 +475,12 @@ export struct CloudSyncPanel {
   // ── 主密码区块 ──────────────────────────────────────────────────────
   @Builder
   masterPasswordSection() {
-    Column({ space: 10 }) {
+    Column({ space: SP_M }) {
       this.sectionTitle('主密码', '用于端到端加密云端数据。密码不会上传，遗失后云端数据无法恢复。')
       if (this.unlocked) {
-        Row({ space: 10 }) {
+        Row({ space: SP_M }) {
           Text('已解锁')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(COL_GREEN)
             .layoutWeight(1)
           this.actionButton('锁定', true, (): void => {
@@ -496,15 +496,15 @@ export struct CloudSyncPanel {
         })
           .type(InputType.Password)
           .height(32)
-          .fontSize(FS_SM)
-          .borderRadius(RADIUS_SM)
+          .fontSize(FONT_XS)
+          .borderRadius(RAD_XS)
           .backgroundColor(T_BG_ELEVATED)
           .fontColor(COL_FG)
           .placeholderColor(COL_FG_DIM)
           .onChange((v: string): void => {
             this.pwInput = v;
           })
-        Row({ space: 14 }) {
+        Row({ space: SP_L }) {
           this.actionButton(this.hasMasterPw ? '解锁' : '设置并解锁',
             !this.busy && this.pwInput.length > 0, (): void => {
               if (this.hasMasterPw) {
@@ -515,7 +515,7 @@ export struct CloudSyncPanel {
             })
           if (this.hasMasterPw) {
             Text('清除主密码')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(COL_RED)
               .onClick((): void => {
                 this.clearMasterPassword();
@@ -547,9 +547,9 @@ export struct CloudSyncPanel {
   // ── 通道配置区块 ────────────────────────────────────────────────────
   @Builder
   providerSection() {
-    Column({ space: 12 }) {
+    Column({ space: SP_M }) {
       this.sectionTitle('远端通道', '选择一个云端位置存放加密后的会话数据。')
-      Row({ space: 8 }) {
+      Row({ space: SP_S }) {
         this.chip('WebDAV', PROVIDER_WEBDAV, (): void => {
           this.switchProvider(PROVIDER_WEBDAV);
         })
@@ -558,7 +558,7 @@ export struct CloudSyncPanel {
         })
       }
       .width('100%')
-      Row({ space: 8 }) {
+      Row({ space: SP_S }) {
         this.chip('GitHub Gist', PROVIDER_GITHUB_GIST, (): void => {
           this.switchProvider(PROVIDER_GITHUB_GIST);
         })
@@ -639,7 +639,7 @@ export struct CloudSyncPanel {
         this.settings.deviceName = v;
       })
 
-      Row({ space: 10 }) {
+      Row({ space: SP_M }) {
         this.actionButton('保存配置', !this.busy, (): void => {
           this.save();
           this.ok('配置已保存');
@@ -657,9 +657,9 @@ export struct CloudSyncPanel {
   // ── 同步操作区块 ────────────────────────────────────────────────────
   @Builder
   syncSection() {
-    Column({ space: 12 }) {
+    Column({ space: SP_M }) {
       this.sectionTitle('同步', '最近同步：' + fmtTime(this.lastSyncedAtMs))
-      Row({ space: 10 }) {
+      Row({ space: SP_M }) {
         this.actionButton('立即上传', !this.busy, (): void => {
           this.push();
         })
@@ -693,14 +693,14 @@ export struct CloudSyncPanel {
   // ── 冲突区块 ────────────────────────────────────────────────────────
   @Builder
   conflictSection() {
-    Column({ space: 10 }) {
+    Column({ space: SP_M }) {
       this.sectionTitle('同步冲突', this.conflict === null ? '' : this.conflict.message)
       if (this.conflict !== null) {
         Text(`云端版本来自「${this.conflict.remoteDeviceName}」，更新于 ${fmtTime(this.conflict.remoteCreatedAtMs)}`)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
       }
-      Row({ space: 8 }) {
+      Row({ space: SP_S }) {
         this.actionButton('以云端为准', !this.busy, (): void => {
           this.resolveConflict(MERGE_REMOTE);
         })
@@ -714,8 +714,8 @@ export struct CloudSyncPanel {
       .width('100%')
     }
     .width('100%')
-    .padding(12)
-    .borderRadius(RADIUS_SM)
+    .padding(SP_M)
+    .borderRadius(RAD_XS)
     .border({ width: 1, color: COL_RED })
     .alignItems(HorizontalAlign.Start)
   }
@@ -723,15 +723,15 @@ export struct CloudSyncPanel {
   // ── 历史区块 ────────────────────────────────────────────────────────
   @Builder
   historySection() {
-    Column({ space: 10 }) {
+    Column({ space: SP_M }) {
       Row() {
         Text('同步历史')
-          .fontSize(FS_MD)
+          .fontSize(FONT_S)
           .fontColor(COL_FG)
           .layoutWeight(1)
         if (this.history.length > 0) {
           Text('清空')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
             .onClick((): void => {
               const ctx = this.ctx();
@@ -745,31 +745,31 @@ export struct CloudSyncPanel {
       .width('100%')
       if (this.history.length === 0) {
         Text('暂无记录')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
       } else {
         ForEach(this.history, (h: CloudSyncHistoryEntry) => {
           Column({ space: 2 }) {
             Row() {
               Text(fmtTime(h.timestampMs))
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
                 .layoutWeight(1)
               Text(h.status === 'success' ? '成功' : (h.status === 'conflict' ? '冲突' : '失败'))
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(h.status === 'success' ? COL_GREEN : COL_RED)
             }
             .width('100%')
             Text(`${h.trigger} · ${h.provider} · ${h.durationMs}ms`)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
             Text(h.message)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(T_TEXT_SECONDARY)
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
-          .margin({ bottom: 8 })
+          .margin({ bottom: SP_S })
         }, (h: CloudSyncHistoryEntry): string => `${h.timestampMs}-${h.trigger}`)
       }
     }
@@ -779,7 +779,7 @@ export struct CloudSyncPanel {
 
   build() {
     Scroll() {
-      Column({ space: 18 }) {
+      Column({ space: SP_XL }) {
         this.switchRow('启用会话同步', '在本机与云端之间同步连接配置（含密码，端到端加密）',
           this.syncEnabled, (on: boolean): void => {
             this.syncEnabled = on;
@@ -800,17 +800,17 @@ export struct CloudSyncPanel {
           this.historySection()
         } else {
           Text('开启后可配置远端通道，并在多台设备之间同步会话。')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
         }
         if (this.message.length > 0) {
           Text(this.message)
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(this.messageOk ? COL_GREEN : COL_RED)
         }
       }
       .width('100%')
-      .padding({ left: 4, right: 4, bottom: 24 })
+      .padding({ left: SP_XS, right: SP_XS, bottom: SP_XL })
       .alignItems(HorizontalAlign.Start)
     }
     .width('100%')

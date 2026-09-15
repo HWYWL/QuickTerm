@@ -1,7 +1,7 @@
 // 服务器监控大盘弹窗（从 Index.ets 抽出）
 // 数据为父组件预计算的只读快照（@Prop cards），连接动作走回调。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BG_ELEVATED, T_SUCCESS, T_WARNING,
-  T_DANGER, FS_XS, FS_SM, RADIUS_SM } from '../model/Theme';
+  T_DANGER, FONT_XS, RAD_XS, SP_XS, SP_M, SP_S, SP_L } from '../model/Theme';
 import { envLabel, envColor } from '../model/Session';
 import { DialogShell } from './DialogShell';
 
@@ -77,18 +77,18 @@ export struct DashboardDialog {
   @Builder
   body() {
     Scroll() {
-      Column({ space: 14 }) {
+      Column({ space: SP_L }) {
         ForEach(this.groups(), (g: string): void => {
-          Column({ space: 8 }) {
-            Row({ space: 6 }) {
+          Column({ space: SP_S }) {
+            Row({ space: SP_S }) {
               SymbolGlyph($r('sys.symbol.folder'))
                 .fontSize(13)
                 .fontColor(['#e2c08d'])
               Text(g)
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG)
               Text('(' + this.cardsOf(g).length.toString() + ')')
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
             }
             .width('100%')
@@ -97,12 +97,12 @@ export struct DashboardDialog {
             Grid() {
               ForEach(this.cardsOf(g), (s: DashboardCard): void => {
                 GridItem() {
-                  Column({ space: 6 }) {
-                    Row({ space: 6 }) {
+                  Column({ space: SP_S }) {
+                    Row({ space: SP_S }) {
                       Circle({ width: 8, height: 8 })
                         .fill(s.online === 1 ? T_SUCCESS : (s.online === 0 ? T_DANGER : T_TEXT_MUTED))
                       Text(s.name)
-                        .fontSize(FS_SM)
+                        .fontSize(FONT_XS)
                         .fontColor(COL_FG)
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -113,14 +113,14 @@ export struct DashboardDialog {
                           .fontColor('#000000')
                           .backgroundColor(envColor(s.envTag))
                           .borderRadius(3)
-                          .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+                          .padding({ left: SP_XS, right: SP_XS, top: 1, bottom: 1 })
                       }
                     }
                     .width('100%')
                     .alignItems(VerticalAlign.Center)
                     if (s.connected) {
                       Text('CPU ' + s.cpu + '% · 内存 ' + s.mem + '%')
-                        .fontSize(FS_XS)
+                        .fontSize(FONT_XS)
                         .fontColor(COL_FG_DIM)
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -155,17 +155,17 @@ export struct DashboardDialog {
                       .alignItems(VerticalAlign.Bottom)
                     } else if (s.online === 0) {
                       Text('离线')
-                        .fontSize(FS_XS)
+                        .fontSize(FONT_XS)
                         .fontColor(T_DANGER)
                     } else {
                       Text('未连接')
-                        .fontSize(FS_XS)
+                        .fontSize(FONT_XS)
                         .fontColor(COL_FG_DIM)
                     }
                   }
                   .width('100%')
-                  .padding(10)
-                  .borderRadius(RADIUS_SM)
+                  .padding(SP_M)
+                  .borderRadius(RAD_XS)
                   .backgroundColor('#1AFFFFFF')
                   .alignItems(HorizontalAlign.Start)
                   .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 })
@@ -187,7 +187,7 @@ export struct DashboardDialog {
         }, (g: string): string => g)
       }
       .width('100%')
-      .padding({ left: 12, right: 12, top: 8, bottom: 12 })
+      .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_M })
     }
     .layoutWeight(1)
     .scrollBar(BarState.Auto)

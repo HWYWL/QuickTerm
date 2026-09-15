@@ -5,8 +5,8 @@
 // 拉取策略：容器列表随监控轮询自动刷新，镜像/卷/网络/Compose 只在首次切到对应页时拉取
 // （docker ps -a 带 Size 列，比资源列表慢一个量级）。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_SUBTLE,
-  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FS_XS, FS_SM, RADIUS_SM,
-  T_BG_ELEVATED } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, RAD_XS,
+  T_BG_ELEVATED, SP_M, SP_S, SP_XS, SP_L } from '../model/Theme';
 import { TermTab, DockerContainerRow, DockerImageRow, DockerVolumeRow,
   DockerNetworkRow, DockerComposeProjectRow, DockerMountRow,
   DockerContainerNetworkRow, DockerContainerStatsRow, DockerContainerDetails } from '../model/TermTab';
@@ -193,7 +193,7 @@ export struct DockerDialog {
         }
       }
       .width('100%')
-      .padding({ left: 12, right: 12, top: 8, bottom: 12 })
+      .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_M })
     }
     .layoutWeight(1)
     .scrollBar(BarState.Auto)
@@ -203,9 +203,9 @@ export struct DockerDialog {
   // 标题栏右侧附加区：版本号 + 运行概览 + 刷新（关闭按钮由外壳提供）
   @Builder
   HeaderExtra() {
-    Row({ space: 6 }) {
+    Row({ space: SP_S }) {
       Text(this.versionText())
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -213,7 +213,7 @@ export struct DockerDialog {
       // 容器运行数快速概览（不占页签宽度）
       if (this.docker()) {
         Text(this.runningCount() + '/' + this.containers().length)
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(T_SUCCESS)
       }
       SymbolGlyph($r('sys.symbol.arrow_clockwise'))
@@ -221,7 +221,7 @@ export struct DockerDialog {
         .fontColor([COL_FG_DIM])
         .width(26)
         .height(26)
-        .borderRadius(RADIUS_SM)
+        .borderRadius(RAD_XS)
         .onClick((): void => {
           this.refresh();
         })
@@ -235,23 +235,23 @@ export struct DockerDialog {
       ForEach(TAB_LABELS, (label: string, i: number) => {
         Column() {
           Text(label)
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(this.pageIndex === i ? COL_FG : COL_FG_DIM)
           // 选中下划线
           Divider()
             .color(this.pageIndex === i ? T_ACCENT : Color.Transparent)
             .strokeWidth(2)
-            .margin({ top: 4 })
+            .margin({ top: SP_XS })
         }
         .layoutWeight(1)
-        .padding({ top: 6 })
+        .padding({ top: SP_S })
         .onClick((): void => {
           this.switchTab(i);
         })
       }, (label: string, i: number): string => label + i)
     }
     .width('100%')
-    .padding({ left: 8, right: 8 })
+    .padding({ left: SP_S, right: SP_S })
   }
 
   // ── 各页签内容 ────────────────────────────────────────────────────────
@@ -264,18 +264,18 @@ export struct DockerDialog {
       Column() {
         ForEach(this.containers(), (c: DockerContainerRow) => {
           Column() {
-            Row({ space: 6 }) {
+            Row({ space: SP_S }) {
               Circle({ width: 8, height: 8 })
                 .fill(stateColor(c.state))
               Text(c.name)
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
               if (c.size !== '') {
                 Text(c.size)
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(COL_FG_DIM)
               }
             }
@@ -283,7 +283,7 @@ export struct DockerDialog {
             .alignItems(VerticalAlign.Center)
 
             Text(c.image)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -291,7 +291,7 @@ export struct DockerDialog {
               .margin({ top: 2 })
             // 状态与端口：端口可能为空（host 网络或未映射）
             Text(c.ports === '' ? c.status : c.status + ' · ' + c.ports)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -299,11 +299,11 @@ export struct DockerDialog {
               .margin({ top: 2 })
           }
           .width('100%')
-          .padding(10)
-          .borderRadius(RADIUS_SM)
+          .padding(SP_M)
+          .borderRadius(RAD_XS)
           .backgroundColor('#1AFFFFFF')
           .alignItems(HorizontalAlign.Start)
-          .margin({ bottom: 8 })
+          .margin({ bottom: SP_S })
           .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
           .onClick((): void => {
             this.onInspect(c.id);
@@ -322,21 +322,21 @@ export struct DockerDialog {
       Column() {
         ForEach(this.images(), (m: DockerImageRow) => {
           Column() {
-            Row({ space: 6 }) {
+            Row({ space: SP_S }) {
               Text(m.repository + (m.tag === '' ? '' : ':' + m.tag))
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
               Text(m.size)
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
             }
             .width('100%')
             .alignItems(VerticalAlign.Center)
             Text(shortId(m.id) + ' · ' + m.created_since)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -344,11 +344,11 @@ export struct DockerDialog {
               .margin({ top: 2 })
           }
           .width('100%')
-          .padding(10)
-          .borderRadius(RADIUS_SM)
+          .padding(SP_M)
+          .borderRadius(RAD_XS)
           .backgroundColor('#1AFFFFFF')
           .alignItems(HorizontalAlign.Start)
-          .margin({ bottom: 8 })
+          .margin({ bottom: SP_S })
         }, (m: DockerImageRow): string => m.id + '#' + m.repository + '#' + m.tag)
       }
       .width('100%')
@@ -362,23 +362,23 @@ export struct DockerDialog {
     } else {
       Column() {
         ForEach(this.volumes(), (v: DockerVolumeRow) => {
-          Row({ space: 6 }) {
+          Row({ space: SP_S }) {
             Text(v.name)
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
             Text(v.driver)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
           }
           .width('100%')
-          .padding(10)
-          .borderRadius(RADIUS_SM)
+          .padding(SP_M)
+          .borderRadius(RAD_XS)
           .backgroundColor('#1AFFFFFF')
           .alignItems(VerticalAlign.Center)
-          .margin({ bottom: 8 })
+          .margin({ bottom: SP_S })
         }, (v: DockerVolumeRow): string => v.driver + '#' + v.name)
       }
       .width('100%')
@@ -394,13 +394,13 @@ export struct DockerDialog {
         ForEach(this.networks(), (n: DockerNetworkRow) => {
           Column() {
             Text(n.name)
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
             Text(n.driver + ' · ' + n.scope + ' · ' + shortId(n.id))
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -408,11 +408,11 @@ export struct DockerDialog {
               .margin({ top: 2 })
           }
           .width('100%')
-          .padding(10)
-          .borderRadius(RADIUS_SM)
+          .padding(SP_M)
+          .borderRadius(RAD_XS)
           .backgroundColor('#1AFFFFFF')
           .alignItems(HorizontalAlign.Start)
-          .margin({ bottom: 8 })
+          .margin({ bottom: SP_S })
         }, (n: DockerNetworkRow): string => n.id + '#' + n.name)
       }
       .width('100%')
@@ -427,22 +427,22 @@ export struct DockerDialog {
       Column() {
         ForEach(this.composeProjects(), (p: DockerComposeProjectRow) => {
           Column() {
-            Row({ space: 6 }) {
+            Row({ space: SP_S }) {
               Text(p.name)
-                .fontSize(FS_SM)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
               Text(p.status)
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(p.status === 'running' ? T_SUCCESS : COL_FG_DIM)
             }
             .width('100%')
             .alignItems(VerticalAlign.Center)
             if (p.config_files !== '') {
               Text(p.config_files)
-                .fontSize(FS_XS)
+                .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -451,11 +451,11 @@ export struct DockerDialog {
             }
           }
           .width('100%')
-          .padding(10)
-          .borderRadius(RADIUS_SM)
+          .padding(SP_M)
+          .borderRadius(RAD_XS)
           .backgroundColor('#1AFFFFFF')
           .alignItems(HorizontalAlign.Start)
-          .margin({ bottom: 8 })
+          .margin({ bottom: SP_S })
         }, (p: DockerComposeProjectRow): string => p.name + '#' + p.status)
       }
       .width('100%')
@@ -467,7 +467,7 @@ export struct DockerDialog {
   @Builder
   InspectBody() {
     Column() {
-      Row({ space: 6 }) {
+      Row({ space: SP_S }) {
         SymbolGlyph($r('sys.symbol.chevron_left'))
           .fontSize(14)
           .fontColor([T_ACCENT])
@@ -477,21 +477,21 @@ export struct DockerDialog {
             this.onInspect('');
           })
         Text(shortId(this.tab.dockerInspectId))
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG)
           .layoutWeight(1)
           .maxLines(1)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
-      .margin({ bottom: 6 })
+      .margin({ bottom: SP_S })
 
       if (this.tab.dockerInspectQuerying || this.tab.dockerInspect === null) {
         Text('读取容器详情中...')
-          .fontSize(FS_XS)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
           .width('100%')
-          .padding({ top: 8 })
+          .padding({ top: SP_S })
       } else {
         this.StatsBlock(this.det().stats)
         this.Kv('启动时间', this.det().started_at)
@@ -503,43 +503,43 @@ export struct DockerDialog {
         this.Kv('命令', this.det().command)
 
         Text('挂载')
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG)
           .width('100%')
-          .margin({ top: 10, bottom: 4 })
+          .margin({ top: SP_M, bottom: SP_XS })
         if (this.det().mounts.length === 0) {
           Text('无 bind / volume 挂载')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
             .width('100%')
         }
         ForEach(this.det().mounts, (m: DockerMountRow) => {
           Column() {
             Text(m.source + ' → ' + m.destination)
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
             Text(m.kind + (m.mode === '' ? '' : ' · ' + m.mode) + (m.rw ? ' · rw' : ' · ro'))
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
               .maxLines(1)
               .width('100%')
           }
           .width('100%')
-          .padding({ left: 8, top: 4, bottom: 4 })
+          .padding({ left: SP_S, top: SP_XS, bottom: SP_XS })
           .border({ width: { left: 2 }, color: COL_BORDER })
-          .margin({ bottom: 4 })
+          .margin({ bottom: SP_XS })
           .alignItems(HorizontalAlign.Start)
         }, (m: DockerMountRow): string => m.destination + '#' + m.source)
 
         if (this.det().networks.length > 0) {
           Text('网络')
-            .fontSize(FS_SM)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG)
             .width('100%')
-            .margin({ top: 10, bottom: 4 })
+            .margin({ top: SP_M, bottom: SP_XS })
           ForEach(this.det().networks, (n: DockerContainerNetworkRow) => {
             this.Kv(n.name, n.ip_address)
           }, (n: DockerContainerNetworkRow): string => n.name)
@@ -555,33 +555,33 @@ export struct DockerDialog {
   StatsBlock(s: DockerContainerStatsRow | null) {
     if (s === null) {
       Text('资源统计不可用')
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
         .width('100%')
-        .margin({ bottom: 6 })
+        .margin({ bottom: SP_S })
     } else {
       Column({ space: 3 }) {
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           this.Metric('CPU', s.cpu_percent.toString() + '%')
           this.Metric('内存', s.memory_percent.toString() + '%')
         }
         .width('100%')
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           this.Metric('用量', s.memory_usage)
           this.Metric('进程数', s.pids)
         }
         .width('100%')
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           this.Metric('网络', s.net_io)
           this.Metric('磁盘', s.block_io)
         }
         .width('100%')
       }
       .width('100%')
-      .padding(10)
-      .borderRadius(RADIUS_SM)
+      .padding(SP_M)
+      .borderRadius(RAD_XS)
       .backgroundColor('#1AFFFFFF')
-      .margin({ bottom: 6 })
+      .margin({ bottom: SP_S })
     }
   }
 
@@ -589,10 +589,10 @@ export struct DockerDialog {
   Metric(label: string, value: string) {
     Column() {
       Text(label)
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
       Text(value)
-        .fontSize(FS_SM)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -604,13 +604,13 @@ export struct DockerDialog {
   // 详情键值行：值为空时显示 '-'，避免出现空白行看不出字段存在
   @Builder
   Kv(label: string, value: string) {
-    Row({ space: 8 }) {
+    Row({ space: SP_S }) {
       Text(label)
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
         .width(64)
       Text(value === '' ? '-' : value)
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG)
         .layoutWeight(1)
         .maxLines(2)
@@ -624,10 +624,10 @@ export struct DockerDialog {
   @Builder
   EmptyHint() {
     Text(this.emptyText())
-      .fontSize(FS_XS)
+      .fontSize(FONT_XS)
       .fontColor(this.tab.docker !== null && !this.docker() ? T_DANGER : COL_FG_DIM)
       .width('100%')
-      .padding({ top: 16 })
+      .padding({ top: SP_L })
       .textAlign(TextAlign.Center)
   }
 }

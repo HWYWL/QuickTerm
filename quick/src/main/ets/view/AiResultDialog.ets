@@ -2,8 +2,8 @@
 // 面板只做展示与触发，网络请求与终端写入由父组件（Index.ets）负责。
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BORDER_SUBTLE,
-  T_ACCENT, T_DANGER, FS_XS, FS_SM, RADIUS_SM, T_BG_ELEVATED, T_TERM_BG,
-  DIALOG_BLUR } from '../model/Theme';
+  T_ACCENT, T_DANGER, FONT_XS, RAD_XS, T_BG_ELEVATED, T_TERM_BG,
+  DIALOG_BLUR, SP_S, SP_M, SP_XL } from '../model/Theme';
 import { AiTurn } from '../model/ai/AiTypes';
 import { extractInsertableText, isMultiLineCommand } from '../model/ai/AiClient';
 import { DialogShell } from './DialogShell';
@@ -153,7 +153,7 @@ export struct AiResultDialog {
     Button(p.label)
       .layoutWeight(1)
       .height(32)
-      .fontSize(FS_SM)
+      .fontSize(FONT_XS)
       .backgroundColor(p.primary ? COL_ACCENT : T_BG_ELEVATED)
       .fontColor(p.primary ? Color.White : COL_FG)
       .opacity(p.disabled ? 0.45 : 1)
@@ -168,47 +168,47 @@ export struct AiResultDialog {
   // 一个问答块：提问 + 思考过程（折叠）+ 错误 + 回答
   @Builder
   turnBlock(p: AiTurnBlockParam) {
-    Column({ space: 10 }) {
+    Column({ space: SP_M }) {
       // ── 提问 ────────────────────────────────────────────────
       Text(p.question)
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(T_TEXT_SECONDARY)
         .width('100%')
         .maxLines(6)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .padding(8)
-        .borderRadius(RADIUS_SM)
+        .padding(SP_S)
+        .borderRadius(RAD_XS)
         .backgroundColor(T_TERM_BG)
         .border({ width: 1, color: T_BORDER_SUBTLE })
 
       // ── 思考过程（推理模型）：默认折叠 ──────────────────────
       if (p.reasoning.length > 0) {
         Column() {
-          Row({ space: 6 }) {
+          Row({ space: SP_S }) {
             Text(this.openReasoning === p.index ? '▾' : '▸')
-              .fontSize(FS_SM)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
             Text(p.busy && p.answer.length === 0 ? '思考中…' : '思考过程')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
               .layoutWeight(1)
             Text(this.openReasoning === p.index ? '收起' : '展开')
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_ACCENT)
           }
           .width('100%')
-          .padding({ top: 6, bottom: 6 })
+          .padding({ top: SP_S, bottom: SP_S })
           .onClick((): void => {
             this.openReasoning = this.openReasoning === p.index ? -1 : p.index;
           })
 
           if (this.openReasoning === p.index) {
             Text(this.clipStream(p.reasoning, p.busy))
-              .fontSize(FS_XS)
+              .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
               .width('100%')
-              .padding(8)
-              .borderRadius(RADIUS_SM)
+              .padding(SP_S)
+              .borderRadius(RAD_XS)
               .backgroundColor(T_TERM_BG)
               .border({ width: 1, color: T_BORDER_SUBTLE })
               .copyOption(p.busy ? CopyOptions.None : CopyOptions.LocalDevice)
@@ -219,19 +219,19 @@ export struct AiResultDialog {
 
       if (p.error.length > 0) {
         Text(p.error)
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(COL_RED)
           .width('100%')
       }
       if (p.answer.length > 0) {
         if (this.foldedChars(p.answer, p.busy) > 0) {
           Text('…已折叠前 ' + this.foldedChars(p.answer, p.busy) + ' 字，生成结束后展示完整回答')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
             .width('100%')
         }
         Text(this.clipStream(p.answer, p.busy))
-          .fontSize(FS_SM)
+          .fontSize(FONT_XS)
           .fontColor(COL_FG)
           .width('100%')
           // 流式期间关掉长按选择：开启后 Text 要为整段正文维护选区模型，
@@ -277,7 +277,7 @@ export struct AiResultDialog {
   HeaderExtra() {
     if (this.modelLabel.length > 0) {
       Text(this.modelLabel)
-        .fontSize(FS_XS)
+        .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -287,10 +287,10 @@ export struct AiResultDialog {
 
   @Builder
   body() {
-    Column({ space: 10 }) {
+    Column({ space: SP_M }) {
         // ── 会话区（历史轮次 + 当前轮）───────────────────────────
         Scroll(this.scroller) {
-          Column({ space: 18 }) {
+          Column({ space: SP_XL }) {
             // 历史轮次不参与流式刷新，只在每轮结束时整体替换一次；
             // key 里带上折叠索引，切换展开态时才会重建对应块。
             ForEach(this.turns, (t: AiTurn, i: number) => {
@@ -317,27 +317,27 @@ export struct AiResultDialog {
             }
 
             if (this.busy) {
-              Row({ space: 8 }) {
+              Row({ space: SP_S }) {
                 LoadingProgress()
                   .width(18)
                   .height(18)
                   .color(COL_ACCENT)
                 Text(this.answer.length > 0 ? '仍在生成…' : '正在生成…')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_SECONDARY)
               }
               .width('100%')
-              .padding({ top: 12, bottom: 12 })
+              .padding({ top: SP_M, bottom: SP_M })
             }
 
             if (this.turns.length === 0 && this.question.length === 0 && !this.busy) {
-              Column({ space: 6 }) {
+              Column({ space: SP_S }) {
                 Text('直接提问，或从终端右键菜单选择预设动作。')
-                  .fontSize(FS_SM)
+                  .fontSize(FONT_XS)
                   .fontColor(T_TEXT_SECONDARY)
                   .width('100%')
                 Text('后续追问会连同前面的问答一起发给模型。')
-                  .fontSize(FS_XS)
+                  .fontSize(FONT_XS)
                   .fontColor(COL_FG_DIM)
                   .width('100%')
               }
@@ -354,7 +354,7 @@ export struct AiResultDialog {
         .scrollBar(BarState.Auto)
 
         // ── 追问输入区 ──────────────────────────────────────────
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           TextInput({ text: $$this.draft, placeholder: this.busy ? '生成中，请稍候…' : '输入问题，回车发送' })
             .onChange((v: string): void => {
               hilog.info(0x0000, 'aidlg', '[AIQ] onChange vLen=%{public}d draftLen=%{public}d busy=%{public}s enabled=%{public}s',
@@ -362,8 +362,8 @@ export struct AiResultDialog {
             })
             .enabled(!this.busy)
             .height(34)
-            .fontSize(FS_SM)
-            .borderRadius(RADIUS_SM)
+            .fontSize(FONT_XS)
+            .borderRadius(RAD_XS)
             .backgroundColor(T_TERM_BG)
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
@@ -374,8 +374,8 @@ export struct AiResultDialog {
             })
           Button('发送')
             .height(34)
-            .fontSize(FS_SM)
-            .padding({ left: 18, right: 18 })
+            .fontSize(FONT_XS)
+            .padding({ left: SP_XL, right: SP_XL })
             .backgroundColor(COL_ACCENT)
             .fontColor(Color.White)
             .opacity(this.canSend() ? 1 : 0.45)
@@ -389,13 +389,13 @@ export struct AiResultDialog {
 
         if (this.contextLines > 0 && this.turns.length === 0 && this.question.length === 0) {
           Text('首轮将附带 ' + this.contextLines + ' 行终端选中内容')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
             .width('100%')
         }
 
         // ── 操作区 ──────────────────────────────────────────────
-        Row({ space: 8 }) {
+        Row({ space: SP_S }) {
           this.actionButton({
             label: '复制',
             primary: false,
@@ -438,12 +438,12 @@ export struct AiResultDialog {
 
         if (!this.busy && this.answer.length > 0 && isMultiLineCommand(this.insertable())) {
           Text('提示：「插入终端」将写入上面的多行内容，请确认后再回车执行。')
-            .fontSize(FS_XS)
+            .fontSize(FONT_XS)
             .fontColor(COL_FG_DIM)
             .width('100%')
         }
       }
       .width('100%')
-      .padding(18)
+      .padding(SP_XL)
   }
 }
