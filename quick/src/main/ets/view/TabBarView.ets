@@ -2,9 +2,13 @@
 // 标签：状态灯（welcome=muted / connected=success / 否则 warning）+ 标题 + 关闭按钮
 // 交互：单击选中；长按上下文菜单（由 Index 渲染覆盖层，onContextMenu 回调）；
 //       水平拖拽重排序（welcome 固定首位）
+// 反馈：工具栏图标统一走 PressableIcon（clickEffect + 热区扩展），
+//       标签项与关闭按钮补 clickEffect。热区扩展量受「不重叠、不越界」约束：
+//       图标间距 32vp、标签栏高 36vp、标签行高 28vp，故取 padX=2 / padY=4。
 import { TermTab } from '../model/TermTab';
 import { T_BG_PANEL_ALT, T_TAB_ACTIVE_BG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, RADIUS_SM } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, RADIUS_SM, DUR_BASE } from '../model/Theme';
+import { PressableIcon, hitRegion } from './Pressable';
 
 @Component
 export struct TabBarView {
@@ -60,6 +64,8 @@ export struct TabBarView {
           .height(20)
           .borderRadius(RADIUS_SM)
           .margin({ left: 4 })
+          .responseRegion(hitRegion(20, 4, 4)) // 20→28：占满标签行高，不与相邻标签重叠
+          .clickEffect({ level: ClickEffectLevel.LIGHT })
           .onClick((): void => {
             this.onClose(tab.id);
           })
@@ -71,6 +77,7 @@ export struct TabBarView {
     .borderRadius(RADIUS_SM)
     .border({ width: 2, color: tab.id === this.activeId ? T_ACCENT : Color.Transparent })
     .backgroundColor(tab.id === this.activeId ? '#00000055' : Color.Transparent)
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 }) // 选中反馈（切标签是高频操作，不加触感）
     .onClick((): void => {
       this.onSelect(tab.id);
     })
@@ -109,6 +116,8 @@ export struct TabBarView {
   build() {
     Row() {
       // 快速连接侧栏折叠后的恢复入口（标签最前面）
+      // 保留裸 SymbolGlyph 而非 PressableIcon：这里的 .transition 是关键交互（折叠后淡入出现），
+      // 自定义组件无法从外部挂 transition。
       if (this.sidebarCollapsed) {
         SymbolGlyph($r('sys.symbol.arrow_right_to_line'))
           .fontSize(16)
@@ -117,8 +126,10 @@ export struct TabBarView {
           .height(28)
           .borderRadius(RADIUS_SM)
           .margin({ right: 4 })
+          .responseRegion(hitRegion(28, 2, 4))
+          .clickEffect({ level: ClickEffectLevel.LIGHT })
           .transition(TransitionEffect.OPACITY
-            .animation({ duration: 200, curve: Curve.EaseInOut }))
+            .animation({ duration: DUR_BASE, curve: Curve.EaseInOut }))
           .onClick((): void => {
             this.onShowSidebar();
           })
@@ -151,64 +162,46 @@ export struct TabBarView {
       .edgeEffect(EdgeEffect.Spring)
 
       // 服务器监控大盘按钮（聚合所有会话的在线状态与监控指标）
-      SymbolGlyph($r('sys.symbol.pc'))
-        .fontSize(17)
-        .fontColor([T_TEXT_SECONDARY])
-        .width(28)
-        .height(28)
-        .margin({ right: 4 })
-        .onClick((): void => {
+      PressableIcon({
+        icon: $r('sys.symbol.pc'),
+        onTap: (): void => {
           this.onDashboard();
-        })
+        },
+      })
 
       // 批量命令执行按钮（多选服务器并行执行）
-      Button() {
-        SymbolGlyph($r('sys.symbol.square_grid_2x2'))
-          .fontSize(17)
-          .fontColor([T_TEXT_SECONDARY])
-      }
-      .width(28)
-      .height(28)
-      .backgroundColor(Color.Transparent)
-      .margin({ right: 4 })
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
-      .onClick((): void => {
-        this.onBatchExec();
+      PressableIcon({
+        icon: $r('sys.symbol.square_grid_2x2'),
+        onTap: (): void => {
+          this.onBatchExec();
+        },
       })
 
       // 命令片段按钮（点击弹出片段面板：发送常用命令到当前终端）
-      SymbolGlyph($r('sys.symbol.keyboard'))
-        .fontSize(17)
-        .fontColor([T_TEXT_SECONDARY])
-        .width(28)
-        .height(28)
-        .margin({ right: 4 })
-        .onClick((): void => {
+      PressableIcon({
+        icon: $r('sys.symbol.keyboard'),
+        onTap: (): void => {
           this.onSnippets();
-        })
+        },
+      })
 
       // SSH 密钥管理按钮（生成 / 导入 / 查看公钥 / 装到服务器）
-      SymbolGlyph($r('sys.symbol.key'))
-        .fontSize(17)
-        .fontColor([T_TEXT_SECONDARY])
-        .width(28)
-        .height(28)
-        .margin({ right: 4 })
-        .onClick((): void => {
+      PressableIcon({
+        icon: $r('sys.symbol.key'),
+        onTap: (): void => {
           this.onKeys();
-        })
+        },
+      })
 
       // 设置按钮（顶部工具栏齿轮；菜单由 Index 按本按钮窗口坐标自绘定位）
-      SymbolGlyph($r('sys.symbol.gearshape'))
-        .id('settings_gear')
-        .fontSize(18)
-        .fontColor([T_TEXT_SECONDARY])
-        .width(28)
-        .height(28)
-        .margin({ right: 4 })
-        .onClick((): void => {
+      PressableIcon({
+        icon: $r('sys.symbol.gearshape'),
+        glyph: 18,
+        iconId: 'settings_gear',
+        onTap: (): void => {
           this.onSettings();
-        })
+        },
+      })
       // 运行状态折叠后的恢复入口（齿轮右侧）
       if (this.monitorCollapsed) {
         SymbolGlyph($r('sys.symbol.arrow_left_to_line'))
@@ -218,8 +211,10 @@ export struct TabBarView {
           .height(28)
           .borderRadius(RADIUS_SM)
           .margin({ right: 4 })
+          .responseRegion(hitRegion(28, 2, 4))
+          .clickEffect({ level: ClickEffectLevel.LIGHT })
           .transition(TransitionEffect.OPACITY
-            .animation({ duration: 200, curve: Curve.EaseInOut }))
+            .animation({ duration: DUR_BASE, curve: Curve.EaseInOut }))
           .onClick((): void => {
             this.onShowMonitor();
           })

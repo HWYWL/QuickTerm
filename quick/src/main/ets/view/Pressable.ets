@@ -1,0 +1,81 @@
+// 统一的可按压元素基座（P1）
+//
+// 解决两个横切问题：
+//   1. 全项目 320 处 .onClick 里只有 42 处配了 .clickEffect —— 点下去没有任何反馈；
+//   2. 工具栏图标视觉盒只有 28vp，低于系统建议的最小触控热区 48vp，密集区容易误触。
+//
+// 用法：用 PressableIcon 替代「裸 SymbolGlyph + onClick」的写法。
+// 注意：ArkUI 自定义组件不能从外部链式调用 .margin()，因此常用的右间距做成入参。
+// 说明：本项目不做触觉反馈，因此不声明 ohos.permission.VIBRATE，
+//       按压反馈全部由视觉（clickEffect）承担。
+import { T_TEXT_SECONDARY, RAD_S } from '../model/Theme';
+
+/**
+ * 构造热区：元素视觉为 size×size，热区扩到 (size+2*padX)×(size+2*padY)。
+ *
+ * 为什么不直接无条件给到系统建议的 48vp：密集区域里热区一旦超过元素间距就会
+ * 与相邻元素重叠，点击最终落到谁身上取决于绘制顺序，行为变得不可预测。
+ * 因此 P1 采用「不越界、不重叠」的保守扩展；真正达到 48vp 需要先按 P3 放大
+ * 工具栏本身的尺寸。
+ */
+export function hitRegion(size: number, padX: number, padY: number): Rectangle {
+  return { x: -padX, y: -padY, width: size + padX * 2, height: size + padY * 2 };
+}
+
+@Component
+export struct PressableIcon {
+  @Prop icon: Resource = $r('sys.symbol.gearshape');
+  @Prop glyph: number = 17;                            // 字形大小
+  @Prop box: number = 28;                              // 视觉盒尺寸
+  @Prop tint: string = T_TEXT_SECONDARY;               // 图标颜色
+  @Prop level: ClickEffectLevel = ClickEffectLevel.LIGHT;
+  // 热区扩展量：默认值对应「间距 32vp / 栏高 36vp」的工具栏，恰好不重叠也不越界
+  @Prop padX: number = 2;
+  @Prop padY: number = 4;
+  @Prop marginRight: number = 4;
+  @Prop iconId: string = '';
+  onTap: () => void = (): void => {};
+
+  build() {
+    SymbolGlyph(this.icon)
+      .fontSize(this.glyph)
+      .fontColor([this.tint])
+      .width(this.box)
+      .height(this.box)
+      .borderRadius(RAD_S)
+      .margin({ right: this.marginRight })
+      .id(this.iconId)
+      .responseRegion(hitRegion(this.box, this.padX, this.padY))
+      .clickEffect({ level: this.level })
+      .onClick((): void => {
+        this.onTap();
+      })
+  }
+}
+
+/**
+ * 单行接入的按压反馈修饰器。
+ *
+ * PressableIcon 只适合「裸 SymbolGlyph」这一类；存量里大量可点击元素是
+ * Row / Column / Button，换成组件要重构结构、还要处理自定义组件无法外挂
+ * margin 的问题，代价太高。AttributeModifier 可以在不改变元素结构的前提下，
+ * 只往链式调用末尾追加一个 .attributeModifier(...) 就补上 clickEffect。
+ */
+export class PressEffect implements AttributeModifier<CommonAttribute> {
+  private level: ClickEffectLevel;
+  private scale: number;
+
+  constructor(level: ClickEffectLevel, scale: number) {
+    this.level = level;
+    this.scale = scale;
+  }
+
+  applyNormalAttribute(instance: CommonAttribute): void {
+    instance.clickEffect({ level: this.level, scale: this.scale });
+  }
+}
+
+// 工具栏图标、菜单项、小按钮
+export const PRESS_LIGHT: PressEffect = new PressEffect(ClickEffectLevel.LIGHT, 0.94);
+// 会话卡片、文件行、大块可点区域
+export const PRESS_HEAVY: PressEffect = new PressEffect(ClickEffectLevel.HEAVY, 0.96);

@@ -9,6 +9,7 @@ import { WelcomeRow } from '../model/Types';
 import { T_BG_ROOT, T_BG_PANEL, T_BG_ELEVATED, T_BG_HOVER, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DELETE_RED, T_SUCCESS, T_DANGER,
   FS_XS, FS_SM, FS_MD, FS_LG, RADIUS_SM, RADIUS_MD } from '../model/Theme';
+import { hitRegion } from './Pressable';
 
 const ROW_H: number = 36;
 const LOG_DOMAIN: number = 0x0000;
@@ -200,6 +201,13 @@ export struct WelcomeView {
     .height(36)
     .padding({ left: 10, right: 10 })
     .borderRadius(RADIUS_SM)
+    // 菜单项按压态：整行底色高亮。这里用 stateStyles 而非 clickEffect ——
+    // 36vp 高、整行宽的元素做整体缩放会明显抖动，高亮才符合系统的列表/菜单语义。
+    .stateStyles({
+      pressed: {
+        .backgroundColor(T_BG_HOVER)
+      }
+    })
     .onClick(() => {
       action();
       this.closeCtx();
@@ -416,6 +424,8 @@ export struct WelcomeView {
                 .width(24)
                 .height(24)
                 .borderRadius(RADIUS_SM)
+                .responseRegion(hitRegion(24, 4, 4))
+                .clickEffect({ level: ClickEffectLevel.LIGHT })
                 .onClick((): void => {
                   this.onCollapse();
                 })
@@ -555,6 +565,11 @@ export struct WelcomeView {
     .width('100%')
     .height(26)
     .padding({ left: 4, right: 4, top: 6 })
+    .stateStyles({
+      pressed: {
+        .backgroundColor(T_BG_HOVER)
+      }
+    })
     .onClick((): void => {
       this.onToggleGroup(row.group);
     })
@@ -666,6 +681,13 @@ export struct WelcomeView {
     .borderRadius(RADIUS_SM)
     .backgroundColor(this.dragId !== '' && row.session && this.dragId === row.session.id
       ? T_BG_ELEVATED : Color.Transparent)
+    // 会话行是全应用点击最频繁的元素。用底色高亮而非缩放：该行高度 44vp、宽度整栏，
+    // 整体缩放会带动文案一起抖动；高亮也与拖拽态（同样高亮）语义一致。
+    .stateStyles({
+      pressed: {
+        .backgroundColor(T_BG_HOVER)
+      }
+    })
     .onClick((): void => {
       if (row.session) {
         this.onConnectSession(row.session);

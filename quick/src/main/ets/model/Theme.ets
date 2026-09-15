@@ -1,3 +1,5 @@
+import { curves } from '@kit.ArkUI';
+
 // 设计系统 —— 默认主题 GitHub Dark 的 UI surface 色（--df-* token）
 // 配色取自 GitHub Dark 主题。
 // 保留原有常量名，现有 UI 无需改动引用即可获得默认外观。
@@ -39,3 +41,56 @@ export const FS_XL: number = 18;
 export const RADIUS_SM: number = 4;
 export const RADIUS_MD: number = 6;
 export const RADIUS_LG: number = 10;
+
+// ============================================================================
+// 设计基座（P1）
+// 上方颜色与 FS_/RADIUS_ 为既有常量，保持原值不动，避免影响现存 UI。
+// 以下为新增 token，新代码一律引用这里；旧常量的迁移按 P4 分批进行。
+// ============================================================================
+
+// ── 动效时长（对齐系统四档，不要自创数值）────────────────────────────────
+export const DUR_MICRO: number = 100;   // 点按反馈、图标状态切换
+export const DUR_BASE: number = 200;    // 淡入淡出、气泡、内容交叉
+export const DUR_PANEL: number = 300;   // 弹窗 / 侧栏 / 抽屉进出
+export const DUR_LARGE: number = 400;   // 全屏转场、大幅布局位移
+
+// ── 动效曲线 ──────────────────────────────────────────────────────────────
+export const CURVE_STD: Curve = Curve.FastOutSlowIn;      // 标准：多数状态过渡
+export const CURVE_ENTER: Curve = Curve.FastOutLinearIn;  // 进场：先快后慢
+export const CURVE_EXIT: Curve = Curve.LinearOutSlowIn;   // 退场：先慢后快
+export const CURVE_SCROLL: Curve = Curve.Friction;        // 滑动 / 弹性滚动
+
+// 弹簧曲线：折叠、拖拽吸附、开关等需要"物理感"的场景
+export function curveSpring(response: number = 0.35, damping: number = 0.85): ICurve {
+  return curves.springMotion(response, damping);
+}
+
+// ── 间距（8vp 栅格，替代满地的 2/3/4）────────────────────────────────────
+export const SP_XS: number = 4;
+export const SP_S: number = 8;
+export const SP_M: number = 12;
+export const SP_L: number = 16;
+export const SP_XL: number = 24;
+export const SP_XXL: number = 32;
+
+// ── 圆角（平板档位，替代 4/6/10）─────────────────────────────────────────
+export const RAD_XS: number = 6;
+export const RAD_S: number = 8;
+export const RAD_M: number = 12;
+export const RAD_L: number = 16;
+export const RAD_XL: number = 24;
+export const RAD_FULL: number = 999;
+
+// ── 字阶（对齐系统，替代 11/12/13）───────────────────────────────────────
+// 注意：终端本身字号由 termFontPx 偏好独立控制，不在此列。
+export const FONT_XS: number = 12;
+export const FONT_S: number = 14;
+export const FONT_M: number = 16;
+export const FONT_L: number = 18;
+export const FONT_XL: number = 20;
+export const FONT_XXL: number = 24;
+export const FONT_TITLE: number = 30;
+
+// ── 触控 ──────────────────────────────────────────────────────────────────
+export const TOUCH_MIN: number = 48;    // 最小触控热区（系统建议值）
+export const TOUCH_ICON: number = 28;   // 工具栏图标视觉盒尺寸
