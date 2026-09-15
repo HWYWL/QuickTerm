@@ -68,6 +68,9 @@ pub(crate) trait RemoteFs: Send + Sync {
     }
     async fn read_file_text(&self, path: &str, max_bytes: u64) -> AppResult<RemoteTextFile>;
     async fn read_file_bytes(&self, path: &str, max_bytes: u64) -> AppResult<RemoteBinaryFile>;
+    /// 读取文件头部至多 `max_bytes` 字节，**不因文件整体过大而拒绝**。
+    /// 用于前端按内容识别文件类型（魔数嗅探），因此返回的 `size` 仍是远端真实大小。
+    async fn read_file_head(&self, path: &str, max_bytes: u64) -> AppResult<RemoteBinaryFile>;
     async fn write_file_text(
         &self,
         path: &str,

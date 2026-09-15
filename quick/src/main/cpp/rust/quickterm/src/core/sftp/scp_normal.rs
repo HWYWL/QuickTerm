@@ -1104,6 +1104,35 @@ impl RemoteFs for ScpNormalBackend {
         })
     }
 
+    async fn read_file_head(&self, path: &str, max_bytes: u64) -> AppResult<RemoteBinaryFile> {
+        let props = self.stat(path).await?;
+        if props.is_dir {
+            return Err(AppError::Config(
+                "Directories cannot be previewed".to_string(),
+            ));
+        }
+
+        // 只取头部：大文件同样允许（嗅探只需少量字节），故不做整体大小校验
+        let cmd = format!("dd bs=1 count={} if={} 2>/dev/null", max_bytes, sh_quote(path));
+        let result = self.exec(&cmd).await?;
+
+        if result.exit_code != Some(0) && result.stdout.is_empty() {
+            let stderr_text = String::from_utf8_lossy(&result.stderr);
+            return Err(AppError::Channel(format!(
+                "Failed to read file: {}",
+                stderr_text.trim()
+            )));
+        }
+
+        Ok(RemoteBinaryFile {
+            path: path.to_string(),
+            content_bytes: result.stdout,
+            size: props.size,
+            mtime: props.mtime,
+            mtime_nanos: None,
+        })
+    }
+
     async fn write_file_text(
         &self,
         path: &str,

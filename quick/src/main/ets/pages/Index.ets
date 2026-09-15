@@ -117,6 +117,8 @@ const EVT_CWD = 16;
 const EVT_PROBE = 18;
 const EVT_TUNNEL = 19;
 const EVT_MFA_PROMPT = 20;
+// 头字节嗅探结果（Rust quick_sftp_read_head 回传），用于按魔数判断文件真实类型
+const EVT_SFTP_HEAD = 21;
 
 // 监控探测的在途兜底上限（ms）：必须大于 Rust 侧命令超时（monitor/proc 8s、加速卡 15s）。
 // 超过该时限仍未回传即视为响应丢失（例如重连换了 sessionId），允许重新发起，
@@ -477,6 +479,85 @@ const COL_FG_DIM = T_TEXT_MUTED;
 const COL_ACCENT = T_ACCENT;
 const COL_GREEN = T_SUCCESS;
 const COL_RED = T_DANGER;
+
+// ── SFTP 双击打开方式：扩展名初判 + 头部魔数兜底 ────────────────────────────
+// 图片：可交给 ImageKit 解码的位图格式。svg 虽归在图片配色里，但它本身是 XML
+// 文本，双击应进内置编辑器（在 SFTP_TEXT_EXTS 中），故不列在这里。
+const SFTP_IMAGE_EXTS: string[] = ['png', 'jpg', 'jpeg', 'jpe', 'jfif', 'gif', 'bmp', 'webp', 'ico', 'heic', 'heif', 'avif'];
+// 常见文本 / 脚本 / 配置：直接进内置编辑器，省掉一次头部读取
+const SFTP_TEXT_EXTS: string[] = [
+  'txt', 'text', 'log', 'md', 'markdown', 'rst', 'csv', 'tsv', 'srt', 'vtt', 'tex',
+  'ini', 'conf', 'config', 'cfg', 'json', 'json5', 'jsonc', 'yaml', 'yml', 'toml', 'xml',
+  'properties', 'env', 'service', 'desktop', 'list', 'repo', 'pub', 'pem', 'crt', 'csr',
+  'sh', 'bash', 'zsh', 'fish', 'ksh', 'bat', 'cmd', 'ps1', 'py', 'pl', 'rb', 'lua', 'tcl', 'r',
+  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'vue', 'svelte', 'dart',
+  'c', 'h', 'cc', 'cpp', 'cxx', 'hpp', 'cs', 'java', 'kt', 'go', 'rs', 'php', 'sql', 'swift', 'scala',
+  'html', 'htm', 'css', 'scss', 'less', 'styl', 'svg', 'diff', 'patch', 'lock', 'mk', 'cmake', 'gradle',
+];
+// 明确的二进制 / 归档 / 媒体 / 办公文档：双击直接下载，不再白试一次文本读取
+const SFTP_BINARY_EXTS: string[] = [
+  'zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'jar', 'war', 'zst', 'whl', 'apk', 'aab',
+  'mp3', 'wav', 'flac', 'ogg', 'aac', 'm4a', 'mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', 'wmv',
+  'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp',
+  'exe', 'dll', 'so', 'dylib', 'a', 'o', 'obj', 'class', 'pyc', 'wasm', 'bin', 'iso', 'img',
+  'deb', 'rpm', 'appimage', 'dmg', 'msi', 'pkg', 'snap', 'flatpak',
+  'db', 'sqlite', 'sqlite3', 'mdb', 'ttf', 'otf', 'woff', 'woff2', 'eot', 'psd', 'ai', 'sketch',
+];
+// 无扩展名的常见文本文件名（全小写整名匹配）：Makefile / Dockerfile 这类直接进编辑器
+const SFTP_TEXT_BASENAMES: string[] = [
+  'makefile', 'dockerfile', 'cmakelists.txt', 'readme', 'license', 'licence', 'notice', 'changelog',
+  'authors', 'contributors', 'gemfile', 'rakefile', 'procfile', 'vagrantfile', 'brewfile',
+  '.gitignore', '.gitattributes', '.gitmodules', '.env', '.bashrc', '.bash_profile', '.zshrc',
+  '.profile', '.vimrc', '.npmrc', '.editorconfig', '.dockerignore', '.htaccess', '.babelrc',
+];
+
+// 图片查看器上限：超过则拒绝预览（解码后的位图会按最长边降采样，见 decodeSftpImage）
+const SFTP_IMAGE_MAX_BYTES = 32 * 1024 * 1024;
+const SFTP_IMAGE_MAX_SIDE = 2560;
+
+// 取小写扩展名（无扩展名返回 ''；以点开头的隐藏文件如 .bashrc 视为无扩展名）
+function sftpExtOf(name: string): string {
+  const lower = name.toLowerCase();
+  const dot = lower.lastIndexOf('.');
+  return dot > 0 ? lower.substring(dot + 1) : '';
+}
+
+// 按头部字节的十六进制串判断图片类型，返回空串表示"不是已知图片"。
+// 参数来自 Rust 侧 read_file_head 的回传（大写十六进制）。
+function imageKindFromHead(headHex: string): string {
+  const h = headHex.toUpperCase();
+  if (h.length < 8) {
+    return '';
+  }
+  if (h.startsWith('89504E47')) {
+    return 'png';
+  }
+  if (h.startsWith('FFD8FF')) {
+    return 'jpeg';
+  }
+  if (h.startsWith('47494638')) {
+    return 'gif';
+  }
+  if (h.startsWith('424D')) {
+    return 'bmp';
+  }
+  // WebP：RIFF....WEBP（偏移 8 起为 'WEBP'），只认 RIFF 会把 wav/avi 误判成图片
+  if (h.startsWith('52494646') && h.substring(16, 24) === '57454250') {
+    return 'webp';
+  }
+  if (h.startsWith('00000100')) {
+    return 'ico';
+  }
+  // HEIF / AVIF：ISO BMFF 容器，偏移 4 起为 'ftyp'，主品牌见偏移 8
+  if (h.substring(8, 16) === '66747970') {
+    const brand = h.substring(16, 24);
+    if (brand === '61766966' || brand === '68656963' || brand === '68656978'
+      || brand === '6D696631' || brand === '6D696632' || brand === '6D736631') {
+      return 'heif';
+    }
+  }
+  return '';
+}
 // 语法高亮配色与关键字表已移至 model/SyntaxHighlighter.ets
 // 远端文本编辑器搜索：单次最多记录的匹配数（防止超长文件把数组铺满导致卡顿）
 const SFTP_MATCH_LIMIT = 5000;
@@ -546,6 +627,25 @@ struct Index {
   private sftpBackupReqId: number = -1;
   // 双击入口标记：远端判定该文件非文本/超出编辑器上限时，自动回退为下载
   private editorAutoFallback: boolean = false;
+  // ── 远端图片查看器 ──────────────────────────────────────────────────────
+  // 双击图片：先落到沙箱缓存文件再交给 ImageKit 解码。不走 base64 回传是因为
+  // 大图的 base64 字符串会整块压进 JS 堆，而缓存文件路径可以只按需解码。
+  @State showSftpImageViewer: boolean = false;
+  @State sftpImageName: string = '';
+  @State sftpImagePath: string = '';
+  @State sftpImageSize: number = 0;
+  @State sftpImageMtime: number = 0;
+  @State sftpImageLoading: boolean = false;
+  @State sftpImageError: string = '';
+  // 显示倍率：1 = 适应窗口；>1 放大后在剪裁容器内滚动查看
+  @State sftpImageZoom: number = 1;
+  // 已解码的位图（同 wallpaperPixelMap：@State 持有 PixelMap，赋值即触发重绘）
+  @State sftpImagePixmap: image.PixelMap | null = null;
+  private sftpImageReqId: number = -1;     // quickSftpDownload 返回的 requestId
+  private sftpImageCachePath: string = ''; // 沙箱缓存文件，关闭查看器时删除
+  // 头字节嗅探（扩展名缺失或不可信时启用）
+  private sniffReqId: number = -1;
+  private sniffTarget: SftpEntry | null = null;
   private highlighter: SyntaxHighlighter = new SyntaxHighlighter();
   private sftpHlScroll: Scroller = new Scroller();
   private sftpEditorCtrl: TextAreaController = new TextAreaController();
@@ -2511,6 +2611,10 @@ struct Index {
         this.onQuickSftpText(payload);
         return;
       }
+      if (event === 'quick-sftp-head') {
+        this.onQuickSftpHead(payload);
+        return;
+      }
       if (event === 'quick-sftp-done') {
         this.onQuickSftpDone(payload);
         return;
@@ -3911,6 +4015,43 @@ struct Index {
     }
   }
 
+  // 头字节嗅探结果（双击扩展名未知的文件时发起）。
+  // 判定规则：命中图片魔数 → 图片查看器；否则一律退回文本编辑器，
+  // 由编辑器自身的失败分支（二进制/超大）再回退为下载——与原有双击直觉一致。
+  private onQuickSftpHead(payload: string): void {
+    try {
+      const p = JSON.parse(payload) as Record<string, Object>;
+      const reqId = p['requestId'] as number;
+      if (this.sniffReqId < 0 || reqId !== this.sniffReqId) {
+        return; // 过期响应：用户已改双击别的文件
+      }
+      this.sniffReqId = -1;
+      const target = this.sniffTarget;
+      this.sniffTarget = null;
+      if (target === null) {
+        return;
+      }
+      // 列表可能已刷新，按名字重新定位；找不到就用当时那一份（size/mtime 可能略旧）
+      const entry = this.sftpEntries.find((it: SftpEntry): boolean => it.name === target.name) ?? target;
+      if (p['ok'] !== true) {
+        // 嗅探失败（无权限/会话已断）：退回编辑器路径，其失败分支会转下载
+        hilog.info(DOMAIN, 'quickcore', 'sniff head failed: %{public}s', String(p['error'] ?? ''));
+        this.sftpViewEntry(entry, false, true);
+        return;
+      }
+      const data = p['data'] as Record<string, Object>;
+      const kind = imageKindFromHead((data['headHex'] as string) ?? '');
+      if (kind.length > 0) {
+        hilog.info(DOMAIN, 'quickcore', 'sniff head → image(%{public}s): %{public}s', kind, entry.name);
+        this.openImageEntry(entry);
+        return;
+      }
+      this.sftpViewEntry(entry, false, true);
+    } catch (e) {
+      hilog.info(DOMAIN, 'quickcore', 'onQuickSftpHead err: %{public}s', JSON.stringify(e));
+    }
+  }
+
   private onQuickSftpDone(payload: string): void {
     try {
       const p = JSON.parse(payload) as Record<string, Object>;
@@ -3932,6 +4073,11 @@ struct Index {
           this.getUIContext().getPromptAction().showToast({ message: '备份失败，继续保存' });
         }
         this.sftpWriteTextBody(sid);
+        return;
+      }
+      // 图片查看器的落地下载完成（不占用 downloading，故先于下载分支匹配）
+      if (this.sftpImageReqId >= 0 && reqId === this.sftpImageReqId) {
+        this.onSftpImageDone(ok, p);
         return;
       }
       // 下载完成事件（按 requestId 精确匹配，避免与普通 SFTP 操作串扰）
@@ -5310,25 +5456,23 @@ struct Index {
     }
   }
 
-  // 按文件类型着色的图标颜色（对齐终端 ls 配色习惯）
+  // 按文件类型着色的图标颜色（对齐终端 ls 配色习惯）。
+  // 图片与文本这两类刻意复用 sftpOpenEntry 的同一份判定集合，避免"图标说是一类、
+  // 双击行为却是另一类"的割裂：svg 因按文本打开，这里也不再涂成图片色。
   entryIconColor(e: SftpEntry): ResourceColor {
     if (e.isDir) {
       return '#e2c08d'; // 文件夹：金黄
     }
     const name = e.name.toLowerCase();
-    const dot = name.lastIndexOf('.');
-    const ext = dot >= 0 ? name.substring(dot + 1) : '';
-    if (ext === '') {
-      return '#4ade80'; // 无扩展名：可执行 / 二进制
+    const ext = sftpExtOf(name);
+    if (SFTP_IMAGE_EXTS.includes(ext)) {
+      return '#d2a8ff'; // 图片：双击进图片查看器
     }
-    if (['sh', 'bash', 'py', 'pl', 'rb', 'lua', 'js', 'ts', 'run', 'bin', 'exe', 'appimage', 'deb', 'rpm'].includes(ext)) {
-      return '#4ade80'; // 脚本 / 可执行
+    if (['sh', 'bash', 'zsh', 'fish', 'py', 'pl', 'rb', 'lua', 'js', 'ts', 'run'].includes(ext)) {
+      return '#4ade80'; // 脚本：双击进内置编辑器
     }
     if (['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'jar', 'war', 'zst'].includes(ext)) {
       return '#f0883e'; // 压缩包
-    }
-    if (['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'webp', 'ico'].includes(ext)) {
-      return '#d2a8ff'; // 图片
     }
     if (['mp3', 'wav', 'flac', 'ogg', 'mp4', 'mkv', 'avi', 'mov', 'webm'].includes(ext)) {
       return '#f472b6'; // 音视频
@@ -5339,7 +5483,11 @@ struct Index {
     if (['conf', 'config', 'ini', 'json', 'yaml', 'yml', 'toml', 'xml', 'env', 'service'].includes(ext)) {
       return '#a5b4fc'; // 配置
     }
-    return T_TEXT_SECONDARY; // 普通文本 / 其他
+    if (SFTP_BINARY_EXTS.includes(ext)) {
+      return '#8b949e'; // 其他二进制：双击直接转下载
+    }
+    // 无扩展名以及未列举的扩展名：与双击行为一致——先嗅探头部，按文本或图片打开
+    return T_TEXT_SECONDARY;
   }
 
   rebuildTree(): void {
@@ -5478,14 +5626,52 @@ struct Index {
     this.sftpList();
   }
 
-  // 双击进入：目录直接进入；文件用内置编辑器打开（编辑态）。
-  // 大小保护与非文本回退下载都在 sftpViewEntry 内统一处理。
+  // 双击进入：目录进目录；文件按类型分发——图片进查看器，文本/脚本进编辑器，
+  // 明确的二进制归档类直接下载。大小保护与非文本回退下载仍在 sftpViewEntry 内。
   sftpOpenEntry(e: SftpEntry): void {
     if (e.isDir) {
       this.sftpEnterDir(e.name);
       return;
     }
-    this.sftpViewEntry(e, false, true);
+    const lower = e.name.toLowerCase();
+    // 无扩展名的常见文本文件名（Makefile / Dockerfile / .bashrc …）优先按文本处理
+    if (SFTP_TEXT_BASENAMES.includes(lower)) {
+      this.sftpViewEntry(e, false, true);
+      return;
+    }
+    const ext = sftpExtOf(e.name);
+    if (SFTP_IMAGE_EXTS.includes(ext)) {
+      this.openImageEntry(e);
+      return;
+    }
+    if (SFTP_TEXT_EXTS.includes(ext)) {
+      this.sftpViewEntry(e, false, true);
+      return;
+    }
+    if (SFTP_BINARY_EXTS.includes(ext)) {
+      // 归档/媒体/办公文档等：不去白试一次文本读取，直接转下载
+      this.downloadEntry(e);
+      return;
+    }
+    // 扩展名缺失或不在白名单：读头部按魔数判定后再决定打开方式
+    this.sniffAndOpen(e);
+  }
+
+  // 双击扩展名未知的文件：先取头部 512 字节嗅探类型。
+  // 请求发不出去（未连接等）时直接退回原行为（按文本打开，失败自动转下载）。
+  private sniffAndOpen(e: SftpEntry): void {
+    const t = this.activeTab;
+    if (t.kind !== 'terminal' || !t.connected) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
+      return;
+    }
+    const rc = testNapi.quickSftpReadHead(t.sessionId, this.joinPath(this.sftpPath, e.name), 512);
+    if (rc < 0) {
+      this.sftpViewEntry(e, false, true);
+      return;
+    }
+    this.sniffReqId = rc;
+    this.sniffTarget = e;
   }
 
   // 手动双击检测：onClick 与 TapGesture(count:2) 同绑会互斥（多击手势永不
@@ -6446,6 +6632,158 @@ struct Index {
     this.editorAutoFallback = autoFallback;
     this.sftpLoading = true;
     testNapi.quickSftpReadText(this.activeTab.sessionId, this.joinPath(this.sftpPath, e.name));
+  }
+
+  // ── 远端图片查看器 ─────────────────────────────────────────────────────
+  // 打开图片查看器：先把远端文件落到沙箱缓存，再由 ImageKit 从缓存文件解码。
+  // 刻意不复用下载状态机（downloading / downloadReqId），只用独立的 sftpImageReqId
+  // 匹配结果，因此不会弹下载进度条，也不会与用户自己的下载互相踩。
+  private openImageEntry(e: SftpEntry): void {
+    const t = this.activeTab;
+    if (t.kind !== 'terminal' || !t.connected) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
+      return;
+    }
+    if (this.sftpImageReqId >= 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '上一张图片还在加载中' });
+      return;
+    }
+    if (e.size > SFTP_IMAGE_MAX_BYTES) {
+      this.getUIContext().getPromptAction().showToast({
+        message: `图片过大（${this.sftpFmtSize(e.size)}），暂不支持预览`,
+      });
+      return;
+    }
+
+    this.releaseSftpImage();
+    this.deleteSftpImageCache();
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const safeName = e.name.replace(/[\\/:*?"<>|]/g, '_');
+    this.sftpImageCachePath = `${ctx.cacheDir}/qtimg_${Date.now()}_${safeName}`;
+    this.sftpImageName = e.name;
+    this.sftpImagePath = this.joinPath(this.sftpPath, e.name);
+    this.sftpImageSize = e.size;
+    this.sftpImageMtime = e.mtime;
+    this.sftpImageError = '';
+    this.sftpImageLoading = true;
+    this.sftpImageZoom = 1;
+    this.showSftpImageViewer = true;
+
+    const rc = testNapi.quickSftpDownload(t.sessionId, this.sftpImagePath, this.sftpImageCachePath);
+    if (rc < 0) {
+      this.sftpImageLoading = false;
+      this.sftpImageError = '无法发起下载';
+      return;
+    }
+    this.sftpImageReqId = rc;
+  }
+
+  // 图片落地完成（onQuickSftpDone 中按 sftpImageReqId 分流过来）
+  private onSftpImageDone(ok: boolean, p: Record<string, Object>): void {
+    this.sftpImageReqId = -1;
+    if (!this.showSftpImageViewer) {
+      // 下载途中用户已关闭查看器：丢弃落地文件
+      this.deleteSftpImageCache();
+      return;
+    }
+    if (!ok) {
+      this.sftpImageLoading = false;
+      this.sftpImageError = `加载失败：${String(p['error'] ?? '未知错误')}`;
+      return;
+    }
+    this.decodeSftpImage();
+  }
+
+  // 从沙箱缓存解码位图。超过 SFTP_IMAGE_MAX_SIDE 的图按比例降采样，
+  // 否则 8000×6000 这类原图解码后能占上百 MB 直接 OOM。
+  private decodeSftpImage(): void {
+    const cachePath = this.sftpImageCachePath;
+    if (cachePath === '') {
+      this.sftpImageLoading = false;
+      this.sftpImageError = '缓存文件缺失';
+      return;
+    }
+    try {
+      const src = image.createImageSource(cachePath);
+      src.getImageInfo()
+        .then((info: image.ImageInfo): Promise<image.PixelMap> => {
+          const longSide = Math.max(info.size.width, info.size.height);
+          if (longSide > SFTP_IMAGE_MAX_SIDE) {
+            const scale = longSide / SFTP_IMAGE_MAX_SIDE;
+            const desired: image.Size = {
+              width: Math.max(1, Math.floor(info.size.width / scale)),
+              height: Math.max(1, Math.floor(info.size.height / scale)),
+            };
+            const opt: image.DecodingOptions = { desiredSize: desired };
+            return src.createPixelMap(opt);
+          }
+          return src.createPixelMap();
+        })
+        .then((pm: image.PixelMap): void => {
+          src.release();
+          // 解码是异步的，期间用户可能已关闭查看器、或改看另一张图。此时这份结果已
+          // 过期：只释放位图，绝不能写状态（会覆盖新图），也不能删缓存文件
+          // （新图已占用新路径，旧文件分别由 closeSftpImageViewer / openImageEntry 清掉）
+          if (this.sftpImageCachePath !== cachePath || !this.showSftpImageViewer) {
+            pm.release().catch((_e: BusinessError): void => {});
+            return;
+          }
+          this.sftpImagePixmap = pm;
+          this.sftpImageLoading = false;
+        })
+        .catch((err: BusinessError): void => {
+          src.release();
+          if (this.sftpImageCachePath !== cachePath) {
+            return; // 同上：过期结果不覆盖当前状态
+          }
+          this.sftpImageLoading = false;
+          // 嗅探/扩展名说它是图片，但解码器不认：如实提示，避免界面一片空白
+          this.sftpImageError = `无法解码该图片：${err.message}`;
+          hilog.info(DOMAIN, 'quickcore', 'decode image err: %{public}s', JSON.stringify(err));
+        });
+    } catch (e) {
+      this.sftpImageLoading = false;
+      this.sftpImageError = '无法打开缓存文件';
+      hilog.info(DOMAIN, 'quickcore', 'createImageSource err: %{public}s', JSON.stringify(e));
+    }
+  }
+
+  private closeSftpImageViewer(): void {
+    this.showSftpImageViewer = false;
+    this.sftpImageLoading = false;
+    this.sftpImageError = '';
+    this.sftpImageZoom = 1;
+    this.releaseSftpImage();
+    // 下载还在途中时不删文件，交给 onSftpImageDone 收尾
+    if (this.sftpImageReqId < 0) {
+      this.deleteSftpImageCache();
+    }
+  }
+
+  private releaseSftpImage(): void {
+    const pm = this.sftpImagePixmap;
+    this.sftpImagePixmap = null;
+    if (pm !== null) {
+      pm.release().catch((_e: BusinessError): void => {});
+    }
+  }
+
+  private deleteSftpImageCache(): void {
+    const path = this.sftpImageCachePath;
+    this.sftpImageCachePath = '';
+    if (path === '') {
+      return;
+    }
+    try {
+      fs.unlinkSync(path);
+    } catch (e) {
+      // 缓存文件可能已不存在，忽略
+    }
+  }
+
+  private sftpImageZoomStep(delta: number): void {
+    const next = Math.round((this.sftpImageZoom + delta) * 100) / 100;
+    this.sftpImageZoom = Math.min(4, Math.max(0.25, next));
   }
 
   // 右键/长按菜单目标（null = 关闭）
@@ -11413,6 +11751,150 @@ struct Index {
     .height('100%')
   }
 
+  // 远端图片查看器：遮罩 + 卡片（标题栏 / 位图区 / 状态栏）。
+  // 缩放用「把图片尺寸按倍率撑开 + 外层可滚动」实现，而不是 scale 变换——
+  // 变换放大的部分无法拖动查看，撑开尺寸则天然获得双向滚动。
+  @Builder
+  sftpImageViewerDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#000000E6')
+        .onClick((): void => {
+          this.closeSftpImageViewer();
+        })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
+      Column() {
+        // 标题栏
+        Row({ space: 8 }) {
+          Text('图片')
+            .fontSize(11)
+            .fontColor('#d2a8ff')
+            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+            .borderRadius(4)
+            .border({ width: 1, color: '#d2a8ff' })
+          Text(this.sftpImagePath)
+            .fontSize(13)
+            .fontColor(COL_FG)
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text('关闭')
+            .fontSize(12)
+            .fontColor(COL_FG_DIM)
+            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            .onClick((): void => {
+              this.closeSftpImageViewer();
+            })
+        }
+        .width('100%')
+        .padding({ left: 14, right: 12, top: 10, bottom: 10 })
+        .border({ width: { bottom: 1 }, color: COL_BORDER })
+
+        // 位图区：加载中 / 解码失败 / 正常三态互斥
+        Stack({ alignContent: Alignment.Center }) {
+          if (this.sftpImagePixmap !== null) {
+            Scroll() {
+              Image(this.sftpImagePixmap)
+                .width(`${this.sftpImageZoom * 100}%`)
+                .height(`${this.sftpImageZoom * 100}%`)
+                .objectFit(ImageFit.Contain)
+            }
+            .scrollable(ScrollDirection.FREE)
+            .width('100%')
+            .height('100%')
+            .scrollBar(BarState.Auto)
+          }
+          if (this.sftpImageLoading) {
+            Column({ space: 10 }) {
+              LoadingProgress()
+                .width(36)
+                .height(36)
+                .color(COL_ACCENT)
+              Text('正在加载远端图片…')
+                .fontSize(FS_SM)
+                .fontColor(COL_FG_DIM)
+            }
+          } else if (this.sftpImageError !== '') {
+            Column({ space: 8 }) {
+              Text('⚠')
+                .fontSize(28)
+                .fontColor(T_WARNING)
+              Text(this.sftpImageError)
+                .fontSize(FS_SM)
+                .fontColor(COL_FG_DIM)
+                .textAlign(TextAlign.Center)
+                .padding({ left: 24, right: 24 })
+            }
+          }
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .clip(true)
+        .backgroundColor(T_TERM_BG)
+
+        // 状态栏 + 缩放控制
+        Row({ space: 8 }) {
+          Text(this.sftpFmtSize(this.sftpImageSize))
+            .fontSize(11)
+            .fontColor(COL_FG_DIM)
+          Text(this.fmtFullTime(this.sftpImageMtime))
+            .fontSize(11)
+            .fontColor(COL_FG_DIM)
+            .layoutWeight(1)
+          Text('缩小')
+            .fontSize(11)
+            .fontColor(COL_FG)
+            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            .backgroundColor(COL_BORDER)
+            .borderRadius(4)
+            .onClick((): void => {
+              this.sftpImageZoomStep(-0.25);
+            })
+          Text(`${Math.round(this.sftpImageZoom * 100)}%`)
+            .fontSize(11)
+            .fontColor(COL_FG_DIM)
+            .width(52)
+            .textAlign(TextAlign.Center)
+          Text('放大')
+            .fontSize(11)
+            .fontColor(COL_FG)
+            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            .backgroundColor(COL_BORDER)
+            .borderRadius(4)
+            .onClick((): void => {
+              this.sftpImageZoomStep(0.25);
+            })
+          Text('适应窗口')
+            .fontSize(11)
+            .fontColor(COL_FG)
+            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            .backgroundColor(COL_BORDER)
+            .borderRadius(4)
+            .onClick((): void => {
+              this.sftpImageZoom = 1;
+            })
+        }
+        .width('100%')
+        .padding({ left: 14, right: 12, top: 7, bottom: 7 })
+        .border({ width: { top: 1 }, color: COL_BORDER })
+      }
+      .width('94%')
+      .height('80%')
+      .clip(true)
+      .backgroundColor(this.panelBlur(COL_PANEL))
+      .backdropBlur(24)
+      .borderRadius(RADIUS_MD)
+      .border({ width: 1, color: T_BORDER_STRONG })
+      .transition(TransitionEffect.scale({ x: 0.96, y: 0.96 })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 230, curve: Curve.Friction }))
+    }
+    .width('100%')
+    .height('100%')
+  }
+
   build() {
     Stack() {
       // 壁纸层（全窗口底层：内置图片 / 自定义图片）。根 Stack 无 padding，
@@ -11849,6 +12331,9 @@ struct Index {
       }
       if (this.showSftpTextEditor) {
         this.sftpTextEditorDialog()
+      }
+      if (this.showSftpImageViewer) {
+        this.sftpImageViewerDialog()
       }
       if (this.showSysInfo) {
         SysInfoDialog({

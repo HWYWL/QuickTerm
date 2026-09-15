@@ -30,9 +30,10 @@ use crate::core::monitoring::stats::{RemoteStatsSampler, build_stats_script, par
 use crate::core::rdp::{RdpConnectConfig, RdpInputEvent, RdpSessionManager};
 use crate::core::remote_exec::exec_ssh_session_command;
 use crate::core::sftp::{
-    cancel_transfer, create_remote_dir, delete_remote_file, download_remote_directory,
-    download_remote_file, get_home_dir, list_remote_dir, pause_transfer, read_remote_file_text,
-    rename_remote_file, resume_transfer, upload_local_file, write_remote_file_text,
+    RemoteBinaryFile, cancel_transfer, create_remote_dir, delete_remote_file,
+    download_remote_directory, download_remote_file, get_home_dir, list_remote_dir, pause_transfer,
+    read_remote_file_head, read_remote_file_text, rename_remote_file, resume_transfer,
+    upload_local_file, write_remote_file_text,
 };
 use crate::core::ssh::{
     HostKeyVerifyManager, PendingAuthManager, PendingSshAgentAuthManager, PendingSshAuthManager,
@@ -675,6 +676,56 @@ pub extern "C" fn quick_sftp_read_text(session_id: *const c_char, path: *const c
             read_remote_file_text(manager, &session_id, &path, 10 * 1024 * 1024).await,
         );
         emit_sftp("quick-sftp-text", req_id, &session_id, result, Value::Null);
+    });
+    req_id
+}
+
+/// 读取远端文件头部若干字节（`quick-sftp-head` 事件，负载含 `headHex`）。
+///
+/// 用于前端按魔数识别文件真实类型：扩展名缺失或不可信时，先嗅探头部字节再决定
+/// 用内置编辑器还是图片查看器打开。与大文件保护无关，因此**不因文件过大而拒绝**；
+/// `max_bytes` 只取头部，上限 64 KiB 兜底，防止前端传入异常值导致整文件拉取。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_sftp_read_head(
+    session_id: *const c_char,
+    path: *const c_char,
+    max_bytes: i32,
+) -> i32 {
+    let session_id = cstr(session_id);
+    let path = cstr(path);
+    if session_id.is_empty() {
+        return -1;
+    }
+    let max_bytes = if max_bytes > 0 {
+        (max_bytes as u64).min(64 * 1024)
+    } else {
+        512
+    };
+    let manager = manager();
+    let req_id = next_request_id();
+    crate::runtime::spawn(async move {
+        let result = match read_remote_file_head(manager, &session_id, &path, max_bytes).await {
+            Ok(file) => {
+                let RemoteBinaryFile {
+                    path,
+                    size,
+                    mtime,
+                    content_bytes,
+                    ..
+                } = file;
+                let head_len = content_bytes.len();
+                Ok(json!({
+                    "path": path,
+                    "size": size,
+                    "mtime": mtime,
+                    "headLen": head_len,
+                    // 十六进制而非字节数组，避免 Vec<u8> 序列化成庞大的 JSON 数字数组
+                    "headHex": hex::encode(&content_bytes),
+                }))
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        emit_sftp("quick-sftp-head", req_id, &session_id, result, Value::Null);
     });
     req_id
 }

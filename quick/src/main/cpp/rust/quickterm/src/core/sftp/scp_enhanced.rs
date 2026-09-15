@@ -930,6 +930,27 @@ impl RemoteFs for ScpEnhancedBackend {
         })
     }
 
+    async fn read_file_head(&self, path: &str, max_bytes: u64) -> AppResult<RemoteBinaryFile> {
+        let props = self.stat(path).await?;
+        if props.is_dir {
+            return Err(AppError::Config(
+                "Directories cannot be previewed".to_string(),
+            ));
+        }
+
+        // 只取头部：大文件同样允许（嗅探只需少量字节），故不做整体大小校验
+        let cmd = format!("head -c {} -- {}", max_bytes, sh_quote(path));
+        let bytes = self.exec_ok(&cmd).await?;
+
+        Ok(RemoteBinaryFile {
+            path: path.to_string(),
+            content_bytes: bytes,
+            size: props.size,
+            mtime: props.mtime,
+            mtime_nanos: None,
+        })
+    }
+
     async fn write_file_text(
         &self,
         path: &str,

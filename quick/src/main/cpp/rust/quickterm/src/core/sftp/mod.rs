@@ -2241,6 +2241,20 @@ pub async fn read_remote_file_bytes(
     fs.read_file_bytes(path, max_bytes).await
 }
 
+/// 读取远端文件头部至多 `max_bytes` 字节（文件整体过大不拒绝），
+/// 供前端按魔数嗅探文件真实类型。
+pub async fn read_remote_file_head(
+    manager: Arc<SessionManager>,
+    session_id: &str,
+    path: &str,
+    max_bytes: u64,
+) -> AppResult<RemoteBinaryFile> {
+    let auto_fs = get_or_create_auto_fs(&manager, session_id).await?;
+    let guard = auto_fs.backend().await?;
+    let fs = guard.as_ref().unwrap();
+    fs.read_file_head(path, max_bytes).await
+}
+
 pub async fn write_remote_file_text(
     manager: Arc<SessionManager>,
     session_id: &str,

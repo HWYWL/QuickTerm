@@ -56,6 +56,9 @@ export const quickRespondOtp: (requestId: string, responsesJson: string) => numb
 export const quickSftpHome: (sessionId: string) => number;
 export const quickSftpList: (sessionId: string, path: string) => number;
 export const quickSftpReadText: (sessionId: string, path: string) => number;
+// 只读远端文件头部 maxBytes 字节（省略或 <=0 时取 512，内部上限 64 KiB），
+// 大文件同样允许。结果经 quick-sftp-head 事件返回（负载含 headHex），用于按魔数识别类型。
+export const quickSftpReadHead: (sessionId: string, path: string, maxBytes?: number) => number;
 export const quickSftpWriteText: (sessionId: string, path: string, content: string) => number;
 // 带冲突检测的文本写入：expectedMtime / expectedSize 传 -1 表示不校验，expectedHash 传空串表示不校验；
 // force 传 0 时若远端已被改动，后端返回 status=conflict 而不覆盖。参数可省略（等价于强制覆盖）。

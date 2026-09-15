@@ -64,6 +64,9 @@ extern "C" {
     int32_t quick_sftp_home(const char* session_id);
     int32_t quick_sftp_list(const char* session_id, const char* path);
     int32_t quick_sftp_read_text(const char* session_id, const char* path);
+    // 读取文件头部若干字节（max_bytes<=0 时取默认 512，内部上限 64 KiB），
+    // 结果经 quick-sftp-head 事件返回（负载含 headHex），用于按魔数识别文件类型
+    int32_t quick_sftp_read_head(const char* session_id, const char* path, int32_t max_bytes);
     int32_t quick_sftp_write_text(const char* session_id, const char* path, const char* content);
     // expected_mtime / expected_size < 0 表示不校验；expected_hash 为空串表示不校验；
     // force = 0 时远端被改动则返回 status=conflict
@@ -466,6 +469,21 @@ static napi_value QuickSftpReadText(napi_env env, napi_callback_info info) {
     std::string sid = QuickGetStr(env, args[0]);
     std::string path = QuickGetStr(env, args[1]);
     return QuickMakeInt(env, quick_sftp_read_text(sid.c_str(), path.c_str()));
+}
+
+// ArkTS: quickSftpReadHead(sessionId, path, maxBytes?): number
+// 只取文件头部字节（大文件同样允许），结果经 quick-sftp-head 事件返回
+static napi_value QuickSftpReadHead(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    std::string path = QuickGetStr(env, args[1]);
+    int32_t max_bytes = 0;
+    if (argc > 2 && args[2] != nullptr) {
+        napi_get_value_int32(env, args[2], &max_bytes);
+    }
+    return QuickMakeInt(env, quick_sftp_read_head(sid.c_str(), path.c_str(), max_bytes));
 }
 
 // ArkTS: quickSftpWriteText(sessionId, path, content): number
@@ -953,6 +971,7 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickSftpHome", nullptr, QuickSftpHome, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpList", nullptr, QuickSftpList, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpReadText", nullptr, QuickSftpReadText, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickSftpReadHead", nullptr, QuickSftpReadHead, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpWriteText", nullptr, QuickSftpWriteText, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpWriteTextChecked", nullptr, QuickSftpWriteTextChecked, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickSftpMkdir", nullptr, QuickSftpMkdir, nullptr, nullptr, nullptr, napi_default, nullptr },
