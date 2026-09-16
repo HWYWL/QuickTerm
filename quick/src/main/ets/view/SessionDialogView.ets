@@ -1250,6 +1250,8 @@ export struct SessionDialogView {
       panelWidth: 420,
       widthRatio: '80%',
       panelBase: this.dialogPanel,
+      // 面板可拖动
+      panelDraggable: true,
       dialogOpacity: this.dialogOpacity,
       onClose: (): void => {
         this.showDisplaySettings = false;
@@ -1366,6 +1368,8 @@ export struct SessionDialogView {
       panelWidth: 420,
       widthRatio: '80%',
       panelBase: this.dialogPanel,
+      // 面板可拖动
+      panelDraggable: true,
       dialogOpacity: this.dialogOpacity,
       onClose: (): void => {
         this.showVncSettings = false;

@@ -109,6 +109,8 @@ export struct BatchExecDialog {
       maxHeightRatio: '86%',
       panelFixedHeight: this.running ? 480 : 560,
       panelBase: COL_PANEL,
+      // 面板可拖动
+      panelDraggable: true,
       dialogOpacity: this.dialogOpacity,
       onClose: (): void => {
         // 原本蒙层与关闭按钮都带 !running 守卫，统一在这里收口

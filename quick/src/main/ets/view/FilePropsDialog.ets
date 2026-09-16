@@ -19,6 +19,8 @@ export struct FilePropsDialog {
     DialogShell({
       title: '属性',
       panelWidth: DIALOG_W_S,
+      // 面板可拖动
+      panelDraggable: true,
       dialogOpacity: this.dialogOpacity,
       onClose: (): void => {
         this.onClose();

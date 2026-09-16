@@ -11980,6 +11980,8 @@ struct Index {
       dialogOpacity: this.dialogOpacity,
       title: '',
       showClose: false,
+      // 关闭按钮画在内容标题行里（外壳无标题栏）：拖面板任意未滚动处
+      panelDraggable: true,
       onClose: (): void => {
         this.sftpCloseEditor();
       },
@@ -12327,6 +12329,8 @@ struct Index {
       dialogOpacity: this.dialogOpacity,
       title: '',
       showClose: false,
+      // 关闭入口画在内容标题行里（外壳无标题栏）：拖面板任意未滚动处
+      panelDraggable: true,
       onClose: (): void => {
         this.closeSftpImageViewer();
       },

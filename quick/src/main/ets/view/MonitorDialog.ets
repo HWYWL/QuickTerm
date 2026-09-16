@@ -30,6 +30,8 @@ export struct MonitorDialog {
     DialogShell({
       title: '系统监控',
       panelWidth: DIALOG_W_S,
+      // 面板可拖动
+      panelDraggable: true,
       dialogOpacity: this.dialogOpacity,
       onClose: (): void => {
         this.onClose();

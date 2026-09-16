@@ -22,6 +22,8 @@ export struct PasteConfirmDialog {
     DialogShell({
       title: '粘贴多行内容',
       panelWidth: DIALOG_W_M,
+      // 面板可拖动
+      panelDraggable: true,
       dialogOpacity: this.dialogOpacity,
       onClose: (): void => {
         this.onCancel();

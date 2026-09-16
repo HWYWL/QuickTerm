@@ -465,6 +465,8 @@ export struct ProcActionDialog {
       onClose: (): void => {
         this.onClose();
       },
+      // 面板可拖动
+      panelDraggable: true,
       content: (): void => {
         this.procBody()
       },

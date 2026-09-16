@@ -45,6 +45,8 @@ export struct HlRuleDialog {
       panelWidth: 400,
       widthRatio: '92%',
       panelBase: COL_PANEL,
+      // 面板可拖动
+      panelDraggable: true,
       dialogOpacity: this.dialogOpacity,
       onClose: (): void => {
         this.onClose();

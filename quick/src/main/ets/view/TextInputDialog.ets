@@ -32,6 +32,8 @@ export struct TextInputDialog {
     DialogShell({
       title: this.title,
       panelWidth: DIALOG_W_S,
+      // 面板可拖动
+      panelDraggable: true,
       dialogOpacity: this.dialogOpacity,
       onClose: (): void => {
         this.onCancel();

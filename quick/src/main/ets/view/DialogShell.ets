@@ -42,9 +42,12 @@ export struct DialogShell {
   @Prop maskClosable: boolean = true;
   // 标题栏右侧关闭按钮（title 为空时标题栏不渲染，本项随之失效）
   @Prop showClose: boolean = true;
-  // 标题栏可拖动面板。P2 之前有 7 个弹窗各自实现了一套 offX/offY + PanGesture，
+  // 面板可拖动。P2 之前有 7 个弹窗各自实现了一套 offX/offY + PanGesture，
   // 这里收进外壳：偏移由外壳自己持有，弹窗被条件渲染销毁时随之归零，
   // 调用方既不需要声明状态、也不需要重置。
+  // 拖动手势绑在卡片根容器上（见 build 末尾的 PanGesture）而不是标题栏上，
+  // 这样「无标题栏」的弹窗（关于、SFTP 编辑器 / 图片查看器）也能拖。
+  // 带标题栏的弹窗一律置 true；无标题栏且关闭入口在内容里的弹窗自行按需开启。
   // 注意：不能叫 draggable —— CustomComponent 基类已占用该名字（通用属性）。
   @Prop panelDraggable: boolean = false;
   @State offX: number = 0;
@@ -122,21 +125,6 @@ export struct DialogShell {
           .alignItems(VerticalAlign.Center)
           .padding({ left: SP_L, right: SP_S, top: SP_M, bottom: SP_S })
           .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
-          // 拖动面板：distance(5) 让小位移仍判为点击，避免和关闭按钮抢手势
-          .gesture(
-            PanGesture({ distance: 5 })
-              .onActionStart((): void => {
-                this.dragFromX = this.offX;
-                this.dragFromY = this.offY;
-              })
-              .onActionUpdate((e: GestureEvent): void => {
-                if (!this.panelDraggable) {
-                  return;
-                }
-                this.offX = this.dragFromX + e.offsetX;
-                this.offY = this.dragFromY + e.offsetY;
-              })
-          )
         }
         this.content()
       }
@@ -158,6 +146,24 @@ export struct DialogShell {
       .border({ width: 1, color: T_BORDER_STRONG })
       // 拖拽偏移（相对居中位置）；draggable 关闭时恒为 0
       .translate({ x: this.offX, y: this.offY })
+      // 拖动面板：绑在卡片根容器上而不是标题栏，这样「无标题栏」的弹窗
+      // （关于、SFTP 编辑器 / 图片查看器）也能拖。
+      // distance(5) 让小位移仍判为点击，避免和关闭 / 刷新按钮抢手势；
+      // 内容区里的滚动容器会优先消费滑动，表现为滚动内容而非移动面板。
+      .gesture(
+        PanGesture({ distance: 5 })
+          .onActionStart((): void => {
+            this.dragFromX = this.offX;
+            this.dragFromY = this.offY;
+          })
+          .onActionUpdate((e: GestureEvent): void => {
+            if (!this.panelDraggable) {
+              return;
+            }
+            this.offX = this.dragFromX + e.offsetX;
+            this.offY = this.dragFromY + e.offsetY;
+          })
+      )
       .transition(TransitionEffect.scale({ x: DIALOG_ENTER_SCALE, y: DIALOG_ENTER_SCALE })
         .combine(TransitionEffect.OPACITY)
         .animation({ duration: DUR_PANEL, curve: CURVE_ENTER }))

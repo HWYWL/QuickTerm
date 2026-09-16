@@ -57,6 +57,8 @@ export struct AboutDialog {
     DialogShell({
       title: '',
       panelWidth: DIALOG_W_L,
+      // 关闭图标浮动在内容右上角（外壳无标题栏）：拖面板任意处
+      panelDraggable: true,
       dialogOpacity: this.dialogOpacity,
       onClose: (): void => {
         this.onClose();
