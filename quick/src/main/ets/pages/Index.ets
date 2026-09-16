@@ -21,7 +21,8 @@ import { CloudSyncStore } from '../model/cloud/CloudSyncStore';
 import { CloudSyncEngine, SyncPayload } from '../model/cloud/CloudSyncEngine';
 import { CloudCrypto } from '../model/cloud/CloudCrypto';
 import { TermTab, RdpState, SysCpuUsage, SysMemRow, SysSwapRow, SysNetRow, SysFsRow, ProcRow, TunnelInfo,
-  GpuOverview, NpuOverview, DockerOverview, DockerResources, DockerContainerDetails } from '../model/TermTab';
+  GpuOverview, NpuOverview, DockerOverview, DockerResources, DockerContainerDetails,
+  CausalityReport, CausalityNode, CausalityWarning } from '../model/TermTab';
 import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCounter, idxToColor,
   setTermThemeByKey, termFgColor, TERM_THEMES, TermTheme, HighlightRule, HlSpan,
   defaultHighlightRules, computeHighlights,
@@ -104,6 +105,14 @@ interface QuickExecResult {
   exit_status: number | null;
   stdout: string;
   stderr: string;
+}
+
+// quick-causality 事件负载：进程因果链（溯源）回执。data 是 CausalityReport 的 JSON 文本
+// （与 quick-proc / quick-docker 一致：data 为字符串，不在此层展开）
+interface QuickCausalityResult {
+  session_id: string;
+  ok: boolean;
+  data: string;
 }
 const EVT_CONNECTED = 1;
 const EVT_OUTPUT = 2;
@@ -2830,6 +2839,11 @@ struct Index {
         this.onQuickExec(payload);
         return;
       }
+      // 9.3 进程因果链（溯源）回执
+      if (event === 'quick-causality') {
+        this.onQuickCausality(payload);
+        return;
+      }
       // 9.1 加速卡 / 容器采集结果
       if (event === 'quick-gpu') {
         this.onQuickGpu(payload);
@@ -3807,6 +3821,46 @@ struct Index {
     this.tabs = this.tabs.slice();
   }
 
+  // quick-causality 回执：进程因果链（溯源）结果。
+  // 完全不参与监控轮询，只在用户点开进程时发起一次；因此没有在途计数，
+  // 只需用发起时记下的 PID 做一次校验——事件是异步的，期间用户可能又点了别的进程。
+  private onQuickCausality(payload: string): void {
+    try {
+      const p = JSON.parse(payload) as Record<string, Object>;
+      const sid = p['session_id'] as string;
+      const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === sid);
+      if (!tab) {
+        return;
+      }
+      tab.causalityQuerying = false;
+      const want = tab.causalityPid;
+      if (want.length === 0) {
+        return;
+      }
+      if (p['ok'] === true) {
+        const report = JSON.parse(p['data'] as string) as CausalityReport;
+        if (String(report.pid) === want) {
+          tab.causality = report;
+        }
+      } else {
+        // 通道失败（会话断开 / 命令被拒）：给一个空报告，让弹窗显示原因而不是一直转圈
+        tab.causality = {
+          found: false,
+          degraded: false,
+          pid: parseInt(want),
+          nodes: [],
+          warnings: [],
+          cwd: '',
+          exe: '',
+          reason: '采集失败：会话不可用或远端拒绝执行'
+        };
+      }
+      this.tabs = this.tabs.slice();
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'quick causality parse err');
+    }
+  }
+
   // 阈值告警：CPU / 内存 / 磁盘连续两次采样超阈值 → 系统通知。
   // 只在应用后台时提醒（前台用户正看着面板），同一指标 15 分钟内不重复推送。
   private checkAlerts(tab: TermTab): void {
@@ -3943,6 +3997,27 @@ struct Index {
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'quick docker inspect parse err');
     }
+  }
+
+  // 打开进程操作浮层，同时发起一次因果链（溯源）查询。
+  // 因果链是「用户显式触发」的一次性查询，不参与 3s 轮询：进程状态随时会变，
+  // 每次打开都重新拉一遍；换进程时先把上一条链清掉，免得旧结果回来与新目标混在一起。
+  private openProcAction(p: ProcRow): void {
+    this.procActionRow = p;
+    this.showProcAction = true;
+    const tab = this.activeTab;
+    tab.causality = null;
+    tab.causalityPid = '';
+    tab.causalityQuerying = false;
+    const pid = parseInt(p.pid);
+    if (isNaN(pid) || pid <= 0 || tab.sessionId.length === 0 || !tab.connected) {
+      this.tabs = this.tabs.slice();
+      return;
+    }
+    tab.causalityPid = p.pid;
+    tab.causalityQuerying = true;
+    testNapi.quickCausalityQuery(tab.sessionId, pid);
+    this.tabs = this.tabs.slice();
   }
 
   // 打开 Docker 弹窗：立即拉一次容器列表，镜像/卷/网络/Compose 由弹窗按页请求。
@@ -11243,8 +11318,7 @@ struct Index {
             // 右栏看板上点进程行 → 弹操作菜单（终止 / 降优先级 / 查端口）。
             // 这里原先漏传回调，所以点了没反应（弹窗那条路径有，右栏这条没有）。
             onProcTap: (p: ProcRow): void => {
-              this.procActionRow = p;
-              this.showProcAction = true;
+              this.openProcAction(p);
             },
             onCollapse: (): void => {
               this.monitorCollapsed = true;
@@ -12484,8 +12558,7 @@ struct Index {
                 showAccel: this.accelCardsVisible(),
                 showDocker: this.dockerSectionVisible(),
                 onProcTap: (p: ProcRow): void => {
-                  this.procActionRow = p;
-                  this.showProcAction = true;
+                  this.openProcAction(p);
                 },
                 onCollapse: (): void => {
                   this.sidebarCollapsed = true;
@@ -12889,8 +12962,7 @@ struct Index {
           showAccel: this.accelCardsVisible(),
           showDocker: this.dockerSectionVisible(),
           onProcTap: (p: ProcRow): void => {
-            this.procActionRow = p;
-            this.showProcAction = true;
+            this.openProcAction(p);
           },
           onClose: (): void => {
             this.showMonitor = false;

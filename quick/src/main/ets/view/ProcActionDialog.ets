@@ -13,10 +13,10 @@
 import { pasteboard } from '@kit.BasicServicesKit';
 import { promptAction } from '@kit.ArkUI';
 import testNapi from 'libquick.so';
-import { TermTab, ProcRow } from '../model/TermTab';
+import { TermTab, ProcRow, CausalityNode, CausalityWarning } from '../model/TermTab';
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, T_BORDER_SUBTLE,
-  T_SUCCESS, T_DANGER, FONT_XS, RAD_XS, T_BG_ELEVATED,
-  T_BTN_SECONDARY, withAlpha, SP_M, SP_S } from '../model/Theme';
+  T_SUCCESS, T_DANGER, T_ACCENT, T_WARNING, FONT_XS, RAD_XS, T_BG_ELEVATED,
+  T_BTN_SECONDARY, withAlpha, SP_M, SP_S, SP_XS } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 
 const COL_FG: string = T_TEXT_PRIMARY;
@@ -151,6 +151,157 @@ export struct ProcActionDialog {
     .alignItems(VerticalAlign.Center)
   }
 
+  // ── 因果链（进程溯源）────────────────────────────────────────────────
+  // 数据由 Index 在打开本弹窗时一次性拉取（quick-causality 事件），本组件只读不请求。
+  // 未采集 / 采集中 / 失败一律走下面这几个取值函数，避免 null 参与渲染表达式。
+  private chainNodes(): CausalityNode[] {
+    return this.tab.causality === null ? [] : this.tab.causality.nodes;
+  }
+
+  private chainWarnings(): CausalityWarning[] {
+    return this.tab.causality === null ? [] : this.tab.causality.warnings;
+  }
+
+  private chainHint(): string {
+    if (this.tab.causalityQuerying) {
+      return '正在回溯父进程（读取远端 /proc）…';
+    }
+    if (this.tab.causality === null) {
+      return '未发起溯源：会话未连接或进程号不可用';
+    }
+    if (!this.tab.causality.found) {
+      return this.tab.causality.reason;
+    }
+    return '';
+  }
+
+  private chainLoaded(): boolean {
+    return this.tab.causality !== null && this.tab.causality.found;
+  }
+
+  private chainCwd(): string {
+    return this.tab.causality === null ? '' : this.tab.causality.cwd;
+  }
+
+  private chainExe(): string {
+    return this.tab.causality === null ? '' : this.tab.causality.exe;
+  }
+
+  // 告警配色：危险红 / 提示黄 / 其余用次级文字色
+  private warnColor(level: string): string {
+    if (level === 'danger') {
+      return T_DANGER;
+    }
+    if (level === 'warn') {
+      return T_WARNING;
+    }
+    return T_TEXT_SECONDARY;
+  }
+
+  // 链上单个节点：自上而下由「最早出现的祖先」到「目标」，靠左侧缩进体现层级
+  @Builder
+  chainRow(n: CausalityNode, depth: number) {
+    Column() {
+      Row() {
+        Text(n.is_target ? '▸' : '•')
+          .fontSize(FONT_XS)
+          .fontColor(n.is_target ? T_ACCENT : COL_FG_DIM)
+          .width(12)
+        Text(n.pid.toString())
+          .fontSize(FONT_XS)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(n.is_target ? T_ACCENT : COL_FG)
+        Text(n.kind_text)
+          .fontSize(FONT_XS)
+          .fontColor(COL_FG_DIM)
+          .margin({ left: SP_XS })
+        Blank()
+        Text(n.state_text)
+          .fontSize(FONT_XS)
+          .fontColor(COL_FG_DIM)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Text(n.command)
+        .fontSize(FONT_XS)
+        .fontColor(COL_FG)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .copyOption(CopyOptions.LocalDevice)
+        .width('100%')
+        .margin({ top: 2, left: 12 })
+
+      Text(n.user + ' · 父 ' + n.ppid.toString() + ' · ' + n.age_text + ' · ' + n.rss_text)
+        .fontSize(FONT_XS)
+        .fontColor(COL_FG_DIM)
+        .width('100%')
+        .margin({ top: 2, left: 12 })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: SP_M + depth * 10, right: SP_M, top: SP_XS, bottom: SP_XS })
+    .backgroundColor(n.is_target ? withAlpha(T_ACCENT, 14) : Color.Transparent)
+  }
+
+  @Builder
+  chainWarnRow(w: CausalityWarning) {
+    Row() {
+      Text('·')
+        .fontSize(FONT_XS)
+        .fontColor(this.warnColor(w.level))
+        .width(12)
+      Text(w.text)
+        .fontSize(FONT_XS)
+        .fontColor(this.warnColor(w.level))
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Top)
+    .padding({ left: SP_XS, right: SP_M, top: 3, bottom: 3 })
+  }
+
+  @Builder
+  causalityBody() {
+    Column() {
+      this.procCardHead('因果链（进程溯源）')
+
+      if (this.chainHint().length > 0) {
+        Text(this.chainHint())
+          .fontSize(FONT_XS)
+          .fontColor(COL_FG_DIM)
+          .width('100%')
+          .padding(SP_M)
+      } else {
+        ForEach(this.chainNodes(), (n: CausalityNode, idx: number): void => {
+          this.chainRow(n, idx)
+        }, (n: CausalityNode): string => 'node-' + n.pid)
+      }
+
+      if (this.chainWarnings().length > 0) {
+        Divider()
+          .color(COL_BORDER)
+          .margin({ top: SP_XS })
+        ForEach(this.chainWarnings(), (w: CausalityWarning): void => {
+          this.chainWarnRow(w)
+        }, (w: CausalityWarning, idx: number): string => 'warn-' + idx)
+      }
+
+      if (this.chainLoaded() && this.chainCwd().length > 0) {
+        this.procKvRow('工作目录', this.chainCwd())
+      }
+      if (this.chainLoaded() && this.chainExe().length > 0) {
+        this.procKvRow('可执行', this.chainExe())
+      }
+    }
+    .width('100%')
+    .margin({ top: SP_M })
+    .backgroundColor(Color.Transparent)
+    .borderRadius(RAD_XS)
+    .border({ width: 1, color: COL_BORDER })
+    .clip(true)
+  }
+
   @Builder
   procBody() {
     Scroll() {
@@ -168,6 +319,9 @@ export struct ProcActionDialog {
         .borderRadius(RAD_XS)
         .border({ width: 1, color: COL_BORDER })
         .clip(true)
+
+        // ── 因果链（从 init 一路回溯到目标进程，以及风险提示）──
+        this.causalityBody()
 
         // ── 命令行（完整铺开；行内只有单行会截断，这里可读可选中复制）──
         Column() {
@@ -304,7 +458,7 @@ export struct ProcActionDialog {
 
   build() {
     DialogShell({
-      title: '进程操作' + this.host,
+      title: '进程详情' + this.host,
       maxWidthCap: PANEL_MAX_W,
       panelBase: this.dialogPanel,
       dialogOpacity: this.dialogOpacity,

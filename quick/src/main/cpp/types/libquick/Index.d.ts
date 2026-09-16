@@ -97,6 +97,10 @@ export const quickProcQuery: (sessionId: string) => number;
 // quick-exec → { session_id, ok, exit_status, stdout, stderr }
 export const quickExecCommand: (sessionId: string, command: string) => number;
 
+// 进程因果链（从目标 PID 向上溯源到 init）
+// quick-causality → { session_id, ok, data: CausalityReport }
+export const quickCausalityQuery: (sessionId: string, pid: number) => number;
+
 // 加速卡 / 容器采集
 // quick-gpu            → { session_id, ok, data: GpuOverview }
 // quick-npu            → { session_id, ok, data: NpuOverview }

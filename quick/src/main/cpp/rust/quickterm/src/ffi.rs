@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::bridge::{self, AppHandle, EventEmitter};
 use crate::config::TunnelConfig;
+use crate::core::causality::{causality_script, parse_causality_output};
 use crate::core::monitoring::ascend_npu::{ASCEND_NPU_OVERVIEW_SCRIPT, parse_npu_overview_output};
 use crate::core::monitoring::docker::{
     docker_compose_projects_script, docker_container_details_script, docker_images_script,
@@ -1437,6 +1438,37 @@ pub extern "C" fn quick_proc_query(session_id: *const c_char) -> i32 {
                 .map(|o| o.stdout)
                 .map_err(|e| e.to_string());
         emit_query("quick-proc", &session_id, result);
+    });
+    0
+}
+
+/// 进程因果链（溯源）：从目标 PID 沿父进程向上走到 init，连同风险提示一并回传。
+///
+/// 由用户在进程弹窗里显式触发的一次性查询（不随监控轮询下发），
+/// 结果经 quick-causality 事件回传，不占用 monitor 采样租约。
+/// 复杂链上每层要 fork 数次 awk/sed，弱机可能偏慢，故超时给到 12s。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_causality_query(session_id: *const c_char, pid: u32) -> i32 {
+    let session_id = cstr(session_id);
+    if session_id.is_empty() || pid == 0 {
+        return -1;
+    }
+    let manager = manager();
+    crate::runtime::spawn(async move {
+        let script = causality_script(pid);
+        let result = match exec_script_stdout(
+            &manager,
+            &session_id,
+            &script,
+            Duration::from_secs(12),
+        )
+        .await
+        {
+            Ok(stdout) => serde_json::to_string(&parse_causality_output(pid, &stdout))
+                .map_err(|error| error.to_string()),
+            Err(error) => Err(error),
+        };
+        emit_query("quick-causality", &session_id, result);
     });
     0
 }

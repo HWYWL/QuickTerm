@@ -2,6 +2,7 @@
 
 pub mod backup;
 pub mod capabilities;
+pub mod causality;
 pub mod capture;
 pub mod cloud_sync;
 pub mod history;

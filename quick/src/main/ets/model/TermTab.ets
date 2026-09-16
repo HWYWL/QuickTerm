@@ -238,6 +238,40 @@ export interface DockerContainerDetails {
   networks: DockerContainerNetworkRow[];
 }
 
+// 进程因果链（溯源）：由远端 /proc 采集原始事实，Rust 侧释义后按「根 -> 目标」回传
+export interface CausalityNode {
+  pid: number;
+  ppid: number;
+  user: string;
+  state: string;       // 原始 stat 字符：R / S / D / Z / T…
+  state_text: string;  // 中文释义
+  age_seconds: number;
+  age_text: string;
+  rss_kb: number;
+  rss_text: string;
+  // init / ssh / cron / container / multiplexer / shell / orphan / proc
+  kind: string;
+  kind_text: string;
+  command: string;
+  is_target: boolean;
+}
+
+export interface CausalityWarning {
+  level: string;       // danger / warn / info
+  text: string;
+}
+
+export interface CausalityReport {
+  found: boolean;
+  degraded: boolean;
+  pid: number;
+  nodes: CausalityNode[];
+  warnings: CausalityWarning[];
+  cwd: string;
+  exe: string;
+  reason: string;      // found = false 时的原因
+}
+
 // RDP 远程桌面运行时状态（独立弹窗，随会话存续；画面由原生 GL 渲染器直出，
 // ArkTS 侧不再持有帧数据）
 @Observed
@@ -354,6 +388,11 @@ export class TermTab {
   execBusy: boolean = false;
   // 本次命令针对的进程（成功终止后按它摘除列表行并触发回拉）
   execPid: string = '';
+
+  // 进程因果链（溯源）：用户点进程行时一次性拉取，不随监控轮询刷新
+  causalityPid: string = '';                 // 当前链对应的 PID（空 = 未加载）
+  causalityQuerying: boolean = false;
+  causality: CausalityReport | null = null;
 
   // 本地终端历史（滚入 scrollback 的行，段式带颜色，仅内存，关标签随对象释放）
   histSegs: ScreenSegment[][] = [];

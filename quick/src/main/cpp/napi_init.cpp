@@ -96,6 +96,8 @@ extern "C" {
     int32_t quick_proc_query(const char* session_id);
     // 一次性命令执行（监控面板的进程操作；结果经 quick-exec 事件返回）
     int32_t quick_exec_command(const char* session_id, const char* command);
+    // 进程因果链（从目标 PID 向上溯源到 init；结果经 quick-causality 事件返回）
+    int32_t quick_causality_query(const char* session_id, uint32_t pid);
 
     // 加速卡 / 容器采集（结果经 quick-gpu / quick-npu / quick-docker /
     // quick-docker-res / quick-docker-inspect 事件返回）
@@ -688,6 +690,18 @@ static napi_value QuickProcQuery(napi_env env, napi_callback_info info) {
     return QuickMakeInt(env, quick_proc_query(sid.c_str()));
 }
 
+// ArkTS: quickCausalityQuery(sessionId, pid): number —— 进程因果链溯源
+// pid 已由前端从进程行解析成数字后传入，界面上没有自由输入能进到这里
+static napi_value QuickCausalityQuery(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    int32_t pid = 0;
+    napi_get_value_int32(env, args[1], &pid);
+    return QuickMakeInt(env, quick_causality_query(sid.c_str(), pid > 0 ? static_cast<uint32_t>(pid) : 0));
+}
+
 // ArkTS: quickExecCommand(sessionId, command): number —— 在会话上执行一条一次性命令
 // 退出码 / stdout / stderr 一并经 quick-exec 事件回传，供进程操作（kill/renice）反馈结果
 static napi_value QuickExecCommand(napi_env env, napi_callback_info info) {
@@ -997,6 +1011,7 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickSysinfoQuery", nullptr, QuickSysinfoQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickProcQuery", nullptr, QuickProcQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickExecCommand", nullptr, QuickExecCommand, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickCausalityQuery", nullptr, QuickCausalityQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickDockerQuery", nullptr, QuickDockerQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickAccelQuery", nullptr, QuickAccelQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickDockerResourcesQuery", nullptr, QuickDockerResourcesQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
