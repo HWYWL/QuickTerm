@@ -13,6 +13,7 @@ import { AiPanel } from './AiPanel';
 import { Session } from '../model/Session';
 import { SyncPayload } from '../model/cloud/CloudSyncEngine';
 import { DialogShell } from './DialogShell';
+import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, WALLPAPER_PRESETS } from '../model/Wallpaper';
 
 const COL_BG: string = T_TERM_BG;
 const COL_SIDEBAR: string = T_BG_PANEL_ALT;
@@ -76,7 +77,6 @@ export struct UIPrefsDialog {
   onPickWallpaper: () => void = (): void => {};
   onSaveHlRules: () => void = (): void => {};
   onSyncWallpaperTint: () => void = (): void => {};
-  onWallpaperGradient: (wp: string) => Array<[ResourceColor, number]> = (): Array<[ResourceColor, number]> => [];
   // ── 会话同步（设置 → 会话同步分类，由父组件提供数据与回写）────────────
   provideSyncPayload: () => SyncPayload = (): SyncPayload => {
     return { sessions: [], extraGroups: [], collapsedGroups: [] };
@@ -102,6 +102,34 @@ export struct UIPrefsDialog {
     '#BDBDBD', '#E0E0E0', '#CDDC39', '#AED581', '#80DEEA', '#B0BEC5',
     '#795548', '#9FA8DA', '#CE93D8', '#A1887F', '#78909C', '#37474F',
   ];
+
+  // 壁纸分类：'none' + 全部渐变预设
+  private gradientIds: string[] =
+    ['none'].concat(WALLPAPER_PRESETS.map((p: WallpaperPreset): string => p.id));
+
+  // 渐变预设的线性渐变停靠点（面板缩略图用；'none' 用中性底色示意「不设壁纸」）
+  private presetStops(wpId: string): Array<[ResourceColor, number]> {
+    const p = wallpaperPresetOf(wpId);
+    return p !== null ? p.stops : [['#1a2233', 0], ['#10141c', 1]];
+  }
+
+  private presetGlows(wpId: string): WallpaperGlow[] {
+    const p = wallpaperPresetOf(wpId);
+    return p !== null ? p.glows : [];
+  }
+
+  // 光晕色带 alpha（ArkUI 颜色为 #AARRGGBB）
+  private glowHex(g: WallpaperGlow, alpha: string): string {
+    return '#' + alpha + g.color.substring(1);
+  }
+
+  private wallpaperLabel(wpId: string): string {
+    if (wpId === 'none') {
+      return '无';
+    }
+    const p = wallpaperPresetOf(wpId);
+    return p !== null ? p.label : wpId;
+  }
 
   private uiPrefItems: UIPrefItem[] = [
     { icon: $r('sys.symbol.textformat'), label: '字体' },
@@ -646,23 +674,33 @@ export struct UIPrefsDialog {
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
 
-                // ── 纯色壁纸 ──
-                Text('纯色壁纸')
+                // ── 渐变壁纸 ──
+                Text('渐变壁纸')
                   .fontSize(FONT_S)
                   .fontColor(COL_FG)
-                Row({ space: SP_M }) {
-                  ForEach(['none', 'light', 'dark', 'fantasy', 'ms'], (wp: string) => {
+                Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Start }) {
+                  ForEach(this.gradientIds, (wp: string) => {
                     Column({ space: SP_XS }) {
                       Stack({ alignContent: Alignment.TopEnd }) {
-                        Row()
-                          .width(78)
-                          .height(48)
+                        Column()
+                          .width(72)
+                          .height(46)
                           .borderRadius(RAD_XS)
-                          .linearGradient({
-                            angle: 135,
-                            colors: this.onWallpaperGradient(wp),
-                          })
+                          .linearGradient({ angle: 160, colors: this.presetStops(wp) })
                           .border({ width: 2, color: this.wallpaper === wp ? COL_ACCENT : T_BORDER_STRONG })
+                        // 弥散光晕预览
+                        ForEach(this.presetGlows(wp), (g: WallpaperGlow) => {
+                          Column()
+                            .width(g.size + '%')
+                            .height(g.size + '%')
+                            .borderRadius('50%')
+                            .radialGradient({
+                              center: ['50%', '50%'],
+                              radius: '50%',
+                              colors: [[this.glowHex(g, '44'), 0], [this.glowHex(g, '00'), 1]]
+                            })
+                            .position({ x: (g.x - g.size / 2) + '%', y: (g.y - g.size / 2) + '%' })
+                        }, (g: WallpaperGlow) => g.color + g.x)
                         if (wp === 'none') {
                           Text('✕')
                             .fontSize(14)
@@ -680,22 +718,24 @@ export struct UIPrefsDialog {
                             .margin({ top: 2, right: 2 })
                           }
                         }
+                      .width(72)
+                      .height(46)
+                      .clip(true)
                       .onClick((): void => {
                         this.wallpaper = wp;
                         this.onSaveTermPrefs();
                         this.onSyncWallpaperTint();
                         this.onDraw();
                       })
-                      Text(wp === 'none' ? '无' : wp === 'light' ? '简约·浅' : wp === 'dark' ? '简约·暗'
-                        : wp === 'fantasy' ? '幻想3048' : 'MS')
+                      Text(this.wallpaperLabel(wp))
                         .fontSize(FONT_XS)
                         .fontColor(COL_FG_DIM)
                       }
                     .alignItems(HorizontalAlign.Center)
+                    .margin({ right: SP_M, bottom: SP_M })
                   }, (wp: string): string => wp)
                   }
                 .width('100%')
-                .alignItems(VerticalAlign.Top)
 
                 // ── 图片壁纸 ──
                 Text('图片壁纸')

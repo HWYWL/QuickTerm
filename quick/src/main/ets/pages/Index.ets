@@ -36,6 +36,7 @@ import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVA
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
   T_BTN_SECONDARY, T_INPUT_BG, T_BTN_NEUTRAL, DIALOG_W_S, DIALOG_MASK, withAlpha,
   DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_SCROLL, SP_S, SP_XS, SP_M, SP_XL, SP_L } from '../model/Theme';
+import { WallpaperGlow, wallpaperPresetOf, migrateWallpaperId } from '../model/Wallpaper';
 import { DialogShell } from '../view/DialogShell';
 import { WelcomeView } from '../view/WelcomeView';
 import { ActivityBar, ACT_SESSION, ACT_FILES, ACT_MONITOR, ACT_AI } from '../view/ActivityBar';
@@ -853,7 +854,7 @@ struct Index {
   @State pasteExtraShortcuts: boolean = true;  // 额外粘贴快捷键（Ctrl+Alt+V/Shift+Insert/中键）
   @State pasteConfirmText: string = '';        // 非空 = 多行粘贴确认弹窗待确认内容
   @State rendererFps: number = 0;              // 终端重绘帧率限制（0=自动，30/60 限帧省电）
-  @State wallpaper: string = 'img:ms_cyan';    // 默认 MS 青 | none | color:#hex | img:ms | img:miku | img:miku_cp | img:ms_cyan | img:ms_purple | img:win | custom
+  @State wallpaper: string = 'img:ms_cyan';    // none | 渐变预设 id（见 model/Wallpaper.ets）| color:#hex | img:* | custom
   @State wallpaperOpacity: number = 90;        // 壁纸遮罩透明度%（壁纸透过终端背景的程度）
   @State dialogOpacity: number = 30;           // 弹窗面板不透明度%（底色 alpha，叠加背景模糊）
   @State dockOpacity: number = 65;             // dock 活动栏不透明度%（独立设置）
@@ -861,10 +862,6 @@ struct Index {
   @State customWallpaperPath: string = '';     // 自定义壁纸（应用沙箱路径）
   @State wallpaperDominant: string = '#1b1d23'; // 壁纸平均主色（沉浸式蒙层基色）
   @State wallpaperPixelMap: image.PixelMap | null = null; // 自定义壁纸像素图（重启后异步加载）
-  private solidWallpaperColors: string[] = [
-    '#1b1d23', '#131722', '#241a44', '#1c2942',
-    '#0e2a2a', '#2a1e1e', '#232946', '#3a2e2e',
-  ];
   // 壁纸蒙层色：内容三栏的半透明底色（有壁纸时壁纸从其下透出）
   @StorageProp('wallpaperTint') wallpaperTint: string = T_BG_ROOT;
   // 弹窗面板/侧栏色（跟随壁纸主色派生；由 syncWallpaperTint 写入）
@@ -873,22 +870,14 @@ struct Index {
   private uiPrefStore: dataPreferences.Preferences | null = null;
 
   // 壁纸蒙层色写入 AppStorage（沉浸式适配壁纸颜色）：
-  //   纯色 = 该纯色（不透明，界面即纯色主题）；图片 = 主色 + alpha(遮罩%)；
+  //   渐变预设 = 预设基色 + alpha(遮罩%)；图片 = 主色 + alpha(遮罩%)；
   //   自定义 = 采样主色 + alpha；无壁纸 = 不透明根色。
   //   ArkUI 8 位颜色为 #AARRGGBB（alpha 在前）
-  // 壁纸主色（派生弹窗面板色用）：纯色预设取其主题色，图片壁纸取基色，自定义取采样主色
+  // 壁纸主色（派生弹窗面板色用）：渐变预设取基色，图片壁纸取基色，自定义取采样主色
   private wallpaperBaseColor(): string {
-    if (this.wallpaper === 'light') {
-      return '#eaeef4';
-    }
-    if (this.wallpaper === 'dark') {
-      return '#151b28';
-    }
-    if (this.wallpaper === 'fantasy') {
-      return '#251e45';
-    }
-    if (this.wallpaper === 'ms') {
-      return '#1a263e';
+    const preset = wallpaperPresetOf(this.wallpaper);
+    if (preset !== null) {
+      return preset.base;
     }
     if (this.wallpaper === 'img:ms') {
       return '#1c2942';
@@ -929,15 +918,10 @@ struct Index {
     let tint = T_BG_ROOT;
     const a = Math.round((100 - Math.min(100, Math.max(0, this.wallpaperOpacity))) * 2.55)
       .toString(16).padStart(2, '0');
-    // 纯色/渐变预设：不透明纯色（界面即该主题色，取渐变中点色）
-    if (this.wallpaper === 'light') {
-      tint = '#eaeef4';
-    } else if (this.wallpaper === 'dark') {
-      tint = '#151b28';
-    } else if (this.wallpaper === 'fantasy') {
-      tint = '#251e45';
-    } else if (this.wallpaper === 'ms') {
-      tint = '#1a263e';
+    // 渐变预设：基色 + alpha(遮罩)，壁纸层渐变得以透出
+    const preset = wallpaperPresetOf(this.wallpaper);
+    if (preset !== null) {
+      tint = '#' + a + preset.base.substring(1);
     } else if (this.wallpaper === 'img:ms') {
       tint = '#' + a + '1c2942';
     } else if (this.wallpaper === 'img:miku') {
@@ -991,7 +975,8 @@ struct Index {
       this.pasteExtraShortcuts = this.uiPrefStore.getSync('pasteExtraShortcuts', true) as boolean;
       this.rendererFps = this.uiPrefStore.getSync('rendererFps', 0) as number;
       const savedWallpaper = this.uiPrefStore.getSync('wallpaper', 'img:ms_cyan') as string;
-      this.wallpaper = savedWallpaper;
+      // 旧纯色预设 id（light/dark/fantasy/ms）迁移为新的渐变预设
+      this.wallpaper = migrateWallpaperId(savedWallpaper);
       this.wallpaperOpacity = this.uiPrefStore.getSync('wallpaperOpacity', 48) as number;
       this.dialogOpacity = this.uiPrefStore.getSync('dialogOpacity', 30) as number;
       this.dockOpacity = this.uiPrefStore.getSync('dockOpacity', 65) as number;
@@ -8618,18 +8603,21 @@ struct Index {
     return '/' + parts.join('/');
   }
 
-  // 预设壁纸渐变（缩略图与终端底层共用）
-  private wallpaperGradient(wp: string): Array<[ResourceColor, number]> {
-    if (wp === 'light') {
-      return [['#dfe3ea', 0], ['#f5f7fa', 1]];
-    }
-    if (wp === 'fantasy') {
-      return [['#3b2a63', 0], ['#0e1226', 1]];
-    }
-    if (wp === 'ms') {
-      return [['#243456', 0], ['#101726', 1]];
-    }
-    return [['#1a2233', 0], ['#10141c', 1]]; // dark
+
+  // 渐变预设：线性渐变停靠点 / 弥散光晕（@Builder 内不可声明局部变量，故抽成方法）
+  private presetStops(wpId: string): Array<[ResourceColor, number]> {
+    const p = wallpaperPresetOf(wpId);
+    return p !== null ? p.stops : [];
+  }
+
+  private presetGlows(wpId: string): WallpaperGlow[] {
+    const p = wallpaperPresetOf(wpId);
+    return p !== null ? p.glows : [];
+  }
+
+  // 光晕色带 alpha（ArkUI 8 位为 #AARRGGBB）
+  private glowHex(g: WallpaperGlow, alpha: string): string {
+    return '#' + alpha + g.color.substring(1);
   }
 
   // 终端画布背景：有壁纸时半透明（遮罩滑条控制透过程度），否则不透明。
@@ -8640,7 +8628,9 @@ struct Index {
     }
     const a = Math.round(Math.min(100, Math.max(0, this.wallpaperOpacity)) * 2.55)
       .toString(16).padStart(2, '0');
-    return '#' + a + COL_BG.substring(1);
+    // 渐变预设：终端底色跟随预设基色，与壁纸同色系
+    const preset = wallpaperPresetOf(this.wallpaper);
+    return '#' + a + (preset !== null ? preset.base : COL_BG).substring(1);
   }
 
   // 自定义壁纸：文件选择器选图 → 复制进应用沙箱 → 解码为 PixelMap → 设为 custom
@@ -12172,6 +12162,32 @@ struct Index {
       .height('100%')
   }
 
+  // 渐变壁纸层：基础线性渐变 + 弥散光晕
+  @Builder
+  gradientWallpaperLayer(wpId: string) {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .linearGradient({ angle: 160, colors: this.presetStops(wpId) })
+      ForEach(this.presetGlows(wpId), (g: WallpaperGlow) => {
+        Column()
+          .width(g.size + '%')
+          .height(g.size + '%')
+          .borderRadius('50%')
+          .radialGradient({
+            center: ['50%', '50%'],
+            radius: '50%',
+            colors: [[this.glowHex(g, '33'), 0], [this.glowHex(g, '14'), 0.55],
+              [this.glowHex(g, '00'), 1]]
+          })
+          .position({ x: (g.x - g.size / 2) + '%', y: (g.y - g.size / 2) + '%' })
+      }, (g: WallpaperGlow) => g.color + g.x)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
   build() {
     Stack() {
       // 壁纸层（全窗口底层：内置图片 / 自定义图片）。根 Stack 无 padding，
@@ -12216,6 +12232,8 @@ struct Index {
           .width('100%')
           .height('100%')
           .objectFit(ImageFit.Cover)
+      } else if (wallpaperPresetOf(this.wallpaper) !== null) {
+        this.gradientWallpaperLayer(this.wallpaper)
       }
       // 全屏沉浸后内容整体避开状态栏；蒙层色 = 根色+alpha(遮罩%)，壁纸从其下透出
       // 三栏布局（对应桌面版 app.slint）：左快速连接侧栏 / 中标签+终端+SFTP / 右运行状态
@@ -12808,7 +12826,6 @@ struct Index {
           onSyncUnlocked: (): void => {
             this.checkCloudRemote();
           },
-          onWallpaperGradient: (wp: string): Array<[ResourceColor, number]> => this.wallpaperGradient(wp),
           transferBody: (): void => {
             this.transferHistoryBody();
           },
