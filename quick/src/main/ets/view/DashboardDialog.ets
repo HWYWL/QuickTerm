@@ -18,7 +18,7 @@ import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, T_BORDER_SUBTLE,
 import { AssetStatCounts, RangeOption, RANGE_OPTIONS, RANGE_ALL,
   HEAT_MAX_WEEKS } from '../model/AssetStats';
 // 分享截图：取图（ArkUI）→ 圆角重绘（ArkGraphics2D）→ 位图交父组件编码分享
-import { display } from '@kit.ArkUI';
+import { display, promptAction } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 import { drawing, common2D, effectKit } from '@kit.ArkGraphics2D';
 import { DialogShell } from './DialogShell';
@@ -162,12 +162,20 @@ export struct DashboardDialog {
   // 两者之差就是热力卡能用的高度 —— 它不再按格子数撑开，
   // 而是把底部剩下的空间吃满，避免宽屏上格子被宽度撑得过高、顶出弹窗。
   @State viewportH: number = 0;
-  @State heatTop: number = 0;
-  // 热力网格区实测高度（vp）：卡片高度定死后由它反算格子尺寸，
-  // 与格子本身无关，因此不会形成「格子撑高 → 高度变大 → 格子更大」的回环
-  @State heatGridH: number = 0;
-  // 重置需二次确认：统计是累计值，误触不可恢复
-  @State pendingReset: boolean = false;
+  // 热力卡左上角的窗口坐标（vp，来自卡片 onAreaChange 的 globalPosition）。
+  // 用它与面板真实底边相减，得到卡片真正能用的纵向空间（见 heatSpaceH）
+  @State heatCardY: number = 0;
+  // 热力网格区实测宽度（vp）：网格区吃 layoutWeight(1)，宽度只由
+  // 「卡片内宽 - 星期标签列 - 图例列 - 两段间距」这个布局结果决定，与格子大小无关，
+  // 所以这个实测值是可信的（见 heatAvailW）。
+  // 高度反过来不实测：网格高度会被格子自身撑开，一实测就成「格子撑高 → 实测变大
+  // → 格子更大」的回环，7 行于是溢出卡片、底边被滚动区裁掉（真机现象）。
+  // 纵向改由剩余空间直接推算（见 heatRowsSpace / heatRowH / heatCardH）
+  @State heatGridW: number = 0;
+  // 热力卡布局稳定后才画格子：纵向可用空间依赖卡片自身位置的实测，
+  // 首帧到稳定之间会回流，直接画会出现「扁 → 方 → 扁」的跳变（见 scheduleHeatSettle）
+  @State heatReady: boolean = false;
+  private heatSettleTimer: number = -1;
   // 生成分享图期间置 true：挡重复点击，并把标题栏操作区排除在截图外
   @State sharing: boolean = false;
 
@@ -230,84 +238,134 @@ export struct DashboardDialog {
   }
 
   // ── 热力图几何 ──────────────────────────────────────────────────────────
-  // 热力卡独占一整行（不受 chartCols 分列影响），宽度直接从内容区推：
-  // 内容区宽 - 页面左右内边距 - 卡片内边距。用实测宽度而不是百分比，
-  // 是因为热力格尺寸要预先算成具体数值，不能交给布局引擎。
+  // 热力卡独占一整行（不受 chartCols 分列影响）。热力格尺寸要预先算成具体
+  // 数值、不能交给布局引擎，所以宽度取「内容区宽 - 页面左右内边距 - 卡片内边距」，
+  // 仅作首帧兜底 —— 常态用网格区实测宽度（见 heatAvailW）
   private fullCardW(): number {
     return Math.max(60, this.contentW - SP_L * 2 - SP_M * 2);
   }
 
-  // 热力格可用宽度：整行宽 - 左侧星期标签列 - 右侧图例列 - 三个块之间的间距。
-  // 这三块都是定宽（格子不吃 layoutWeight），漏减任何一项都会让整行溢出卡片被裁掉
+  // 热力格可用宽度：优先取网格区实测宽度 —— 那是布局引擎扣掉星期标签列、
+  // 图例列与两段间距后真正留给格子的宽度，按它铺格子一定落回卡片内。
+  // 首帧还没测到时才退回估算：估算要假设左右两列恰好等于 px(16)，而图例列
+  // 实际由「少 / 多」文字撑开、宽度随字体度量浮动，估出来的值偏大 → 整行顶出卡片
   private heatAvailW(): number {
+    if (this.heatGridW > 0) {
+      return this.heatGridW;
+    }
     return Math.max(40, this.fullCardW() - this.px(16) - this.px(16) - SP_S * 2);
   }
 
-  // 纯宽度推算的展示周数：按「格宽不小于 px(11)」反推列数，再夹在
-  // [6, HEAT_MAX_WEEKS]。宽屏多铺几周、窄屏少铺几周 —— 固定 12 周在 PC 上
-  // 只会占掉中间一小条，两侧空着很难看
-  private heatFitWeeks(): number {
+  // 展示周数：按「列宽不小于 px(11)」反推能铺下几周，再夹在 [6, HEAT_MAX_WEEKS]。
+  // 宽屏多铺几周、窄屏少铺几周 —— 固定 12 周在 PC 上只占中间一小条，两侧空着很难看。
+  // 只跟宽度有关：窗口高度怎么变都不动列数，格子横向尺寸因此是稳定的
+  private heatWeeks(): number {
     const fit = Math.floor((this.heatAvailW() + SP_XS) / (this.px(11) + SP_XS));
     return Math.max(6, Math.min(HEAT_MAX_WEEKS, fit));
   }
 
-  // 纯宽度推算的格宽：由周数反算，7 行 × N 列正好吃满可用宽度
-  private heatCellW(): number {
-    const w = this.heatFitWeeks();
-    return Math.max(this.px(9), Math.floor((this.heatAvailW() - SP_XS * (w - 1)) / w));
+  // 列宽：把可用宽度均分给 heatWeeks 列。不取整 —— 取整会让每列漏掉不足 1vp，
+  // 30 列累计成一条肉眼可见的右侧空缝
+  private heatColW(): number {
+    const n = this.heatWeeks();
+    return Math.max(this.px(6), (this.heatAvailW() - SP_XS * (n - 1)) / n);
   }
 
-  // 卡片头高估算（vp）：只在高度还没测到时兜底。图表头是「图标 + 标题 + 备注」
-  // 一行，按其中最大字号 px(14) 的行盒再留一点余量
+  // 卡片头高估算（vp）：图表头是「图标 + 标题 + 备注」一行，按其中最大字号
+  // px(14) 的行盒再留一点余量。刻意估大：估大只是卡片底部多留一丝空，
+  // 估小会让 7 行溢出去、被滚动区裁掉
   private heatHeadH(): number {
     return this.px(14) * 2 + SP_S;
   }
 
-  // 热力卡下限：至少要放得下一轮最小格子。再挤就交给滚动区去滚，
-  // 而不是把格子继续缩小到看不见
-  private heatMinH(): number {
-    return this.heatHeadH() + 7 * this.px(9) + SP_XS * 6 + SP_M * 2;
+  // 布局稳定检测：卡片位置 / 高度每次变化都重置一拍（120ms）定时器，
+  // 连续 120ms 不再变化才认为稳定，此时才把网格整体显示出来
+  private scheduleHeatSettle(): void {
+    if (this.heatSettleTimer >= 0) {
+      clearTimeout(this.heatSettleTimer);
+    }
+    this.heatSettleTimer = setTimeout((): void => {
+      this.heatSettleTimer = -1;
+      this.heatReady = true;
+    }, 120);
   }
 
-  // 热力卡可用高度 ＝ 滚动区视口 - 热力卡在滚动内容里的纵向偏移。
-  // 偏移只由上方内容决定、与卡片自身高度无关，所以不会「卡片变高 → 空间变小」回环。
-  // 尚未测得（首帧、或窗口刚变过）时返回 0，由 heatCardH 走兜底分支
-  private heatSpaceH(): number {
-    if (this.viewportH <= 0 || this.heatTop <= 0) {
+  // 面板底边的窗口坐标（vp）。getRectangleById 返回的是 px，必须换算。
+  // 取不到（首帧等）返回 0，由调用方走兜底
+  private panelBottomY(): number {
+    try {
+      const r = this.getUIContext().getComponentUtils().getRectangleById(PANEL_ID);
+      return this.getUIContext().px2vp(r.windowOffset.y + r.size.height);
+    } catch (e) {
       return 0;
     }
-    return this.viewportH - this.heatTop;
   }
 
-  // 卡片高度：测得剩余空间就吃满（底部剩多少填多少，不再按格子数撑高）；
-  // 没测到时按宽度推一个自然高度兜底，保证首帧不会塌成一条线
-  private heatCardH(): number {
-    const minH = this.heatMinH();
+  // 热力卡可用高度 ＝ 面板真实底边 - 卡片真实顶边（都是屏幕坐标，含拖动偏移）。
+  // 之所以不用「滚动区高度 - 卡片内容偏移」：面板高度是 constraintSize 撑出来的、
+  // 不是 definite 高度，body 的 height('100%') 会向上解析到整窗高度，
+  // 滚动区的高度上报因此偏大约 150vp（真机实测 893.5 / 实际 742.5），
+  // 照它算卡片必然超出面板、底部被裁。这里改成直接量这段真实距离。
+  // 量不到时返回 0，由 heatCardH 改走自然高度分支（内容交给滚动区去滚）
+  private heatSpaceH(): number {
+    if (this.heatCardY <= 0) {
+      return 0;
+    }
+    const bottom = this.panelBottomY();
+    if (bottom <= 0) {
+      return 0;
+    }
+    // 底部留一条 SP_M 呼吸位：卡片底边不贴死面板圆角
+    return Math.max(0, bottom - this.heatCardY - SP_M);
+  }
+
+  // 7 行能分到的高度：卡片可占高度扣掉上下内边距、图表头、6 条行间距。
+  // 卡片高度由本函数反推、不是格子撑出来的，所以这里不会出现尺寸回环
+  private heatRowsSpace(): number {
     const space = this.heatSpaceH();
-    if (space > 0) {
-      return Math.max(minH, space);
+    if (space <= 0) {
+      return 0;
     }
-    return Math.max(minH, this.heatHeadH() + 7 * this.heatCellW() + SP_XS * 6 + SP_M * 2);
+    return space - this.heatHeadH() - SP_M * 2 - SP_XS * 6;
   }
 
-  // 格子边长：高度测到之后以高度为准 —— 宽屏矮窗时高度才是瓶颈，
-  // 继续按宽度铺满就会顶出弹窗；高度未测到（首帧）退回纯宽度推算
-  private heatCell(): number {
-    if (this.heatGridH > 0) {
-      return Math.max(this.px(9), Math.floor((this.heatGridH - SP_XS * 6) / 7));
+  // 行高：纵向富余多少就吃多少，但不超过列宽 —— 格子允许扁，不允许瘦长。
+  // 首帧还没测到剩余高度时按 px(14) 兜底（约等于设计尺寸下的一格），
+  // 测到后立刻换成按剩余空间算的值
+  private heatRowH(): number {
+    const colW = this.heatColW();
+    const avail = this.heatRowsSpace();
+    if (avail <= 0) {
+      return Math.min(colW, this.px(14));
     }
-    return this.heatCellW();
+    return Math.max(this.px(6), Math.min(Math.floor(avail / 7), colW));
   }
 
-  // 展示周数：高度受限时格子变小，按边长反算列数让横向也跟着吃满
-  // （几何上保证 N*cell + (N-1)*gap <= 可用宽度，不会溢出）；
-  // 高度未测到则沿用纯宽度推算的结果
-  private heatWeeks(): number {
-    if (this.heatGridH <= 0) {
-      return this.heatFitWeeks();
+  // 卡片高度 ＝ 网格自然高度（图表头 + 7 行 + 6 条间距 + 内边距）；
+  // 剩余空间不够时才截到剩余空间 —— 行高本来就按剩余空间算过，截完 7 行仍装得下，
+  // 所以怎么截都不会把最后一行挤出卡片。
+  // 唯一例外：剩余空间连「7 行最小行高」都放不下，那就不再压缩（压下去必被裁），
+  // 保持自然高度、交给滚动区去滚
+  private heatCardH(): number {
+    const space = this.heatSpaceH();
+    const natural = this.heatHeadH() + 7 * this.heatRowH() + SP_XS * 6 + SP_M * 2;
+    if (space <= 0 || this.heatRowsSpace() < 7 * this.px(6)) {
+      return natural;
     }
-    const fit = Math.floor((this.heatAvailW() + SP_XS) / (this.heatCell() + SP_XS));
-    return Math.max(6, Math.min(HEAT_MAX_WEEKS, fit));
+    return Math.min(space, natural);
+  }
+
+  // ForEach 键值：ArkUI 只对「键值变化」的数据项重建组件，键值没变的项会复用旧组件、
+  // 不重跑 itemGenerator。所以凡决定外观的量（色阶、列宽、行高）都必须进键值，
+  // 否则拖动窗口改尺寸、或数据变了色阶跟着变，格子都不会刷新
+  private heatCellKey(r: number, c: number, v: number): string {
+    return 'hc' + r.toString() + '-' + c.toString() + '-' + this.heatColor(v)
+      + '-' + this.heatColW().toFixed(1) + 'x' + this.heatRowH().toFixed(1);
+  }
+
+  private heatGroupKey(kind: string, r: number): string {
+    return kind + r.toString() + '-' + this.heatColW().toFixed(1) + 'x'
+      + this.heatRowH().toFixed(1);
   }
 
   // 取窗口内第 row 行、第 col 列（col 0 = 最旧一周）。data 恒为 HEAT_MAX_WEEKS 列，
@@ -480,6 +538,13 @@ export struct DashboardDialog {
     return this.sum(this.sessionState);
   }
 
+  aboutToDisappear(): void {
+    if (this.heatSettleTimer >= 0) {
+      clearTimeout(this.heatSettleTimer);
+      this.heatSettleTimer = -1;
+    }
+  }
+
   build() {
     DialogShell({
       title: '资产',
@@ -528,25 +593,37 @@ export struct DashboardDialog {
             this.doShare();
           })
 
-        Text(this.pendingReset ? '确认重置' : '重置')
+        Text('重置')
           .fontSize(FONT_XS)
-          .fontColor(this.pendingReset ? T_DANGER : T_TEXT_SECONDARY)
+          .fontColor(T_TEXT_SECONDARY)
           .padding({ left: SP_M, right: SP_M, top: 3, bottom: 3 })
           .borderRadius(RAD_XS)
-          .border({ width: 1, color: this.pendingReset ? T_DANGER : T_BORDER_SUBTLE })
+          .border({ width: 1, color: T_BORDER_SUBTLE })
           .onClick((): void => {
-            if (this.pendingReset) {
-              this.pendingReset = false;
-              this.onReset();
-            } else {
-              this.pendingReset = true;
-            }
+            this.confirmReset();
           })
       }
       .visibility(this.sharing ? Visibility.Hidden : Visibility.Visible)
     }
     .alignItems(VerticalAlign.Center)
     .padding({ right: SP_S })
+  }
+
+  // 重置统计：破坏性操作（清空全部历史，不可恢复），弹系统确认框做二次确认，
+  // 防止误触。与 ProcActionDialog / SFTP 编辑器关闭确认同一套 showDialog 写法
+  private confirmReset(): void {
+    this.getUIContext().getPromptAction().showDialog({
+      title: '重置统计数据',
+      message: '将清空全部历史统计（含活跃度热力图），本次运行的计数会保留，操作不可恢复。确认重置？',
+      buttons: [
+        { text: '取消', color: T_TEXT_SECONDARY },
+        { text: '确认重置', color: T_DANGER },
+      ],
+    }).then((res: promptAction.ShowDialogSuccessResponse): void => {
+      if (res.index === 1) {
+        this.onReset();
+      }
+    }).catch((_e: Object): void => {});
   }
 
   @Builder
@@ -846,8 +923,9 @@ export struct DashboardDialog {
   // ── 活跃度热力图（独占一行）──────────────────────────────────────────────
   // 行=周一到周日，列=周（左旧右新）。列数按可用宽度自适应，
   // 所以卡片右上角要写清「近 N 周」，否则不同设备看到的窗口不一样。
-  // 卡片高度由外部剩余空间决定（见 heatCardH），格子边长再按这个高度反算，
-  // 因此宽屏上不会出现「格子被宽度撑大 → 卡片过高 → 顶出弹窗」
+  // 横向：列宽＝可用宽度均分给 N 列，两侧顶到边（宽度只来自布局实测，稳定）；
+  // 纵向：行高＝剩余空间 / 7，卡片高度再由行高反推（见 heatRowH / heatCardH）。
+  // 两者都不反过来依赖对方的实测值，所以既不会回环，也不会把格子挤出卡片
   @Builder
   heatCard() {
     Column() {
@@ -860,9 +938,9 @@ export struct DashboardDialog {
             Text(this.heatRowLabel(r))
               .fontSize(this.px(9))
               .fontColor(COL_FG_DIM)
-              .height(this.heatCell())
+              .height(this.heatRowH())
               .textAlign(TextAlign.Center)
-          }, (r: number): string => 'hl' + r.toString())
+          }, (r: number): string => this.heatGroupKey('hl', r))
         }
         .width(this.px(16))
 
@@ -871,40 +949,43 @@ export struct DashboardDialog {
             Row({ space: SP_XS }) {
               ForEach(this.heatRow(r), (v: number, c: number): void => {
                 Row()
-                  .width(this.heatCell())
-                  .height(this.heatCell())
+                  .width(this.heatColW())
+                  .height(this.heatRowH())
                   .backgroundColor(this.heatColor(v))
                   .borderRadius(RAD_XS)
-              }, (v: number, c: number): string => 'hc' + r.toString() + '-' + c.toString())
+              }, (v: number, c: number): string => this.heatCellKey(r, c, v))
             }
-          }, (r: number): string => 'hr' + r.toString())
+          }, (r: number): string => this.heatGroupKey('hr', r))
         }
-        // 网格区吃满卡片里「图表头」以下的全部高度，实测值用于反算格子边长。
-        // 本区高度只由卡片高度决定、与格子大小无关，因此不会形成尺寸回环
+        // 网格区吃满卡片里「图表头」以下的宽度（layoutWeight 占位，与格子大小无关），
+        // 实测宽度用于均分列宽。高度不取实测：那会被格子自身撑大，形成
+        // 「格子撑高 → 实测变大 → 格子更大」的回环，7 行于是溢出卡片被裁
         .layoutWeight(1)
-        .height('100%')
         .onAreaChange((_o: Area, n: Area): void => {
-          const h = n.height as number;
-          if (h > 0) {
-            this.heatGridH = h;
+          const w = n.width as number;
+          if (w > 0) {
+            this.heatGridW = w;
           }
         })
 
-        // 图例：少 → 多
+        // 图例：少 → 多。它同样是 7 格（2 个文字 + 5 个色块），行高与间距都跟着
+        // heatRowH 走，这样矮窗口里图例与网格同高，不会被挤出卡片外
         Column({ space: SP_XS }) {
           Text('少')
             .fontSize(this.px(9))
             .fontColor(COL_FG_DIM)
+            .height(this.heatRowH())
           ForEach(HEAT_LEVELS, (lv: number): void => {
             Row()
               .width(this.px(9))
-              .height(this.px(9))
+              .height(this.heatRowH())
               .backgroundColor(this.heatLevelColor(lv))
               .borderRadius(RAD_XS)
-          }, (lv: number): string => 'hleg' + lv.toString())
+          }, (lv: number): string => this.heatGroupKey('hleg', lv))
           Text('多')
             .fontSize(this.px(9))
             .fontColor(COL_FG_DIM)
+            .height(this.heatRowH())
         }
         .alignItems(HorizontalAlign.Center)
       }
@@ -912,9 +993,12 @@ export struct DashboardDialog {
       .alignItems(VerticalAlign.Top)
       // 星期标签 + 网格 + 图例这一行吃满卡片内「图表头」以下的高度
       .layoutWeight(1)
+      // 布局稳定前先不显示（见 heatReady）：格子尺寸在首帧到稳定之间会跳，
+      // 直接画会出现「扁 → 方 → 扁」的观感；稳定一拍后整体出现
+      .opacity(this.heatReady ? 1 : 0)
     }
     .width('100%')
-    // 高度＝滚动区底部剩下的空间（见 heatCardH）：剩多少填多少
+    // 高度＝网格自然高度，剩余空间不够时截到剩余空间（见 heatCardH）
     .height(this.heatCardH())
     .padding(SP_M)
     .borderRadius(RAD_M)
@@ -923,9 +1007,12 @@ export struct DashboardDialog {
     // 记录本卡在滚动内容里的纵向偏移：视口高度减掉它就是可用高度。
     // 该偏移只由上方内容决定、与卡片自身高度无关，所以不会来回抖动
     .onAreaChange((_o: Area, n: Area): void => {
-      const top = n.position.y as number;
-      if (top > 0) {
-        this.heatTop = top;
+      const gy = n.globalPosition.y as number;
+      if (gy > 0) {
+        this.heatCardY = gy;
+      }
+      if (!this.heatReady) {
+        this.scheduleHeatSettle();
       }
     })
   }
