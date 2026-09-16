@@ -70,13 +70,18 @@ export interface AssetStatCounts {
   risk: number;       // 高风险命令数
 }
 
+// 热力图的数据上限：30 周 ≈ 210 天。落盘 180 天已是保留上限，留点余量即可。
+// 实际展示几列由大盘按内容宽度决定（宽屏多铺几周、窄屏少铺几周），
+// 本常量只保证「无论设备宽度如何，手里都有足够的数据可取」。
+export const HEAT_MAX_WEEKS: number = 30;
+
 // 一天的计数桶。字段名刻意压到 2 字符：落盘是纯 JSON，180 条记录的键名开销也要算
 interface StatBucket {
-  d: string;   // 日期键 'YYYY-MM-DD'（本地时区）
-  lg: number;  // 登录成功
-  lf: number;  // 登录失败
-  cm: number;  // 命令数
-  rk: number;  // 高风险命令数
+  d: string;      // 日期键 'YYYY-MM-DD'（本地时区）
+  lg: number;     // 登录成功
+  lf: number;     // 登录失败
+  cm: number;     // 命令数
+  rk: number;     // 高风险命令数
 }
 
 function emptyBucket(d: string): StatBucket {
@@ -94,7 +99,7 @@ function dayKey(ts: number): string {
 
 // ── 高风险命令规则 ─────────────────────────────────────────────────────────
 // 只用于分类计数，不阻断执行（拦截若要做，应另在终端前置校验里做，与本文件无关）。
-// why 保留着，便于后续在大盘里下钻展示「为什么算高风险」。
+// why 是规则的可读说明（光看正则读不出语义），只供维护者对照阅读。
 interface RiskRule {
   re: RegExp;
   why: string;
@@ -124,18 +129,25 @@ const RISK_RULES: RiskRule[] = [
   { re: /\bmv\s+\/[^ ]*\s+\/dev\/null/, why: '丢弃根目录内容' },
 ];
 
-// 命令行是否命中高风险规则
-export function isRiskyCommand(cmd: string): boolean {
+// 命令行命中的第一条高风险规则下标；-1 表示安全。
+// 只取第一条：「rm -rf 后又 dd 裸写」这类复合命令归到最先命中的那一类即可，
+// 大盘看的是「哪类风险在变多」的趋势，不必把一条命令同时计进多类。
+export function riskyRuleIndex(cmd: string): number {
   const t = cmd.trim();
   if (t.length === 0) {
-    return false;
+    return -1;
   }
   for (let i = 0; i < RISK_RULES.length; i++) {
     if (RISK_RULES[i].re.test(t)) {
-      return true;
+      return i;
     }
   }
-  return false;
+  return -1;
+}
+
+// 命令行是否命中高风险规则
+export function isRiskyCommand(cmd: string): boolean {
+  return riskyRuleIndex(cmd) >= 0;
 }
 
 // ── 统计仓库 ───────────────────────────────────────────────────────────────
@@ -214,11 +226,11 @@ export class AssetStats {
 
   // 记录一条已提交的命令
   static addCommand(cmd: string): void {
-    const risky = isRiskyCommand(cmd);
+    const rule = riskyRuleIndex(cmd);
     AssetStats.session.cmd++;
     const b = AssetStats.today();
     b.cm++;
-    if (risky) {
+    if (rule >= 0) {
       AssetStats.session.risk++;
       b.rk++;
     }
@@ -287,6 +299,35 @@ export class AssetStats {
       risk += b.rk;
     }
     return { login: login, loginFail: loginFail, cmd: cmd, risk: risk };
+  }
+
+  // ── 热力图（大盘下方图表的数据源）─────────────────────────────────────────
+  // 活跃度热力图：返回 HEAT_MAX_WEEKS 周 × 7 天的命令数，不跟随区间筛选器。
+  // 热力图的价值在于「长期作息规律」，跟着 3 天区间退化成三格就没有意义了，
+  // 所以它自带固定窗口（卡片上标注实际展示了多少周）。
+  // 行主序扁平数组：index = 周内第几天(0=周一) * HEAT_MAX_WEEKS + 第几周(0=最旧)，
+  // 值 < 0 表示那一天还没到（本周内今天之后）
+  static heatmap(): number[] {
+    const out: number[] = [];
+    const now = Date.now();
+    const todayIdx = (new Date(now).getDay() + 6) % 7;   // 周一 = 0
+    const map: Map<string, StatBucket> = new Map();
+    for (let i = 0; i < AssetStats.buckets.length; i++) {
+      map.set(AssetStats.buckets[i].d, AssetStats.buckets[i]);
+    }
+    for (let row = 0; row < 7; row++) {
+      for (let col = 0; col < HEAT_MAX_WEEKS; col++) {
+        // back：该格距今天多少天。同一列（同一周）内行号越小越早
+        const back = (HEAT_MAX_WEEKS - 1 - col) * 7 + todayIdx - row;
+        if (back < 0) {
+          out.push(-1);
+          continue;
+        }
+        const b = map.get(dayKey(now - back * DAY_MS));
+        out.push(b !== undefined ? b.cm : 0);
+      }
+    }
+    return out;
   }
 
   // 清零历史（不含本次运行计数）。大盘上的「重置统计」入口用

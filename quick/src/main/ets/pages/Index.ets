@@ -7,6 +7,7 @@ import { promptAction, componentUtils, display, window } from '@kit.ArkUI';
 import { abilityAccessCtrl, common, PermissionRequestResult } from '@kit.AbilityKit';
 import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
+import { systemShare } from '@kit.ShareKit';
 import dataPreferences from '@ohos.data.preferences';
 import notificationManager from '@ohos.notificationManager';
 import pointer from '@ohos.multimodalInput.pointer';
@@ -17,8 +18,8 @@ import { RdpDiagnosticsHud, RdpRenderStats, EMPTY_RDP_RENDER_STATS } from '../vi
 
 import { Session, envLabel, envTint } from '../model/Session';
 import { SessionStore } from '../model/SessionStore';
-import { AssetStats, CmdLineTracker, AssetStatCounts, RangeOption, rangeToDays,
-  RANGE_OPTIONS, RANGE_SESSION, RANGE_ALL } from '../model/AssetStats';
+import { AssetStats, CmdLineTracker, AssetStatCounts, rangeToDays,
+  RANGE_SESSION, RANGE_ALL } from '../model/AssetStats';
 import { CloudSyncStore } from '../model/cloud/CloudSyncStore';
 import { CloudSyncEngine, SyncPayload } from '../model/cloud/CloudSyncEngine';
 import { CloudCrypto } from '../model/cloud/CloudCrypto';
@@ -63,7 +64,8 @@ import { MonitorDialog } from '../view/MonitorDialog';
 import { ProcActionDialog } from '../view/ProcActionDialog';
 import { TunnelDialog } from '../view/TunnelDialog';
 import { BatchExecDialog, BatchResult, BatchServerItem } from '../view/BatchExecDialog';
-import { DashboardDialog, DistItem, BarItem, protoLabel, protoColor } from '../view/DashboardDialog';
+import { DashboardDialog, DistItem, BarItem, protoLabel, protoColor,
+  SHARE_BTN_ID } from '../view/DashboardDialog';
 import { DockerDialog, DockerTab } from '../view/DockerDialog';
 import { DockerPanel } from '../view/DockerPanel';
 import { HlRuleDialog } from '../view/HlRuleDialog';
@@ -11681,6 +11683,62 @@ struct Index {
     return out;
   }
 
+  // 活跃度热力图：固定 30 周窗口（展示几列由大盘按宽度决定）
+  private assetHeat(): number[] {
+    return AssetStats.heatmap();
+  }
+
+  // 资产大盘「分享」：大盘已经把面板截成一张圆角位图，这里负责编码、落盘、
+  // 调起系统分享面板。
+  // 落盘放 cacheDir 而不是 filesDir：分享图是一次性产物，用完即弃，
+  // 没必要占用户可观的数据空间。
+  private shareAssetImage(pm: image.PixelMap): void {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const path = ctx.cacheDir + '/assets_' + Date.now().toString() + '.png';
+    try {
+      const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      // 必须 PNG：JPEG 没有 alpha 通道，圆角会被编码器填成黑角
+      image.createImagePacker().packToFile(pm, file.fd, { format: 'image/png', quality: 100 })
+        .then((): void => {
+          fs.closeSync(file);
+          pm.release();
+          this.openSharePanel(ctx, path);
+        })
+        .catch((_e: BusinessError): void => {
+          try {
+            fs.closeSync(file);
+          } catch (err) {
+          }
+          pm.release();
+          this.getUIContext().getPromptAction().showToast({ message: '分享图生成失败' });
+        });
+    } catch (e) {
+      pm.release();
+      this.getUIContext().getPromptAction().showToast({ message: '分享图生成失败' });
+    }
+  }
+
+  // 调起系统分享面板。锚点传按钮 id（平板 / PC 上面板是弹窗式，没有锚点会飘），
+  // 面板本身是当前 UIAbility 的上下文，不需要额外权限。
+  private openSharePanel(ctx: common.UIAbilityContext, path: string): void {
+    try {
+      const record: systemShare.SharedRecord = {
+        utd: 'general.png',
+        uri: fileUri.getUriFromPath(path),
+      };
+      const opts: systemShare.ShareControllerOptions = {
+        selectionMode: systemShare.SelectionMode.SINGLE,
+        anchor: SHARE_BTN_ID,
+      };
+      new systemShare.ShareController(new systemShare.SharedData(record)).show(ctx, opts)
+        .catch((_e: BusinessError): void => {
+          this.getUIContext().getPromptAction().showToast({ message: '调起分享面板失败' });
+        });
+    } catch (e) {
+      this.getUIContext().getPromptAction().showToast({ message: '调起分享面板失败' });
+    }
+  }
+
   // 会话状态分布（环形图）：以已打开的标签为分母
   private assetSessionState(): DistItem[] {
     let live = 0;
@@ -12956,7 +13014,9 @@ struct Index {
               this.showKeys = true;
             },
             onDashboard: (): void => {
-              // 打开前重算快照并扫一次录像目录，保证看到的是当前数据
+              // 打开前重算快照并扫一次录像目录，保证看到的是当前数据；
+              // 顺带把挂起的计数落一次盘（写盘是 5 秒合并的，见 AssetStats）
+              AssetStats.flushNow();
               this.assetRefresh();
               this.showDashboard = true;
             },
@@ -13548,6 +13608,7 @@ struct Index {
           protoDist: this.assetProtoDist(),
           healthBars: this.assetHealthBars(),
           sessionState: this.assetSessionState(),
+          heat: this.assetHeat(),
           range: this.assetRange,
           dialogOpacity: $dialogOpacity,
           onRange: (key: string): void => {
@@ -13556,6 +13617,9 @@ struct Index {
           onReset: (): void => {
             AssetStats.clearHistory();
             this.assetRefresh();
+          },
+          onShare: (pm: image.PixelMap): void => {
+            this.shareAssetImage(pm);
           },
           onClose: (): void => {
             this.showDashboard = false;

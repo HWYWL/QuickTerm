@@ -51,6 +51,12 @@ export struct DialogShell {
   // 带标题栏的弹窗一律置 true；无标题栏且关闭入口在内容里的弹窗自行按需开启。
   // 注意：不能叫 draggable —— CustomComponent 基类已占用该名字（通用属性）。
   @Prop panelDraggable: boolean = false;
+  // 面板根容器的组件 id，默认为空（即不额外指定 id，交给框架自动命名）。
+  // 需要「按 id 截图」的弹窗（如资产大盘的分享）传入自己的唯一 id，配合
+  // componentSnapshot 取图 —— id 必须全应用唯一，所以不给默认值：
+  // 所有弹窗都叫同一个名字会让按 id 取组件取到不想要的那一个。
+  // 不能叫 id —— CustomComponent 基类已占用该名字。
+  @Prop panelId: string = '';
   @State offX: number = 0;
   @State offY: number = 0;
   // 本次拖拽起始时的偏移（拖动增量以它为准，避免逐帧累加误差）
@@ -170,6 +176,8 @@ export struct DialogShell {
       .backgroundColor(withAlpha(this.panelBase, this.dialogOpacity))
       .backdropBlur(this.panelBlurAmount)
       .borderRadius(DIALOG_RADIUS)
+      // 组件 id：供调用方按 id 取组件（截图等），默认值见 panelId 声明
+      .id(this.panelId)
       .border({ width: 1, color: T_BORDER_STRONG })
       // 拖拽偏移（相对居中位置）；draggable 关闭时恒为 0
       .translate({ x: this.offX, y: this.offY })
