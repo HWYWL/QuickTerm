@@ -20,7 +20,7 @@ import { AssetStatCounts, RangeOption, RANGE_OPTIONS, RANGE_ALL,
 // 分享截图：取图（ArkUI）→ 圆角重绘（ArkGraphics2D）→ 位图交父组件编码分享
 import { display, promptAction } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
-import { drawing, common2D, effectKit } from '@kit.ArkGraphics2D';
+import { drawing, common2D } from '@kit.ArkGraphics2D';
 import { DialogShell } from './DialogShell';
 
 const COL_FG: string = T_TEXT_PRIMARY;
@@ -52,13 +52,6 @@ export const SHARE_BTN_ID: string = 'assetShareBtn';
 // 点分享后等一拍再截图：同一帧内状态还没落到画面上，立刻截会把
 // 藏起来的操作区一起截进去
 const SHARE_SETTLE_MS: number = 120;
-
-// 磨砂：面板自身模糊半径（vp）。给得大是刻意的 —— 只留低频色光，不留内容轮廓
-const GLASS_BLUR: number = 26;
-// 磨砂颗粒：噪点边长（px）与单点透明度（0-255）。放大后被插值成雾面，
-// 只加一层极淡的雾；alpha 超过 ~16 就开始显脏，别往上调
-const GRAIN_SIZE: number = 96;
-const GRAIN_ALPHA: number = 10;
 
 // 设计基准宽度（vp）：内容区为该宽度时缩放系数为 1
 const DESIGN_W: number = 1180;
@@ -147,6 +140,9 @@ export struct DashboardDialog {
   @Prop sessionState: DistItem[] = [];
   // 活跃度热力图：行主序扁平数组，长度 = 7 * HEAT_MAX_WEEKS
   @Prop heat: number[] = [];
+  // 壁纸主色（Index 传 wallpaperBaseColor()）：分享图玻璃背后的背景色，
+  // 让分享图的玻璃色调与屏上弹窗（透出壁纸）一致
+  @Prop wallpaperBase: string = COL_PANEL;
   @Prop range: string = RANGE_ALL;
   @Link dialogOpacity: number;
   onRange: (key: string) => void = (key: string): void => {};
@@ -554,6 +550,8 @@ export struct DashboardDialog {
       maxWidthCap: 1320,
       panelFixedHeight: '88%',
       panelBase: COL_PANEL,
+      // 截图期间面板底色透明：玻璃的透明度由分享图按设置值自己合成
+      panelGlassHidden: this.sharing,
       panelDraggable: true,
       // 面板 id 供「分享」按 id 截图
       panelId: PANEL_ID,
@@ -1017,28 +1015,46 @@ export struct DashboardDialog {
     })
   }
 
-  // ── 分享：把整块面板截成一张圆角图片 ─────────────────────────────────────
-  // 截图产物不能直接分享，有三处要补：
-  //   1. 面板底色是 withAlpha(panelBase, dialogOpacity) 的半透明色，直接发出去
-  //      会透出背后的桌面；所以先铺一层不透明面板色打底。
-  //   2. 屏幕上的玻璃感来自 backdropBlur，位图里没有「背后」可模糊，于是把面板
-  //      自身重度模糊后垫在底下 —— 半透明区域透出的是柔和色光而不是一块纯色板，
-  //      最后再盖一层极轻的颗粒（详见 blurred / grainPixelMap）。
-  //   3. 面板圆角是 clip 裁出来的透明区，若编码成 JPEG 会被填成黑角；
-  //      所以按面板圆角重新裁一次，并交给父组件用 PNG 保 alpha。
-  // 结果：不透明、四角真实为圆角、带磨砂质感的一张分享图。
+  // ── 分享：把面板截成一张分享图 ───────────────────────────────────────────
+  // componentSnapshot 按 id 抓到的是「整窗合成」（含状态栏 / 侧栏 / 蒙层背景），
+  // 所以拿到快照后要按面板的真实像素边界（getRectangleById）把面板裁出来。
+  // 裁出来就是屏幕上看到的样子：面板的半透明与 backdropBlur 都已合成在快照里，
+  // 不需要再补磨砂 —— 之前额外叠的整幅模糊与噪点层（放大 30 倍铺满全图）
+  // 正是分享图发糊的原因，已去掉。
+  // 圆角外不再留透明像素：先铺一层不透明深色底，任何查看器（微信 / 相册）
+  // 都不会垫成白角；快照里面板圆角以外的桌面像素落在裁剪之外，不会带进来。
   private async captureShareImage(): Promise<image.PixelMap | null> {
     try {
       const src = await this.getUIContext().getComponentSnapshot().get(PANEL_ID);
       const info = src.getImageInfoSync();
-      const w = info.size.width;
-      const h = info.size.height;
-      if (w <= 0 || h <= 0) {
+      const sw = info.size.width;
+      const sh = info.size.height;
+      if (sw <= 0 || sh <= 0) {
         return null;
       }
-      // 目标位图要可写（editable）才能当绘图画布，且必须保留 alpha 通道
+      // 面板的真实像素边界（窗口坐标）。与快照同坐标系（都是窗口 px）；
+      // 对不上时退回整幅，至少不失败
+      let px = 0;
+      let py = 0;
+      let pw = sw;
+      let ph = sh;
+      try {
+        const r = this.getUIContext().getComponentUtils().getRectangleById(PANEL_ID);
+        px = Math.round(r.windowOffset.x);
+        py = Math.round(r.windowOffset.y);
+        pw = Math.round(r.size.width);
+        ph = Math.round(r.size.height);
+        if (px < 0 || py < 0 || pw <= 0 || ph <= 0 || px + pw > sw || py + ph > sh) {
+          px = 0;
+          py = 0;
+          pw = sw;
+          ph = sh;
+        }
+      } catch (e) {
+      }
+      // 目标位图要可写（editable）才能当绘图画布
       const out = image.createPixelMapSync({
-        size: { width: w, height: h },
+        size: { width: pw, height: ph },
         pixelFormat: image.PixelMapFormat.RGBA_8888,
         editable: true,
       });
@@ -1048,62 +1064,28 @@ export struct DashboardDialog {
         density = Math.max(1, display.getDefaultDisplaySync().densityDPI / 160);
       } catch (e) {
       }
-      const r = DIALOG_RADIUS * density;
-      const box: common2D.Rect = { left: 0, top: 0, right: w, bottom: h };
+      const rad = DIALOG_RADIUS * density;
       const canvas = new drawing.Canvas(out);
-      // 裁剪之后的所有绘制都落在圆角内：铺底 → 磨砂光 → 截图 → 颗粒
-      canvas.clipRoundRect(new drawing.RoundRect(box, r, r), drawing.ClipOp.INTERSECT, true);
-      const rgb = this.rgbOf(COL_PANEL);
+      // 玻璃背后的背景：壁纸主色（与屏上弹窗透出的壁纸色调一致）；
+      // 取不到壁纸色时退回面板色。不透明：圆角外不会垫出白角
+      const baseHex = this.wallpaperBase.length >= 7 ? this.wallpaperBase : COL_PANEL;
+      const rgb = this.rgbOf(baseHex);
       canvas.drawColor(255, rgb[0], rgb[1], rgb[2]);
-      const glow = await this.blurred(src, GLASS_BLUR * density);
-      if (glow !== null) {
-        canvas.drawImage(glow, 0, 0);
-      }
-      canvas.drawImage(src, 0, 0);
-      const grain = this.grainPixelMap();
-      if (grain !== null) {
-        canvas.drawImageRect(grain, box);
+      const box: common2D.Rect = { left: 0, top: 0, right: pw, bottom: ph };
+      canvas.clipRoundRect(new drawing.RoundRect(box, rad, rad), drawing.ClipOp.INTERSECT, true);
+      // 玻璃层：面板色按「设置-弹窗透明度」的 alpha 铺在底色上，与屏上弹窗一致
+      // （快照单独渲染节点时半透明底色会变成不透明，所以玻璃必须自己画）
+      const glass = this.rgbOf(COL_PANEL);
+      canvas.drawColor(Math.round(this.dialogOpacity * 2.55), glass[0], glass[1], glass[2]);
+      if (pw === sw && ph === sh) {
+        // 快照本身就是面板：1:1 画
+        canvas.drawImage(src, 0, 0);
+      } else {
+        // 快照是整窗合成：按面板边界把面板区域裁出来
+        const sbox: common2D.Rect = { left: px, top: py, right: px + pw, bottom: py + ph };
+        canvas.drawImageRect(src, sbox, box);
       }
       return out;
-    } catch (e) {
-      return null;
-    }
-  }
-
-  // 把位图整体模糊一份，充当「磨砂玻璃透出来的光」。半径小了会变成内容重影，
-  // 看着像渲染故障而不是玻璃，所以只取低频色块。失败返回 null，
-  // 分享图退化成「纯色底 + 颗粒」，不会因为副效果拿不到就整张失败。
-  private async blurred(src: image.PixelMap, radius: number): Promise<image.PixelMap | null> {
-    try {
-      const filter = effectKit.createEffect(src);
-      filter.blur(Math.max(1, Math.round(radius)));
-      return await filter.getEffectPixelMap();
-    } catch (e) {
-      return null;
-    }
-  }
-
-  // 磨砂颗粒：一张小尺寸随机噪点，拉伸铺满整张图。尺寸小是刻意的 ——
-  // 逐像素随机在放大后被插值成柔和的雾面，正好是磨砂的手感，也省掉一份
-  // w×h×4 的缓冲。色值取预乘 alpha（色值与 alpha 同值），避免被当成脏数据。
-  private grainPixelMap(): image.PixelMap | null {
-    try {
-      const g = GRAIN_SIZE;
-      const buf: ArrayBuffer = new ArrayBuffer(g * g * 4);
-      const px = new Uint8Array(buf);
-      for (let i = 0; i < g * g; i++) {
-        const a = Math.random() < 0.5 ? GRAIN_ALPHA : 0;
-        const o = i * 4;
-        px[o] = a;
-        px[o + 1] = a;
-        px[o + 2] = a;
-        px[o + 3] = a;
-      }
-      return image.createPixelMapSync(buf, {
-        size: { width: g, height: g },
-        srcPixelFormat: image.PixelMapFormat.RGBA_8888,
-        pixelFormat: image.PixelMapFormat.RGBA_8888,
-      });
     } catch (e) {
       return null;
     }

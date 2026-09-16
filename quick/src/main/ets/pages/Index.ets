@@ -13602,6 +13602,7 @@ struct Index {
       if (this.showDashboard) {
         DashboardDialog({
           stats: this.assetStats,
+          wallpaperBase: this.wallpaperBaseColor(),
           assets: this.sessions.length,
           online: this.assetOnlineCount(),
           recordings: this.assetRecCount(),

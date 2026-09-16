@@ -87,6 +87,10 @@ export struct DialogShell {
 
   // 面板素色，经 withAlpha 按 dialogOpacity 合成
   @Prop panelBase: string = T_BG_ELEVATED;
+  // 分享截图用：置 true 时面板底色完全透明 —— componentSnapshot 单独渲染节点时
+  // 会把半透明底色渲染成不透明，弹窗透明度偏好在截图里失效；
+  // 玻璃层改由分享图按同一 alpha 自己合成（见 DashboardDialog.captureShareImage）
+  @Prop panelGlassHidden: boolean = false;
   // 弹窗面板不透明度（%），来自「设置-界面-弹窗透明度」；100 表示不透明
   @Prop dialogOpacity: number = 30;
   // 面板背景模糊半径。极少数弹窗需要按内容动态调整（如 AI 结果弹窗在流式生成
@@ -173,7 +177,8 @@ export struct DialogShell {
       })
       // 裁剪：内容区滚动时不得溢出圆角卡片（否则会渲染成直角、溢出到卡片外）
       .clip(true)
-      .backgroundColor(withAlpha(this.panelBase, this.dialogOpacity))
+      .backgroundColor(this.panelGlassHidden ? Color.Transparent
+        : withAlpha(this.panelBase, this.dialogOpacity))
       .backdropBlur(this.panelBlurAmount)
       .borderRadius(DIALOG_RADIUS)
       // 组件 id：供调用方按 id 取组件（截图等），默认值见 panelId 声明
