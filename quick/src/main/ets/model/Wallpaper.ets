@@ -42,6 +42,11 @@ export const WALLPAPER_PRESETS: WallpaperPreset[] = [
     glows: [{ color: '#e08a3c', x: 46, y: 30, size: 125 }] },
 ];
 
+// 壁纸遮罩默认值（%）：渐变预设给满 100（渐变完全透出），图片壁纸给 50
+// （图片细节多，遮罩压低一些才能保住面板 / 终端文字的可读性）
+export const WALLPAPER_MASK_GRADIENT: number = 100;
+export const WALLPAPER_MASK_IMAGE: number = 50;
+
 export function wallpaperPresetOf(id: string): WallpaperPreset | null {
   for (const p of WALLPAPER_PRESETS) {
     if (p.id === id) {

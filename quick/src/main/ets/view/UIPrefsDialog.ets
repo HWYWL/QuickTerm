@@ -13,7 +13,8 @@ import { AiPanel } from './AiPanel';
 import { Session } from '../model/Session';
 import { SyncPayload } from '../model/cloud/CloudSyncEngine';
 import { DialogShell } from './DialogShell';
-import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, WALLPAPER_PRESETS } from '../model/Wallpaper';
+import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, WALLPAPER_PRESETS,
+  WALLPAPER_MASK_GRADIENT, WALLPAPER_MASK_IMAGE } from '../model/Wallpaper';
 
 const COL_BG: string = T_TERM_BG;
 const COL_SIDEBAR: string = T_BG_PANEL_ALT;
@@ -137,6 +138,17 @@ export struct UIPrefsDialog {
     }
     const p = wallpaperPresetOf(wpId);
     return p !== null ? p.label : wpId;
+  }
+
+  // 选中一张壁纸，并把该类的默认遮罩一并写回：
+  //   渐变预设 → 100%（渐变整体透出），图片壁纸 → 50%（保住面板/终端文字可读性）。
+  // 遮罩随后仍可手动调；下次换壁纸时会再次回到该默认值。
+  private selectWallpaper(id: string, mask: number): void {
+    this.wallpaper = id;
+    this.wallpaperOpacity = mask;
+    this.onSaveTermPrefs();
+    this.onSyncWallpaperTint();
+    this.onDraw();
   }
 
   private uiPrefItems: UIPrefItem[] = [
@@ -730,10 +742,15 @@ export struct UIPrefsDialog {
                       .height(46)
                       .clip(true)
                       .onClick((): void => {
-                        this.wallpaper = wp;
-                        this.onSaveTermPrefs();
-                        this.onSyncWallpaperTint();
-                        this.onDraw();
+                        if (wp === 'none') {
+                          // 「无壁纸」是纯色底，没有遮罩概念，保持用户当前值
+                          this.wallpaper = wp;
+                          this.onSaveTermPrefs();
+                          this.onSyncWallpaperTint();
+                          this.onDraw();
+                        } else {
+                          this.selectWallpaper(wp, WALLPAPER_MASK_GRADIENT);
+                        }
                       })
                       Text(this.wallpaperLabel(wp))
                         .fontSize(FONT_XS)
@@ -777,10 +794,7 @@ export struct UIPrefsDialog {
                     }
                   .alignItems(HorizontalAlign.Center)
                   .onClick((): void => {
-                    this.wallpaper = 'img:ms';
-                    this.onSaveTermPrefs();
-                    this.onSyncWallpaperTint();
-                    this.onDraw();
+                    this.selectWallpaper('img:ms', WALLPAPER_MASK_IMAGE);
                   })
                   // 内置 Miku
                   Column({ space: SP_XS }) {
@@ -809,10 +823,7 @@ export struct UIPrefsDialog {
                     }
                   .alignItems(HorizontalAlign.Center)
                   .onClick((): void => {
-                    this.wallpaper = 'img:miku';
-                    this.onSaveTermPrefs();
-                    this.onSyncWallpaperTint();
-                    this.onDraw();
+                    this.selectWallpaper('img:miku', WALLPAPER_MASK_IMAGE);
                   })
                   // 内置 Miku 赛博朋克
                   Column({ space: SP_XS }) {
@@ -841,10 +852,7 @@ export struct UIPrefsDialog {
                     }
                   .alignItems(HorizontalAlign.Center)
                   .onClick((): void => {
-                    this.wallpaper = 'img:miku_cp';
-                    this.onSaveTermPrefs();
-                    this.onSyncWallpaperTint();
-                    this.onDraw();
+                    this.selectWallpaper('img:miku_cp', WALLPAPER_MASK_IMAGE);
                   })
                   // 内置 MS 青
                   Column({ space: SP_XS }) {
@@ -873,10 +881,7 @@ export struct UIPrefsDialog {
                     }
                   .alignItems(HorizontalAlign.Center)
                   .onClick((): void => {
-                    this.wallpaper = 'img:ms_cyan';
-                    this.onSaveTermPrefs();
-                    this.onSyncWallpaperTint();
-                    this.onDraw();
+                    this.selectWallpaper('img:ms_cyan', WALLPAPER_MASK_IMAGE);
                   })
                   // 内置 MS 紫
                   Column({ space: SP_XS }) {
@@ -905,10 +910,7 @@ export struct UIPrefsDialog {
                     }
                   .alignItems(HorizontalAlign.Center)
                   .onClick((): void => {
-                    this.wallpaper = 'img:ms_purple';
-                    this.onSaveTermPrefs();
-                    this.onSyncWallpaperTint();
-                    this.onDraw();
+                    this.selectWallpaper('img:ms_purple', WALLPAPER_MASK_IMAGE);
                   })
                   // 内置 Windows
                   Column({ space: SP_XS }) {
@@ -937,10 +939,7 @@ export struct UIPrefsDialog {
                     }
                   .alignItems(HorizontalAlign.Center)
                   .onClick((): void => {
-                    this.wallpaper = 'img:win';
-                    this.onSaveTermPrefs();
-                    this.onSyncWallpaperTint();
-                    this.onDraw();
+                    this.selectWallpaper('img:win', WALLPAPER_MASK_IMAGE);
                   })
                   }
                 .width('100%')

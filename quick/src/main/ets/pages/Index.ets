@@ -37,7 +37,7 @@ import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVA
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
   T_BTN_SECONDARY, T_INPUT_BG, T_BTN_NEUTRAL, DIALOG_W_S, DIALOG_MASK, withAlpha,
   DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_SCROLL, SP_S, SP_XS, SP_M, SP_XL, SP_L } from '../model/Theme';
-import { WallpaperGlow, wallpaperPresetOf, migrateWallpaperId } from '../model/Wallpaper';
+import { WallpaperGlow, wallpaperPresetOf, migrateWallpaperId, WALLPAPER_MASK_IMAGE } from '../model/Wallpaper';
 import { DialogShell } from '../view/DialogShell';
 import { WelcomeView } from '../view/WelcomeView';
 import { ActivityBar, ACT_SESSION, ACT_FILES, ACT_MONITOR, ACT_DOCKER,
@@ -8940,6 +8940,8 @@ struct Index {
       fs.closeSync(dst.fd);
       this.customWallpaperPath = dstPath;
       this.wallpaper = 'custom';
+      // 自定义图片壁纸：默认遮罩与内置图片壁纸一致（50%）
+      this.wallpaperOpacity = WALLPAPER_MASK_IMAGE;
       this.saveTermPrefs();
       this.loadWallpaperPixelMap();
       this.draw();
@@ -12462,15 +12464,20 @@ struct Index {
       .height('100%')
   }
 
-  // 渐变壁纸层：基础线性渐变 + 弥散光晕
+  // 渐变壁纸层：基础线性渐变 + 弥散光晕。
+  // 刻意不带参数、内部直接读 this.wallpaper：@Builder 的参数是按值传递的，
+  // 值参数变化不会刷新 UI。带参时的表现就是「渐变切渐变不生效，只有先进一次
+  // 图片壁纸把 if 分支换掉、节点重建后才生效」。
   @Builder
-  gradientWallpaperLayer(wpId: string) {
+  gradientWallpaperLayer() {
     Stack() {
       Column()
         .width('100%')
         .height('100%')
-        .linearGradient({ angle: 160, colors: this.presetStops(wpId) })
-      ForEach(this.presetGlows(wpId), (g: WallpaperGlow) => {
+        .linearGradient({ angle: 160, colors: this.presetStops(this.wallpaper) })
+      // key 带上当前预设 id：不同预设可能存在 color+x 相同的光晕，
+      // key 相同 ForEach 会直接复用旧节点，光晕就跟着不换了
+      ForEach(this.presetGlows(this.wallpaper), (g: WallpaperGlow) => {
         Column()
           .width(g.size + '%')
           .height(g.size + '%')
@@ -12482,7 +12489,7 @@ struct Index {
               [this.glowHex(g, '00'), 1]]
           })
           .position({ x: (g.x - g.size / 2) + '%', y: (g.y - g.size / 2) + '%' })
-      }, (g: WallpaperGlow) => g.color + g.x)
+      }, (g: WallpaperGlow): string => this.wallpaper + g.color + g.x)
     }
     .width('100%')
     .height('100%')
@@ -12533,7 +12540,7 @@ struct Index {
           .height('100%')
           .objectFit(ImageFit.Cover)
       } else if (wallpaperPresetOf(this.wallpaper) !== null) {
-        this.gradientWallpaperLayer(this.wallpaper)
+        this.gradientWallpaperLayer()
       }
       // 全屏沉浸后内容整体避开状态栏；蒙层色 = 根色+alpha(遮罩%)，壁纸从其下透出
       // 三栏布局（对应桌面版 app.slint）：左快速连接侧栏 / 中标签+终端+SFTP / 右运行状态

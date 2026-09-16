@@ -59,6 +59,10 @@ export struct WelcomeView {
   // 拖拽排序状态（行交换：卡片不跟随指针，与桌面一致）
   private dragId: string = '';
   private lastHop: number = 0;
+  // 分组头按压高亮的组名（'' = 无高亮）。不用 stateStyles.pressed：
+  // 单击分组头会同步折叠/展开，ForEach 数据源随之变更，框架在重排过程中
+  // 不会复位 pressed，分组头会永久残留一块 T_BG_HOVER 黑底且无法恢复。
+  @State pressGroup: string = '';
 
   // ── 列表行计算（对齐桌面版 build_session_rows）─────────────────────────
   // 未分组会话归入 "default" 组并置顶；命名分组（含空文件夹）按字母序排列；
@@ -567,18 +571,26 @@ export struct WelcomeView {
     .width('100%')
     .height(26)
     .padding({ left: SP_XS, right: SP_XS, top: SP_S })
-    .stateStyles({
-      pressed: {
-        .backgroundColor(T_BG_HOVER)
+    // 按压高亮显式管理（见 pressGroup 注释）：单击即折叠/展开，会同步改动
+    // ForEach 的数据源，框架在重排过程中不会复位 stateStyles.pressed
+    .backgroundColor(this.pressGroup === row.group ? T_BG_HOVER : Color.Transparent)
+    .onTouch((e: TouchEvent): void => {
+      if (e.type === TouchType.Down) {
+        this.pressGroup = row.group;
+      } else if (e.type === TouchType.Up || e.type === TouchType.Cancel) {
+        this.pressGroup = '';
       }
     })
     .onClick((): void => {
+      // 列表随即重排：先清高亮，避免行复用后残留
+      this.pressGroup = '';
       this.onToggleGroup(row.group);
     })
     // 鼠标右键弹分组菜单（重命名/删除空分组/新建分组）
     .onMouse((event: MouseEvent): void => {
       const isRight = event.button === MouseButton.Right || event.button === 2;
       if (isRight && event.action === MouseAction.Press) {
+        this.pressGroup = '';
         this.placeMenu(event.windowX, event.windowY);
         this.menuOpenedAt = Date.now();
         this.ctxSession = null;
@@ -587,6 +599,7 @@ export struct WelcomeView {
     })
     .gesture(LongPressGesture()
       .onAction((): void => {
+        this.pressGroup = '';
         this.placeMenu(-1, -1);
         this.menuOpenedAt = Date.now();
         this.ctxSession = null;
