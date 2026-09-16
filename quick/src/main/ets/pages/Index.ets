@@ -17,6 +17,8 @@ import { RdpDiagnosticsHud, RdpRenderStats, EMPTY_RDP_RENDER_STATS } from '../vi
 
 import { Session, envLabel, envTint } from '../model/Session';
 import { SessionStore } from '../model/SessionStore';
+import { AssetStats, CmdLineTracker, AssetStatCounts, RangeOption, rangeToDays,
+  RANGE_OPTIONS, RANGE_SESSION, RANGE_ALL } from '../model/AssetStats';
 import { CloudSyncStore } from '../model/cloud/CloudSyncStore';
 import { CloudSyncEngine, SyncPayload } from '../model/cloud/CloudSyncEngine';
 import { CloudCrypto } from '../model/cloud/CloudCrypto';
@@ -61,7 +63,7 @@ import { MonitorDialog } from '../view/MonitorDialog';
 import { ProcActionDialog } from '../view/ProcActionDialog';
 import { TunnelDialog } from '../view/TunnelDialog';
 import { BatchExecDialog, BatchResult, BatchServerItem } from '../view/BatchExecDialog';
-import { DashboardDialog, DashboardCard } from '../view/DashboardDialog';
+import { DashboardDialog, DistItem, BarItem, protoLabel, protoColor } from '../view/DashboardDialog';
 import { DockerDialog, DockerTab } from '../view/DockerDialog';
 import { DockerPanel } from '../view/DockerPanel';
 import { HlRuleDialog } from '../view/HlRuleDialog';
@@ -1132,6 +1134,8 @@ struct Index {
   aboutToDisappear(): void {
     // 页面销毁时释放录制计时器，避免定时器句柄泄漏
     this.stopRecTick();
+    // 资产统计是 5 秒合并写盘的，退出前强制落一次，避免丢掉最后一小段计数
+    AssetStats.flushNow();
   }
 
   aboutToAppear(): void {
@@ -1164,6 +1168,8 @@ struct Index {
       // ── quickterm 真机验证：填入真实主机信息后取消注释即可测试 SSH 闭环 ──
       // this.quickTest('192.168.1.10', 22, 'root', 'your-password');
       this.sessions = SessionStore.load(ctx);
+      // 资产大盘统计：装载历史分桶（登录 / 命令），供「资产」弹窗按区间聚合
+      AssetStats.init(ctx);
       this.extraGroups = SessionStore.loadExtraGroups(ctx);
       this.collapsedGroups = SessionStore.loadCollapsed(ctx);
       this.loadTermPrefs();
@@ -2551,6 +2557,8 @@ struct Index {
         tab.status = '已连接';
         this.showConnecting = false;
         this.showConnectFail = false;
+        // 资产大盘：记一次登录成功（「测试连接」在上面已提前 return，不计入）
+        AssetStats.addLogin(true);
         // 设置中开启「连接后自动录制」时，连接成功立即开录
         this.maybeAutoStartRecording(tab);
         // 连接后自动采集一次详细系统信息：填充运行状态栏的硬件架构/操作系统
@@ -2635,6 +2643,8 @@ struct Index {
               t.kind === 'terminal' && !t.connected && t.sessionId === '');
         if (tab) {
           tab.status = '连接失败';
+          // 资产大盘：记一次登录失败（认证失败 / 主机不可达都算，测试连接已在上面 return）
+          AssetStats.addLogin(false);
           if (this.showConnecting) {
             this.showConnecting = false;
             this.connectFailMsg = msg.length > 0 ? msg : '连接失败';
@@ -2890,6 +2900,10 @@ struct Index {
     this.rdpState.message = message;
     switch (state) {
       case RDP_STATE_CONNECTED:
+        // 资产大盘：重连成功不重复计一次登录（已在连接态时是重连后的状态回调）
+        if (!this.rdpConnected) {
+          AssetStats.addLogin(true);
+        }
         this.rdpConnected = true;
         this.rdpStatus = '已连接';
         this.showConnecting = false;
@@ -2922,6 +2936,8 @@ struct Index {
         this.onRdpClosed(message, false);
         break;
       case RDP_STATE_ERROR:
+        // 资产大盘：RDP/VNC 建链或认证失败
+        AssetStats.addLogin(false);
         this.onRdpClosed(message, true);
         break;
       default:
@@ -6135,8 +6151,18 @@ struct Index {
   @State batchResults: BatchResult[] = [];  // {sid, name, state: connecting|ok|fail|skip}
   private batchSidSet: Set<string> = new Set();
 
-  // ── 服务器监控大盘（聚合所有会话的监控指标）────────────────────────────
+  // ── 资产大盘（聚合所有会话的资产 / 登录 / 命令统计）────────────────────
   @State showDashboard: boolean = false;
+  // 区间筛选：'session' 本次 | '3d' | '7d' | '15d' | '30d' | 'all'
+  @State assetRange: string = RANGE_ALL;
+  // 当前区间下的登录 / 命令计数快照（打开大盘或切换区间时重算）
+  @State assetStats: AssetStatCounts = { login: 0, loginFail: 0, cmd: 0, risk: 0 };
+  // 录像文件的修改时间（ms）列表：打开大盘时扫一次，切换区间只做本地过滤
+  private assetRecFiles: number[] = [];
+  // 本次进程启动时刻：「本次」区间下录像统计的起点（登录 / 命令由 AssetStats 内存计数）
+  private assetLaunchTs: number = Date.now();
+  // 终端命令行跟踪：把字节流还原成"用户提交了哪些命令"（统计用）
+  private cmdTracker: CmdLineTracker = new CmdLineTracker();
 
   // ── 文本高亮规则（预设 + 自定义，渲染时按正则着色）──────────────────────
   @State highlightRules: HighlightRule[] = [];
@@ -8774,6 +8800,8 @@ struct Index {
       if (bytes.length === 1) {
         const b = bytes[0];
         if (b === 13) {
+          // 回车被补全弹窗接管：先把缓冲区结算掉，否则残留内容会和下一条命令粘连
+          this.cmdTracker.commit(this.activeTab.sessionId);
           this.confirmCdEntry(this.cdSelIndex);
           return;
           }
@@ -8795,6 +8823,8 @@ struct Index {
           return;
           }
         if (c === 67) {
+          // 同上：→ 确认补全同样绕过了正常回车路径
+          this.cmdTracker.commit(this.activeTab.sessionId);
           this.confirmCdEntry(Math.max(0, this.cdSelIndex));
           return;
           }
@@ -8805,6 +8835,8 @@ struct Index {
       }
     }
     this.trackCdInput(bytes);
+    // 资产大盘：从统一入口还原「用户敲了哪些命令」（回车结算一条，见 CmdLineTracker）
+    this.cmdTracker.feed(this.activeTab.sessionId, bytes);
     testNapi.quickWrite(this.activeTab.sessionId, bytes);
   }
 
@@ -11500,25 +11532,173 @@ struct Index {
     return list;
   }
 
-  // 监控大盘：会话卡片（预计算连接状态 / CPU / 内存快照）
-  private dashboardCards(): DashboardCard[] {
-    const cards: DashboardCard[] = [];
-    for (const s of this.sessions) {
-      const tab = this.tabOfSession(s);
-      cards.push({
-        id: s.id,
-        name: s.displayName(),
-        online: s.online,
-        connected: tab !== null && tab.connected,
-        cpu: tab ? tab.cpuUsage.toFixed(1) : '0',
-        mem: tab ? tab.memUsage.toFixed(1) : '0',
-        group: this.groupDisplayName(s.group),
-        cpuHist: tab ? tab.cpuHistory : [],
-        memHist: tab ? tab.memHistory : [],
-        envTag: s.envTag,
-      });
+  // ── 资产大盘：数据聚合 ───────────────────────────────────────────────────
+  // 打开大盘时调用：重算区间快照 + 扫一次录像目录。录像条数只能靠文件系统
+  // 得到（内核不维护跨进程的历史记录），所以缓存 mtime 列表，切区间时只做
+  // 本地过滤，避免每次点击筛选器都重扫一遍沙箱目录。
+  private assetRefresh(): void {
+    this.assetStats = AssetStats.snapshot(this.assetRange);
+    this.assetRecFiles = this.scanRecordingTimes();
+  }
+
+  // 切换区间：复用已扫到的录像时间列表，只重算登录 / 命令计数
+  private assetSwitchRange(key: string): void {
+    this.assetRange = key;
+    this.assetStats = AssetStats.snapshot(key);
+  }
+
+  // 递归收集录制目录下所有文件的 mtime（ms）
+  private scanRecordingTimes(): number[] {
+    const out: number[] = [];
+    this.collectRecTimes(this.recordingDir(), out, 0);
+    return out;
+  }
+
+  private collectRecTimes(dir: string, out: number[], depth: number): void {
+    if (depth > 4) {
+      // 层级意外变深（如模板里带了多级子目录）时兜底，别把 UI 线程拖住
+      return;
     }
-    return cards;
+    let names: string[] = [];
+    try {
+      names = fs.listFileSync(dir);
+    } catch (e) {
+      // 目录不存在＝从未录制过，属正常情况
+      return;
+    }
+    for (const n of names) {
+      const p = dir + '/' + n;
+      try {
+        const st = fs.statSync(p);
+        if (st.isDirectory()) {
+          this.collectRecTimes(p, out, depth + 1);
+        } else {
+          // statSync().mtime 单位是秒，统一换算成毫秒与事件时间戳对齐
+          out.push(st.mtime * 1000);
+        }
+      } catch (e) {
+        // 单条目读不到就跳过，不影响整体统计
+      }
+    }
+  }
+
+  // 当天 0 点往前推 daysAgo 天的毫秒时间戳（区间起点）
+  private dayStartMs(daysAgo: number): number {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d.getTime() - daysAgo * 86400000;
+  }
+
+  // 当前区间内的录像条数
+  private assetRecCount(): number {
+    if (this.assetRange === RANGE_SESSION) {
+      // 本次运行：取上次启动之后落盘的文件
+      let n = 0;
+      for (const t of this.assetRecFiles) {
+        if (t >= this.assetLaunchTs) {
+          n++;
+        }
+      }
+      return n;
+    }
+    const days = rangeToDays(this.assetRange);
+    if (days === 0) {
+      return this.assetRecFiles.length;
+    }
+    // 与统计口径一致：「最近 N 天」含今天，起点为 (N-1) 天前的 0 点
+    const since = this.dayStartMs(days - 1);
+    let n = 0;
+    for (const t of this.assetRecFiles) {
+      if (t >= since) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  // 在线会话数：当前真正处于连接态的标签（不是资产的"最近一次连接成功"标记）
+  private assetOnlineCount(): number {
+    let n = 0;
+    for (const t of this.tabs) {
+      if (t.connected) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  // 资产协议分布（环形图）。段数太多会把环切碎，故超出 5 种后合并为「其他」
+  private assetProtoDist(): DistItem[] {
+    const order: string[] = [];
+    const counts: Map<string, number> = new Map();
+    for (const s of this.sessions) {
+      const p = s.proto === '' ? '其他' : s.proto.toLowerCase();
+      if (!counts.has(p)) {
+        order.push(p);
+        counts.set(p, 0);
+      }
+      counts.set(p, (counts.get(p) ?? 0) + 1);
+    }
+    // 按数量降序，保证环形图的颜色顺序稳定
+    order.sort((a: string, b: string): number => (counts.get(b) ?? 0) - (counts.get(a) ?? 0));
+    const out: DistItem[] = [];
+    let otherSum = 0;
+    for (let i = 0; i < order.length; i++) {
+      const v = counts.get(order[i]) ?? 0;
+      if (i < 5) {
+        out.push({ name: protoLabel(order[i]), value: v, color: protoColor(order[i]) });
+      } else {
+        otherSum += v;
+      }
+    }
+    if (otherSum > 0) {
+      out.push({ name: '其他', value: otherSum, color: '#9E9E9E' });
+    }
+    return out;
+  }
+
+  // 资产健康状态（横向条形）。按资产的"最近一次连接结果"分三档：
+  //   可用   = 上次连接成功（online === 1）
+  //   不可用 = 上次连接失败（online === 0）
+  //   未知   = 从未探测过（online === -1）
+  private assetHealthBars(): BarItem[] {
+    let ok = 0;
+    let bad = 0;
+    let unknown = 0;
+    for (const s of this.sessions) {
+      if (s.online === 1) {
+        ok++;
+      } else if (s.online === 0) {
+        bad++;
+      } else {
+        unknown++;
+      }
+    }
+    const out: BarItem[] = [];
+    out.push({ name: '可用', value: ok, color: '#00B96B' });
+    out.push({ name: '不可用', value: bad, color: '#FF4D4F' });
+    out.push({ name: '未知', value: unknown, color: '#FAAD14' });
+    return out;
+  }
+
+  // 会话状态分布（环形图）：以已打开的标签为分母
+  private assetSessionState(): DistItem[] {
+    let live = 0;
+    let fail = 0;
+    for (const t of this.tabs) {
+      if (t.connected) {
+        live++;
+      } else if (t.status === '连接失败') {
+        fail++;
+      }
+    }
+    const total = this.tabs.length;
+    const idle = total - live - fail;
+    const out: DistItem[] = [];
+    out.push({ name: '在线', value: live, color: '#00B96B' });
+    out.push({ name: '已断开', value: idle, color: '#5B8FF9' });
+    out.push({ name: '失败', value: fail, color: '#FF4D4F' });
+    return out;
   }
 
   // 大盘辅助：分组显示名（default/空 → 默认）
@@ -12776,6 +12956,8 @@ struct Index {
               this.showKeys = true;
             },
             onDashboard: (): void => {
+              // 打开前重算快照并扫一次录像目录，保证看到的是当前数据
+              this.assetRefresh();
               this.showDashboard = true;
             },
             onBatchExec: (): void => {
@@ -13359,14 +13541,21 @@ struct Index {
       }
       if (this.showDashboard) {
         DashboardDialog({
-          cards: this.dashboardCards(),
+          stats: this.assetStats,
+          assets: this.sessions.length,
+          online: this.assetOnlineCount(),
+          recordings: this.assetRecCount(),
+          protoDist: this.assetProtoDist(),
+          healthBars: this.assetHealthBars(),
+          sessionState: this.assetSessionState(),
+          range: this.assetRange,
           dialogOpacity: $dialogOpacity,
-          onConnect: (id: string): void => {
-            const s = this.sessions.find((x: Session): boolean => x.id === id);
-            if (s) {
-              this.showDashboard = false;
-              this.connectSession(s);
-            }
+          onRange: (key: string): void => {
+            this.assetSwitchRange(key);
+          },
+          onReset: (): void => {
+            AssetStats.clearHistory();
+            this.assetRefresh();
           },
           onClose: (): void => {
             this.showDashboard = false;
