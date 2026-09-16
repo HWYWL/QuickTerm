@@ -856,6 +856,7 @@ struct Index {
   @State wallpaper: string = 'img:ms_cyan';    // 默认 MS 青 | none | color:#hex | img:ms | img:miku | img:miku_cp | img:ms_cyan | img:ms_purple | img:win | custom
   @State wallpaperOpacity: number = 90;        // 壁纸遮罩透明度%（壁纸透过终端背景的程度）
   @State dialogOpacity: number = 30;           // 弹窗面板不透明度%（底色 alpha，叠加背景模糊）
+  @State dockOpacity: number = 65;             // dock 活动栏不透明度%（独立设置）
   @State termThemeKey: string = 'github-dark';  // 终端配色主题（ANSI 16 色 + 默认前景）
   @State customWallpaperPath: string = '';     // 自定义壁纸（应用沙箱路径）
   @State wallpaperDominant: string = '#1b1d23'; // 壁纸平均主色（沉浸式蒙层基色）
@@ -968,6 +969,8 @@ struct Index {
     // 于是「在 Index 合成」与「在弹窗内合成」两套并行管线长期共存、行为不一致；
     // 现已统一为「基准色 + 不透明度」一套（外壳 DialogShell 同理）。
     AppStorage.setOrCreate('dialogOpacity', this.dialogOpacity);
+    // dock 活动栏不透明度：独立设置项（不再与弹窗透明度绑定）
+    AppStorage.setOrCreate('dockOpacity', this.dockOpacity);
   }
 
   // 当前壁纸是否为图片类（遮罩滑条仅图片壁纸时生效；纯色壁纸无需遮罩）
@@ -991,10 +994,11 @@ struct Index {
       this.wallpaper = savedWallpaper;
       this.wallpaperOpacity = this.uiPrefStore.getSync('wallpaperOpacity', 48) as number;
       this.dialogOpacity = this.uiPrefStore.getSync('dialogOpacity', 30) as number;
+      this.dockOpacity = this.uiPrefStore.getSync('dockOpacity', 65) as number;
       this.termThemeKey = this.uiPrefStore.getSync('termThemeKey', 'github-dark') as string;
       setTermThemeByKey(this.termThemeKey);
       this.notifyOnDone = this.uiPrefStore.getSync('notifyOnDone', true) as boolean;
-      // 监控阈值告警（设置面板「渲染 / 通知」分类）：三项默认都是 90%
+      // 监控阈值告警（设置面板「通知」分类）：三项默认都是 90%
       this.alertEnabled = this.uiPrefStore.getSync('alertEnabled', false) as boolean;
       // 早期版本 CPU 默认 85%，把「还是旧默认值」的一次性抬到 90；手调过的原样保留
       const savedAlertCpu = this.uiPrefStore.getSync('alertCpu', 90) as number;
@@ -1058,6 +1062,7 @@ struct Index {
       this.uiPrefStore.putSync('wallpaper', this.wallpaper);
       this.uiPrefStore.putSync('wallpaperOpacity', this.wallpaperOpacity);
       this.uiPrefStore.putSync('dialogOpacity', this.dialogOpacity);
+      this.uiPrefStore.putSync('dockOpacity', this.dockOpacity);
       this.uiPrefStore.putSync('termThemeKey', this.termThemeKey);
       this.uiPrefStore.putSync('notifyOnDone', this.notifyOnDone);
       this.uiPrefStore.putSync('alertEnabled', this.alertEnabled);
@@ -8162,7 +8167,7 @@ struct Index {
 
   // 打开设置并直接定位到「AI 助手」分类（省去用户在分类列表里翻找）
   private openAiSettings(): void {
-    this.uiPrefSel = 9;
+    this.uiPrefSel = 10;
     this.showUIPrefs = true;
   }
 
@@ -12741,6 +12746,7 @@ struct Index {
           alertMem: $alertMem,
           alertDisk: $alertDisk,
           dialogOpacity: $dialogOpacity,
+          dockOpacity: $dockOpacity,
           wallpaper: $wallpaper,
           wallpaperOpacity: $wallpaperOpacity,
           termThemeKey: $termThemeKey,

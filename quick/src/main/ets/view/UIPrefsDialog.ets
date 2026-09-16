@@ -42,6 +42,8 @@ export struct UIPrefsDialog {
   @Link alertMem: number;
   @Link alertDisk: number;
   @Link dialogOpacity: number;
+  // dock 活动栏不透明度（%，独立设置项，不再与弹窗透明度共用一份值）
+  @Link dockOpacity: number;
   @Link wallpaper: string;
   @Link wallpaperOpacity: number;
   @Link termThemeKey: string;
@@ -104,7 +106,8 @@ export struct UIPrefsDialog {
   private uiPrefItems: UIPrefItem[] = [
     { icon: $r('sys.symbol.textformat'), label: '字体' },
     { icon: $r('sys.symbol.keyboard'), label: '输入' },
-    { icon: $r('sys.symbol.eye'), label: '渲染 / 通知' },
+    { icon: $r('sys.symbol.eye'), label: '渲染' },
+    { icon: $r('sys.symbol.exclamationmark_circle'), label: '通知' },
     { icon: $r('sys.symbol.paintbrush'), label: '壁纸' },
     { icon: $r('sys.symbol.paintbrush'), label: '文本高亮' },
     { icon: $r('sys.symbol.keyboard'), label: '快捷键' },
@@ -627,7 +630,7 @@ export struct UIPrefsDialog {
             } else if (this.uiPrefSel === 0) {
               // 字体分类
               this.fontPrefsContent()
-            } else if (this.uiPrefSel === 3) {
+            } else if (this.uiPrefSel === 4) {
               // 壁纸分类：图片（内置 / 自定义）与纯色两类
               Scroll() {
                 Column({ space: SP_L }) {
@@ -977,7 +980,7 @@ export struct UIPrefsDialog {
                   Text('弹窗透明度')
                     .fontSize(FONT_S)
                     .fontColor(COL_FG)
-                  Text('弹窗面板底色的不透明度，越往左弹窗越透、壁纸越明显。')
+                  Text('弹窗面板底色的不透明度，越往左弹窗越透、壁纸越明显。与下面的活动栏透明度互不影响。')
                     .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })
@@ -1000,6 +1003,46 @@ export struct UIPrefsDialog {
                         this.onSyncWallpaperTint();
                       })
                     Text(this.dialogOpacity + '%')
+                      .fontSize(FONT_XS)
+                      .fontColor(COL_FG)
+                      .width(44)
+                      .textAlign(TextAlign.End)
+                    }
+                  .width('100%')
+                  .margin({ top: SP_M })
+                  .alignItems(VerticalAlign.Center)
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+
+                // 活动栏透明度（最左侧 dock 功能栏底座的底色 alpha，独立设置项）
+                Column() {
+                  Text('活动栏透明度')
+                    .fontSize(FONT_S)
+                    .fontColor(COL_FG)
+                  Text('最左侧功能栏底座的底色不透明度，越往左越透、壁纸越明显。与上面的弹窗透明度互不影响。')
+                    .fontSize(FONT_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  Row({ space: SP_M }) {
+                    Slider({
+                      value: this.dockOpacity,
+                      min: 0,
+                      max: 100,
+                      step: 1,
+                      style: SliderStyle.OutSet,
+                    })
+                      .selectedColor('#c76ae0')
+                      .trackColor('#30333c')
+                      .blockColor(Color.White)
+                      .showTips(true)
+                      .layoutWeight(1)
+                      .onChange((v: number): void => {
+                        this.dockOpacity = Math.round(v);
+                        this.onSaveTermPrefs();
+                        this.onSyncWallpaperTint();
+                      })
+                    Text(this.dockOpacity + '%')
                       .fontSize(FONT_XS)
                       .fontColor(COL_FG)
                       .width(44)
@@ -1136,7 +1179,18 @@ export struct UIPrefsDialog {
                   }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
-
+                }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+              }
+              .align(Alignment.Top)
+              .layoutWeight(1)
+              .width('100%')
+              .scrollBar(BarState.Auto)
+            } else if (this.uiPrefSel === 3) {
+              // 通知分类：命令完成通知 + 监控阈值告警（原与「渲染」同一页，现独立成页）
+              Scroll() {
+              Column({ space: SP_XL }) {
                 Column() {
                   Text('命令完成通知')
                     .fontSize(FONT_S)
@@ -1211,7 +1265,7 @@ export struct UIPrefsDialog {
               .layoutWeight(1)
               .width('100%')
               .scrollBar(BarState.Auto)
-            } else if (this.uiPrefSel === 4) {
+            } else if (this.uiPrefSel === 5) {
               // 文本高亮分类：预设规则 + 自定义规则
               Column({ space: SP_XL }) {
                 Text('文本高亮')
@@ -1306,7 +1360,7 @@ export struct UIPrefsDialog {
                 }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
-            } else if (this.uiPrefSel === 5) {
+            } else if (this.uiPrefSel === 6) {
               // 快捷键分类（原独立弹窗内容并入设置页）
               Scroll() {
                 Column() {
@@ -1328,7 +1382,7 @@ export struct UIPrefsDialog {
               .layoutWeight(1)
               .width('100%')
               .scrollBar(BarState.Auto)
-            } else if (this.uiPrefSel === 6) {
+            } else if (this.uiPrefSel === 7) {
               // 侧栏分类：快速连接 / 运行状态 / 文件系统的显示与隐藏
               Column({ space: SP_XL }) {
                 Column() {
@@ -1411,7 +1465,7 @@ export struct UIPrefsDialog {
                 }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
-            } else if (this.uiPrefSel === 7) {
+            } else if (this.uiPrefSel === 8) {
               // 录制分类：启停时机、落盘格式、轮转策略与路径模板
               Scroll() {
                 Column({ space: SP_L }) {
@@ -1616,24 +1670,24 @@ export struct UIPrefsDialog {
               .layoutWeight(1)
               .width('100%')
               .scrollBar(BarState.Auto)
-            } else if (this.uiPrefSel === 8) {
+            } else if (this.uiPrefSel === 9) {
               // 会话同步：主密码 / 远端通道 / 上传拉取 / 冲突 / 历史
               CloudSyncPanel({
                 providePayload: this.provideSyncPayload,
                 onApplySessions: this.onApplySyncedSessions,
                 onUnlocked: this.onSyncUnlocked,
               })
-            } else if (this.uiPrefSel === 9) {
+            } else if (this.uiPrefSel === 10) {
               // AI 助手：服务商 / 模型 / 密钥 / 终端动作 / 参数 / 历史
               AiPanel()
-            } else if (this.uiPrefSel === 10) {
+            } else if (this.uiPrefSel === 11) {
               // 下载分类：内容与文件模块传输记录一致
               Column() {
                 this.transferBody()
                 }
               .layoutWeight(1)
               .width('100%')
-            } else if (this.uiPrefSel === 11) {
+            } else if (this.uiPrefSel === 12) {
               // 关于分类：内容与关于弹窗一致
               Scroll() {
                 Column() {

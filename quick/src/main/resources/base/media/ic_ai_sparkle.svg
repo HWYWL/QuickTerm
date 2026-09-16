@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- AI 对话：主星芒 + 副星芒（自绘，替代语义不符的 sys.symbol.textformat）
+       单色填充，颜色由 Image.fillColor 在运行时注入，随选中态变化。 -->
+  <path fill="#FFFFFF" d="M9.3 6.7 L11.28 12.72 L17.3 14.7 L11.28 16.68 L9.3 22.7 L7.32 16.68 L1.3 14.7 L7.32 12.72 Z"/>
+  <path fill="#FFFFFF" d="M18.3 1.3 L19.43 4.57 L22.7 5.7 L19.43 6.83 L18.3 10.1 L17.17 6.83 L13.9 5.7 L17.17 4.57 Z"/>
+</svg>
