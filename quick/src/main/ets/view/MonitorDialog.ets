@@ -16,6 +16,9 @@ export struct MonitorDialog {
   @ObjectLink tab: TermTab;
   // 弹窗面板不透明度（%），由 Index 传入
   @Prop dialogOpacity: number = 30;
+  // 加速卡 / 容器区块的显示开关（设置项 + 首轮能力嗅探结果，见 Index.accelCardsVisible）
+  @Prop showAccel: boolean = true;
+  @Prop showDocker: boolean = true;
   onClose: () => void = (): void => {};
   onSysInfo: () => void = (): void => {};
   onAbout: () => void = (): void => {};
@@ -44,6 +47,8 @@ export struct MonitorDialog {
       Column() {
         MonitorPanel({
           tab: this.tab,
+          showAccel: this.showAccel,
+          showDocker: this.showDocker,
           onSysInfo: (): void => {
             this.onSysInfo();
           },

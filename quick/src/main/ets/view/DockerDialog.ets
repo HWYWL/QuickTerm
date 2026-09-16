@@ -55,7 +55,15 @@ const EMPTY_DETAILS: DockerContainerDetails = {
 export struct DockerDialog {
   @ObjectLink tab: TermTab;
   @Link dialogOpacity: number;
-  @Link pageIndex: number;
+  // 页签状态必须由弹窗自己持有（@State），不能直接 @Link 到 Index.dockerTab：
+  // 组件写自己的 @Link 时，这次写入不会让**写入者本身**重新渲染 —— 左侧栏（另一个订阅者）
+  // 会跟着切，弹窗自己的页签高亮和内容区却纹丝不动，正是「只有侧边栏变化」的成因。
+  // 这里与设置弹窗的 uiPrefSel 用同一套路：本地 @State 负责刷新自己，回写交给 onTabChange。
+  @State pageIndex: number = DockerTab.CONTAINERS;
+  // 打开时定位到哪一页（Index.dockerTab，即左侧栏当前停在哪一页）；弹窗每次打开都是新实例
+  @Prop initialTab: number = DockerTab.CONTAINERS;
+  // 页签变更回写：Index 更新 dockerTab，左侧栏跟着切，两侧始终停在同一页
+  onTabChange: (i: number) => void = (i: number): void => {};
   onClose: () => void = (): void => {};
   // 重新拉取容器列表（含版本信息）
   onRefreshContainers: () => void = (): void => {};
@@ -143,9 +151,21 @@ export struct DockerDialog {
   }
 
   private switchTab(i: number): void {
+    // 先改本地状态（刷新弹窗自己），再回写父组件（同步左侧栏）
     this.pageIndex = i;
-    // 资源类页签首次进入时才拉取；容器页始终由监控轮询兜底
+    this.onTabChange(i);
+    // 资源类页签首次进入时才拉取；容器页由监控轮询（开着时）或按需取数兜底
     if (i !== DockerTab.CONTAINERS && this.tab.dockerRes === null) {
+      this.onLoadResources();
+    }
+  }
+
+  // 弹窗由 Index 的 if(this.showDocker) 条件渲染，每次打开都是新实例，
+  // 所以这里直接用 initialTab 定位即可，不需要 @Watch 反向跟随。
+  aboutToAppear(): void {
+    this.pageIndex = this.initialTab;
+    // 打开就停在资源类页签时，补一次拉取（否则会一直停在「采集中...」）
+    if (this.pageIndex !== DockerTab.CONTAINERS && this.tab.dockerRes === null) {
       this.onLoadResources();
     }
   }

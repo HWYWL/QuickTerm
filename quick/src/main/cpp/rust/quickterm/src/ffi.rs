@@ -1502,6 +1502,16 @@ const ACCEL_MARK_GPU: &str = "__QT_ACCEL_GPU__";
 const ACCEL_MARK_NPU: &str = "__QT_ACCEL_NPU__";
 const ACCEL_MARK_DOCKER: &str = "__QT_ACCEL_DOCKER__";
 
+/// 合并采集的分段位掩码：调用方（前端）按「用户打开了哪些监控」决定采哪几段。
+/// 用掩码而不是若干个布尔参数，是为了以后再加分段时不必改 FFI 的入参个数。
+pub const ACCEL_SECTION_GPU: i32 = 1;
+pub const ACCEL_SECTION_NPU: i32 = 2;
+pub const ACCEL_SECTION_DOCKER: i32 = 4;
+/// 加速卡 = GPU + NPU，对应前端「加速卡监控」一个开关。
+pub const ACCEL_SECTION_ACCEL: i32 = ACCEL_SECTION_GPU | ACCEL_SECTION_NPU;
+/// 三段全采。
+pub const ACCEL_SECTION_ALL: i32 = ACCEL_SECTION_ACCEL | ACCEL_SECTION_DOCKER;
+
 /// 按标记行把合并输出切成 GPU / NPU / Docker 三段。
 ///
 /// 缺段时返回空串，对应的 `parse_*` 会把该段解析为「不可用」，不会误报为可用。
@@ -1547,51 +1557,94 @@ fn split_accel_sections(text: &str) -> (String, String, String) {
 /// 三个脚本各自都是独立的 shell 进程（`sh -s <<'…'` 与 `sh -c '…'`），脚本内部的
 /// `exit` 只会终止它自己，故拼接安全；但三者都会打印 `AVAILABLE` 行，直接混在一起
 /// 会让彼此的解析器互相污染，因此用标记行切成三段后分别解析。
+///
+/// `sections` 是 [`ACCEL_SECTION_GPU`] / [`ACCEL_SECTION_NPU`] / [`ACCEL_SECTION_DOCKER`]
+/// 的位掩码：只有被选中的分段才会拼进脚本、才会回传事件，未选中的分段既不占用
+/// 远端执行时间也不产生任何事件。`sections <= 0` 视为全采，兼容旧的「三合一」语义。
+///
+/// 容器分段是否带 `--size` 仍由 `with_size` 决定（Docker 面板打开时为 1）。
 #[unsafe(no_mangle)]
-pub extern "C" fn quick_accel_query(session_id: *const c_char, with_size: i32) -> i32 {
+pub extern "C" fn quick_accel_query(session_id: *const c_char, with_size: i32, sections: i32) -> i32 {
     let session_id = cstr(session_id);
     if session_id.is_empty() {
         return -1;
     }
+    let want = if sections <= 0 {
+        ACCEL_SECTION_ALL
+    } else {
+        sections
+    };
+    let want_gpu = want & ACCEL_SECTION_GPU != 0;
+    let want_npu = want & ACCEL_SECTION_NPU != 0;
+    let want_docker = want & ACCEL_SECTION_DOCKER != 0;
+    if !want_gpu && !want_npu && !want_docker {
+        // 一个分段都没选：调用方本就不该发这一轮。这里当作「成功的空采集」返回，
+        // 不去开通道，也不产生任何事件（前端不会为它记在途计数）。
+        return 0;
+    }
     let manager = manager();
     let docker_script = docker_overview_script(DOCKER_BIN, with_size != 0);
     crate::runtime::spawn(async move {
-        let script = format!(
-            "echo {}\n{}\necho {}\n{}\necho {}\n{}\n",
-            ACCEL_MARK_GPU,
-            GPU_OVERVIEW_SCRIPT,
-            ACCEL_MARK_NPU,
-            ASCEND_NPU_OVERVIEW_SCRIPT,
-            ACCEL_MARK_DOCKER,
-            docker_script,
-        );
-        match exec_script_stdout(&manager, &session_id, &script, Duration::from_secs(15)).await {
+        let mut script = String::new();
+        if want_gpu {
+            script.push_str(&format!("echo {}\n{}\n", ACCEL_MARK_GPU, GPU_OVERVIEW_SCRIPT));
+        }
+        if want_npu {
+            script.push_str(&format!(
+                "echo {}\n{}\n",
+                ACCEL_MARK_NPU, ASCEND_NPU_OVERVIEW_SCRIPT
+            ));
+        }
+        if want_docker {
+            script.push_str(&format!("echo {}\n{}\n", ACCEL_MARK_DOCKER, docker_script));
+        }
+        // 只采容器时对齐 quick_docker_query 的预算（轻量 8s / 带 --size 15s）；
+        // 含加速卡时一律给足 15s —— nvidia-smi / npu-smi 冷启动或驱动卡住时很慢。
+        let budget = if want_gpu || want_npu || with_size != 0 {
+            Duration::from_secs(15)
+        } else {
+            Duration::from_secs(8)
+        };
+        match exec_script_stdout(&manager, &session_id, &script, budget).await {
             Ok(stdout) => {
                 let (gpu, npu, docker) = split_accel_sections(&stdout);
-                emit_query(
-                    "quick-gpu",
-                    &session_id,
-                    serde_json::to_string(&parse_gpu_overview_output(&gpu))
-                        .map_err(|error| error.to_string()),
-                );
-                emit_query(
-                    "quick-npu",
-                    &session_id,
-                    serde_json::to_string(&parse_npu_overview_output(&npu))
-                        .map_err(|error| error.to_string()),
-                );
-                emit_query(
-                    "quick-docker",
-                    &session_id,
-                    serde_json::to_string(&parse_docker_overview_output(&docker))
-                        .map_err(|error| error.to_string()),
-                );
+                if want_gpu {
+                    emit_query(
+                        "quick-gpu",
+                        &session_id,
+                        serde_json::to_string(&parse_gpu_overview_output(&gpu))
+                            .map_err(|error| error.to_string()),
+                    );
+                }
+                if want_npu {
+                    emit_query(
+                        "quick-npu",
+                        &session_id,
+                        serde_json::to_string(&parse_npu_overview_output(&npu))
+                            .map_err(|error| error.to_string()),
+                    );
+                }
+                if want_docker {
+                    emit_query(
+                        "quick-docker",
+                        &session_id,
+                        serde_json::to_string(&parse_docker_overview_output(&docker))
+                            .map_err(|error| error.to_string()),
+                    );
+                }
             }
-            // 通道本身失败时三者一起失败：前端仍按三个事件收尾，accelPending 计数不变。
+            // 通道本身失败时被选中的分段一起失败：前端按「发起时约定的分段数」收尾，
+            // accelPending 计数与事件数始终对齐。
             Err(error) => {
-                emit_query("quick-gpu", &session_id, Err(error.clone()));
-                emit_query("quick-npu", &session_id, Err(error.clone()));
-                emit_query("quick-docker", &session_id, Err(error));
+                if want_gpu {
+                    emit_query("quick-gpu", &session_id, Err(error.clone()));
+                }
+                if want_npu {
+                    emit_query("quick-npu", &session_id, Err(error.clone()));
+                }
+                if want_docker {
+                    emit_query("quick-docker", &session_id, Err(error));
+                }
             }
         }
     });

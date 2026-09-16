@@ -39,7 +39,8 @@ import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVA
 import { WallpaperGlow, wallpaperPresetOf, migrateWallpaperId } from '../model/Wallpaper';
 import { DialogShell } from '../view/DialogShell';
 import { WelcomeView } from '../view/WelcomeView';
-import { ActivityBar, ACT_SESSION, ACT_FILES, ACT_MONITOR, ACT_AI } from '../view/ActivityBar';
+import { ActivityBar, ACT_SESSION, ACT_FILES, ACT_MONITOR, ACT_DOCKER,
+  ACT_AI } from '../view/ActivityBar';
 import { SessionDialogView } from '../view/SessionDialogView';
 import { KeyManagerDialog, SshTarget } from '../view/KeyManagerDialog';
 import { TextInputDialog } from '../view/TextInputDialog';
@@ -61,6 +62,7 @@ import { TunnelDialog } from '../view/TunnelDialog';
 import { BatchExecDialog, BatchResult, BatchServerItem } from '../view/BatchExecDialog';
 import { DashboardDialog, DashboardCard } from '../view/DashboardDialog';
 import { DockerDialog, DockerTab } from '../view/DockerDialog';
+import { DockerPanel } from '../view/DockerPanel';
 import { HlRuleDialog } from '../view/HlRuleDialog';
 import { SnippetsDialog } from '../view/SnippetsDialog';
 import { RecordingDialog } from '../view/RecordingDialog';
@@ -131,6 +133,18 @@ const EVT_SFTP_HEAD = 21;
 const MONITOR_INFLIGHT_MS = 12000;
 const PROC_INFLIGHT_MS = 12000;
 const ACCEL_INFLIGHT_MS = 20000;
+
+// 加速卡 / 容器合并采集的分段位掩码，取值与 Rust 侧 ACCEL_SECTION_* 一一对应
+// （cpp/rust/quickterm/src/ffi.rs）。传给 quickAccelQuery 后，只有被选中的分段会被
+// 拼进远端脚本并回传事件 —— 用户关掉的监控不只是不画，而是连脚本都不执行。
+const ACCEL_SEC_GPU = 1;
+const ACCEL_SEC_NPU = 2;
+const ACCEL_SEC_DOCKER = 4;
+// 加速卡 = GPU + NPU，对应「加速卡监控」一个开关
+const ACCEL_SEC_ACCEL = ACCEL_SEC_GPU | ACCEL_SEC_NPU;
+// 空采（一段都没采到东西）时允许的嗅探重试次数：首次探测常撞上刚连上时的通道抖动，
+// 一次失败就断定「远端没这块硬件」会让区块永久消失，因此给几次机会再下结论。
+const ACCEL_SNIFF_MAX_TRIES = 3;
 
 
 // 远端资源监控（core::monitoring::stats 的 RemoteStats JSON，quick-monitor 事件负载）
@@ -744,6 +758,18 @@ struct Index {
   @State activityTab: string = ACT_SESSION;
   @State sidebarCollapsed: boolean = false;
   @State monitorCollapsed: boolean = false;
+  // ── 加速卡 / 容器监控开关（设置-侧栏，Preferences 持久化）────────────────
+  // 这两个开关决定「采不采」，而不只是「画不画」：
+  //   · 关掉 → 连探测都不发（未选中的分段不会拼进远端脚本），弱机/普通 VPS 零成本；
+  //   · 打开 → 每轮采集，但真正显示与否还要过一遍首轮的「能力嗅探」（见 pollMonitor）：
+  //     远端没有 GPU/NPU 或没有 docker 时对应区块永久隐藏，避免常驻一块永远空着的版面。
+  // 用户若在开关上手动打开，视为「强制显示」，此时不再依赖嗅探结果。
+  // 默认关闭：这两项采集都要在远端跑较重的脚本（nvidia-smi / npu-smi / docker ps），
+  // 而多数会话根本用不上，「默认开 + 靠嗅探自我关停」仍然会在首轮白跑一遍。
+  // 注意容器例外：容器监控关着只表示「不后台轮询」，左侧栏「容器」页照样能用（按需取数）。
+  @State accelMonitorEnabled: boolean = false;
+  @State containerMonitorEnabled: boolean = false;
+
   @State sftpCollapsed: boolean = false;
   @State rdpPopup: boolean = false;           // RDP 桌面全屏视图（连接成功自动打开）
   @State rdpSideOpen: boolean = false;        // 右侧滑出工具条（可滑动显隐）
@@ -1022,6 +1048,9 @@ struct Index {
       // 左侧功能栏停留页（默认「会话」）
       this.activityTab = this.uiPrefStore.getSync('activityTab', ACT_SESSION) as string;
       this.monitorCollapsed = this.uiPrefStore.getSync('monitorCollapsed', false) as boolean;
+      // 加速卡 / 容器监控开关（默认关：要用的用户在设置里自行打开，打开后首轮自动探测）
+      this.accelMonitorEnabled = this.uiPrefStore.getSync('accelMonitor', false) as boolean;
+      this.containerMonitorEnabled = this.uiPrefStore.getSync('containerMonitor', false) as boolean;
       this.sftpCollapsed = this.uiPrefStore.getSync('sftpCollapsed', false) as boolean;
       this.customWallpaperPath = this.uiPrefStore.getSync('customWallpaperPath', '') as string;
       // 壁纸恢复完成后再刷新蒙层/弹窗派生色（否则启动时蒙层为不透明根色，壁纸被盖住）
@@ -1065,6 +1094,8 @@ struct Index {
       this.uiPrefStore.putSync('sidebarCollapsed', this.sidebarCollapsed);
       this.uiPrefStore.putSync('activityTab', this.activityTab);
       this.uiPrefStore.putSync('monitorCollapsed', this.monitorCollapsed);
+      this.uiPrefStore.putSync('accelMonitor', this.accelMonitorEnabled);
+      this.uiPrefStore.putSync('containerMonitor', this.containerMonitorEnabled);
       this.uiPrefStore.putSync('sftpCollapsed', this.sftpCollapsed);
       this.uiPrefStore.putSync('customWallpaperPath', this.customWallpaperPath);
       this.syncWallpaperTint();
@@ -1239,8 +1270,9 @@ struct Index {
       if (t.kind !== 'terminal' || !t.connected || t.sessionId === '') {
         return;
       }
-      // 监控栏折叠时不采集（省流量）；系统信息 / Docker 弹窗打开时也需数据，故放行
-      if (this.monitorCollapsed && !this.showSysInfo && !this.showDocker) {
+      // 监控栏折叠时不采集（省流量）；系统信息 / Docker 弹窗 / 左侧容器页打开时也需数据，故放行
+      if (this.monitorCollapsed && !this.showSysInfo && !this.showDocker
+        && this.activityTab !== ACT_DOCKER) {
         return;
       }
       const now = Date.now();
@@ -1271,20 +1303,154 @@ struct Index {
         return;
       }
       // 加速卡/容器：采集脚本较重（nvidia-smi / npu-smi / docker ps -a），
-      // 折叠期间只在 Docker 弹窗打开时才继续轮询。
-      // 三者已由后端合并为一条通道（一次 exec），故这里只发一条请求；
-      // 三个事件仍会分别回传，accelPending 计数不变。
+      // 折叠期间只在容器相关界面（Docker 弹窗 / 左侧容器页）打开时才继续轮询。
+      // 两段已由后端合并为一条通道（一次 exec），故这里只发一条请求，
+      // 并用 sections 位掩码告诉后端要采哪几段；回传事件数 = 掩码置位数。
+      // 兜底：超过在途上限仍未收齐分段（响应丢失 / 重连换了 sessionId）时把计数清零，
+      // 否则 accelPending 会永远 >0，后续的嗅探收尾判断再也等不到「归零」那一刻。
+      if (t.accelPending > 0 && now - t.lastAccelQuery >= ACCEL_INFLIGHT_MS) {
+        t.accelPending = 0;
+      }
+      const sections = this.accelSections(t);
       const accelBusy = t.accelPending > 0 && now - t.lastAccelQuery < ACCEL_INFLIGHT_MS;
-      if ((!this.monitorCollapsed || this.showDocker) && !accelBusy
-        && now - t.lastAccelQuery >= 10000) {
+      if (sections !== 0
+        && (!this.monitorCollapsed || this.showDocker || this.activityTab === ACT_DOCKER)
+        && !accelBusy && now - t.lastAccelQuery >= 10000) {
         t.lastAccelQuery = now;
-        t.accelPending = 3;
-        hilog.info(DOMAIN, 'probe', 'ISSUE accel sid=%{public}s', t.sessionId);
-        // 容器：只有 Docker 面板会显示尺寸，监控栏仅用「运行/总数」与版本号，
-        // 故面板未打开时走不带 --size 的轻量采集（--size 要逐容器统计可写层，最慢）。
-        testNapi.quickAccelQuery(t.sessionId, this.showDocker);
+        t.accelPending = this.accelSectionCount(sections);
+        hilog.info(DOMAIN, 'probe', 'ISSUE accel sid=%{public}s sec=%{public}d sniff=%{public}d',
+          t.sessionId, sections, t.accelSniffDone ? 0 : 1);
+        // 容器：只有容器界面会显示尺寸，监控栏仅用「运行/总数」与版本号，
+        // 故界面未打开时走不带 --size 的轻量采集（--size 要逐容器统计可写层，最慢）。
+        const withSize = this.showDocker || this.activityTab === ACT_DOCKER;
+        testNapi.quickAccelQuery(t.sessionId, withSize, sections);
+        // 本 tick 已发过探测，不再往下走（保持「一个 tick 最多一条探测」的约定）
+        return;
+      }
+      // 左栏容器页：容器监控关着时这一页不会自动刷新，补一次按需探测兜底
+      // （启动后就停在这一页、或上一次响应丢了）。30s 节流 —— 它只是兜底，
+      // 不是把 tick 变成隐形轮询；要自动刷新请打开「容器监控」开关。
+      // 本 tick 已发过一条探测就不再往下走，保持「一个 tick 最多一条探测」的约定。
+      if (this.activityTab === ACT_DOCKER && !this.containerMonitorEnabled
+        && t.docker === null) {
+        this.probeDockerOnce(30000);
+        return;
+      }
+      // 左栏容器页停在资源类页签（镜像/卷/网络/Compose）时补一次按需拉取：
+      // 这几页不随监控刷新，若上次退出正停在「镜像」，再进来会一直停在「采集中...」
+      if (this.activityTab === ACT_DOCKER && this.dockerTab !== DockerTab.CONTAINERS
+        && t.docker !== null && t.docker.available && t.dockerRes === null
+        && !t.dockerResQuerying) {
+        this.requestDockerResources();
       }
     }, 1000);
+  }
+
+  // ── 加速卡 / 容器：采集范围与显隐 ────────────────────────────────────────
+  // 这一组判定同时管两件事：发不发探测、画不画区块。二者必须一致 ——
+  // 若只在渲染层隐藏，探测仍在每 10s 白跑一轮，正是「感觉没用却还在耗流量」的根源。
+
+  // 本轮该采的分段位掩码；0 表示一段都不该采（调用方整轮跳过，通道都不会开）。
+  private accelSections(tab: TermTab): number {
+    // 还没完成嗅探时，只要对应开关是开的就先采一轮把结果拿到 —— 否则无从判断该不该显示。
+    // 嗅探只做一次（见 finalizeAccelSniff），之后「采不采」由开关 + 嗅探结论共同决定。
+    const sniffing = !tab.accelSniffDone;
+    const wantAccel = sniffing
+      ? this.accelMonitorEnabled
+      : (this.accelMonitorEnabled && tab.accelDetected);
+    const wantDocker = sniffing
+      ? this.containerMonitorEnabled
+      : (this.containerMonitorEnabled && tab.dockerDetected);
+    let sections = 0;
+    if (wantAccel) {
+      sections = sections | ACCEL_SEC_ACCEL;
+    }
+    if (wantDocker) {
+      sections = sections | ACCEL_SEC_DOCKER;
+    }
+    return sections;
+  }
+
+  // 掩码里置了几位 = 这一轮会有几个事件回传，据此记在途计数。
+  private accelSectionCount(sections: number): number {
+    let count = 0;
+    if ((sections & ACCEL_SEC_GPU) !== 0) {
+      count = count + 1;
+    }
+    if ((sections & ACCEL_SEC_NPU) !== 0) {
+      count = count + 1;
+    }
+    if ((sections & ACCEL_SEC_DOCKER) !== 0) {
+      count = count + 1;
+    }
+    return count;
+  }
+
+  // 首轮采集收齐后给这次「能力嗅探」下结论：远端到底有没有加速卡 / docker。
+  // 采到任意一样就立刻认定；一次空采则再给两轮机会（首轮常撞上刚连上时的通道抖动），
+  // 仍为空才认定没有 —— 之后这一段不再参与采集，普通 VPS 上等于彻底静默。
+  private finalizeAccelSniff(tab: TermTab): void {
+    const accel = (tab.gpu !== null && tab.gpu.available && tab.gpu.gpus.length > 0)
+      || (tab.npu !== null && tab.npu.available && tab.npu.npus.length > 0);
+    const docker = tab.docker !== null && tab.docker.available;
+    tab.accelDetected = accel;
+    tab.dockerDetected = docker;
+    if (accel || docker || tab.accelSniffTries >= ACCEL_SNIFF_MAX_TRIES - 1) {
+      tab.accelSniffDone = true;
+      return;
+    }
+    tab.accelSniffTries = tab.accelSniffTries + 1;
+  }
+
+  // 加速卡区块（GPU/NPU 卡片）是否显示：开关打开且（已确认有硬件或还在嗅探中）。
+  // 嗅探期间保持可见，避免首轮数据到达前后区块闪一下再消失。
+  private accelCardsVisible(): boolean {
+    const tab = this.activeTab;
+    return this.accelMonitorEnabled && (tab.accelDetected || !tab.accelSniffDone);
+  }
+
+  // 容器区块是否显示。注意它只影响「监控栏那行摘要」：
+  // 左侧功能栏的容器页是一级入口，无论远端有没有 docker 都在（没有则显示引导页）。
+  private dockerSectionVisible(): boolean {
+    const tab = this.activeTab;
+    return this.containerMonitorEnabled && (tab.dockerDetected || !tab.accelSniffDone);
+  }
+
+  // 设置里的两个开关：关掉即停止采集。重新打开时把嗅探状态清零重新探测一次 ——
+  // 远端刚装好驱动 / docker 时，用户不必重连会话就能等到区块出现，
+  // 「关掉再打开」也就是这个功能的「重新探测」入口。
+  private setAccelMonitor(on: boolean): void {
+    this.accelMonitorEnabled = on;
+    if (on) {
+      this.rearmAccelSniff(true);
+    }
+    this.saveTermPrefs();
+  }
+
+  private setContainerMonitor(on: boolean): void {
+    this.containerMonitorEnabled = on;
+    if (on) {
+      this.rearmAccelSniff(false);
+    }
+    this.saveTermPrefs();
+  }
+
+  private rearmAccelSniff(resetAccel: boolean): void {
+    this.tabs.forEach((t: TermTab): void => {
+      t.accelSniffDone = false;
+      t.accelSniffTries = 0;
+      if (resetAccel) {
+        t.accelDetected = false;
+      } else {
+        t.dockerDetected = false;
+      }
+    });
+    // 立刻催一轮，不必等下一个 10s 窗口。仅在上一轮确实已经收齐时才清零时间戳，
+    // 否则会把「在途保护」一并抹掉 —— 弱机上正慢慢跑的探测会被叠发打断。
+    const tab = this.activeTab;
+    if (tab.sessionId !== '' && tab.accelPending === 0 && Date.now() - tab.lastAccelQuery > 2000) {
+      tab.lastAccelQuery = 0;
+    }
   }
 
   isTerminalActive(): boolean {
@@ -3717,14 +3883,19 @@ struct Index {
       if (!tab) {
         return;
       }
-      // 三条探测各自回传（成功或失败）都要递减在途计数，全部到齐才放行下一轮
+      // 各分段回传（成功或失败）都要递减在途计数，全部到齐才放行下一轮
       if (tab.accelPending > 0) {
         tab.accelPending = tab.accelPending - 1;
       }
-      if (p['ok'] !== true) {
-        return;
+      if (p['ok'] === true) {
+        assign(tab, p['data'] as string);
       }
-      assign(tab, p['data'] as string);
+      // 本轮就是这次连接的首轮探测：本段收齐即给它下结论（决定这两个区块此后显不显示）。
+      // 判断条件里的 accelSniffDone 为 false 恰好等价于「当前这一轮是嗅探轮」——
+      // 因为非嗅探轮的前提就是这个标志已经为 true。
+      if (!tab.accelSniffDone && tab.accelPending === 0) {
+        this.finalizeAccelSniff(tab);
+      }
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'quick accel parse err');
     }
@@ -3774,18 +3945,62 @@ struct Index {
     }
   }
 
-  // 打开 Docker 弹窗：立即拉一次容器列表，镜像/卷/网络/Compose 由弹窗按页请求
-  private openDocker(): void {
+  // 打开 Docker 弹窗：立即拉一次容器列表，镜像/卷/网络/Compose 由弹窗按页请求。
+  // keepTab 为 true 时保留当前页签与已展开的详情 —— 左侧容器页的「完整容器管理」
+  // 走这条路：用户正看着「卷」时点进去，不该被弹回「容器」。
+  private openDocker(keepTab: boolean = false): void {
     const tab = this.activeTab;
     if (tab.sessionId === '') {
       this.getUIContext().getPromptAction().showToast({ message: '当前会话未连接' });
       return;
     }
+    if (!keepTab) {
+      this.dockerTab = DockerTab.CONTAINERS;
+      tab.dockerInspect = null;
+      tab.dockerInspectId = '';
+    }
+    this.showDocker = true;
+    // 面板需要显示容器尺寸，此处取完整数据（面板打开期间轮询也走完整模式）
+    testNapi.quickDockerQuery(tab.sessionId, true);
+  }
+
+  // 从左栏容器页点某个容器：打开完整管理弹窗并直接展开该容器详情
+  private openDockerInspect(containerId: string): void {
+    const tab = this.activeTab;
+    if (tab.sessionId === '' || containerId === '') {
+      return;
+    }
     this.dockerTab = DockerTab.CONTAINERS;
     this.showDocker = true;
-    tab.dockerInspect = null;
-    tab.dockerInspectId = '';
-    // 面板需要显示容器尺寸，此处取完整数据（面板打开期间轮询也走完整模式）
+    this.requestDockerInspect(containerId);
+  }
+
+  // 左栏容器页的「重新检测」：远端可能刚装好 docker，或用户刚被加进 docker 组。
+  // 监控开着时清零嗅探状态，让轮询重新判定并恢复周期采集；关着时只补一轮一次性探测 ——
+  // 这个动作的语义是「重新取一次数」，不该顺手把用户的开关拨开。
+  private redetectContainer(): void {
+    if (this.containerMonitorEnabled) {
+      this.rearmAccelSniff(false);
+    } else {
+      this.probeDockerOnce();
+    }
+  }
+
+  // 按需探测容器列表：容器监控关着时，左栏「容器」页就靠它取数 ——
+  // 开关只决定「要不要后台每 10s 轮询」，与「这一页能不能用」无关。
+  // minGapMs 是节流窗口：页面入口用默认值，挡掉「刚切进这一页」与「紧接着手点刷新」
+  // 在同一瞬间各发一轮；定时器那条兜底路径放宽到 30s，避免响应一直不来时反复空发。
+  private probeDockerOnce(minGapMs: number = 1500): void {
+    const tab = this.activeTab;
+    if (tab.sessionId === '' || !tab.connected) {
+      return;
+    }
+    const now = Date.now();
+    if (now - tab.lastDockerProbe < minGapMs) {
+      return;
+    }
+    tab.lastDockerProbe = now;
+    // 左栏容器页要显示可写层尺寸，固定走完整采集（--size）
     testNapi.quickDockerQuery(tab.sessionId, true);
   }
 
@@ -11023,6 +11238,8 @@ struct Index {
         Column() {
           MonitorPanel({
             tab: this.activeTab,
+            showAccel: this.accelCardsVisible(),
+            showDocker: this.dockerSectionVisible(),
             // 右栏看板上点进程行 → 弹操作菜单（终止 / 降优先级 / 查端口）。
             // 这里原先漏传回调，所以点了没反应（弹窗那条路径有，右栏这条没有）。
             onProcTap: (p: ProcRow): void => {
@@ -11070,6 +11287,11 @@ struct Index {
     } else {
       this.activityTab = key;
       this.sidebarCollapsed = false;
+    }
+    // 进入容器页时按需取一次数：容器监控默认关闭、不轮询，这一页不能因此空着。
+    // 折叠态下点它只是收起侧栏（上面刚把 sidebarCollapsed 置 true），不需要取数。
+    if (key === ACT_DOCKER && !this.sidebarCollapsed && !this.containerMonitorEnabled) {
+      this.probeDockerOnce();
     }
     // 与三栏折叠状态同一条持久化路径（重启后回到上次停留的功能页）
     this.saveTermPrefs();
@@ -12259,6 +12481,8 @@ struct Index {
               // 与右栏同一份进程/资源数据：左栏占用大屏空白，右栏保持原样
               MonitorPanel({
                 tab: this.activeTab,
+                showAccel: this.accelCardsVisible(),
+                showDocker: this.dockerSectionVisible(),
                 onProcTap: (p: ProcRow): void => {
                   this.procActionRow = p;
                   this.showProcAction = true;
@@ -12274,6 +12498,33 @@ struct Index {
                 },
                 onDocker: (): void => {
                   this.openDocker();
+                },
+              })
+            } else if (this.activityTab === ACT_DOCKER) {
+              // 容器一级入口：无论远端有没有 docker 都在（没有则显示引导页），
+              // 不再像原先那样挂在监控栏的显隐判定里、没装 docker 就连入口都没有
+              DockerPanel({
+                tab: this.activeTab,
+                monitorEnabled: this.containerMonitorEnabled,
+                pageIndex: $dockerTab,
+                onEnable: (): void => {
+                  this.setContainerMonitor(true);
+                },
+                onRedetect: (): void => {
+                  this.redetectContainer();
+                },
+                onRefresh: (): void => {
+                  // 手点刷新同样走按需取数：关掉容器监控时这是这一页唯一的刷新途径
+                  this.probeDockerOnce();
+                },
+                onLoadResources: (): void => {
+                  this.requestDockerResources();
+                },
+                onOpenFull: (): void => {
+                  this.openDocker(true);
+                },
+                onInspect: (containerId: string): void => {
+                  this.openDockerInspect(containerId);
                 },
               })
             } else if (this.activityTab === ACT_AI) {
@@ -12635,6 +12886,8 @@ struct Index {
         MonitorDialog({
           tab: this.activeTab,
           dialogOpacity: this.dialogOpacity,
+          showAccel: this.accelCardsVisible(),
+          showDocker: this.dockerSectionVisible(),
           onProcTap: (p: ProcRow): void => {
             this.procActionRow = p;
             this.showProcAction = true;
@@ -12670,7 +12923,12 @@ struct Index {
         DockerDialog({
           tab: this.activeTab,
           dialogOpacity: $dialogOpacity,
-          pageIndex: $dockerTab,
+          // 页签状态由弹窗自己持有（写自己的 @Link 不会刷新自己，见 DockerDialog 注释）；
+          // 这里只负责「打开时定位」和「切换后回写」，两侧始终停在同一页
+          initialTab: this.dockerTab,
+          onTabChange: (i: number): void => {
+            this.dockerTab = i;
+          },
           onClose: (): void => {
             this.showDocker = false;
             this.activeTab.dockerInspectId = '';
@@ -12769,6 +13027,14 @@ struct Index {
           wallpaperOpacity: $wallpaperOpacity,
           termThemeKey: $termThemeKey,
           monitorCollapsed: $monitorCollapsed,
+          accelMonitorEnabled: $accelMonitorEnabled,
+          containerMonitorEnabled: $containerMonitorEnabled,
+          onSetAccelMonitor: (on: boolean): void => {
+            this.setAccelMonitor(on);
+          },
+          onSetContainerMonitor: (on: boolean): void => {
+            this.setContainerMonitor(on);
+          },
           sftpCollapsed: $sftpCollapsed,
           sidebarCollapsed: $sidebarCollapsed,
           highlightRules: $highlightRules,

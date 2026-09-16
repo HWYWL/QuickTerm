@@ -49,6 +49,14 @@ export struct UIPrefsDialog {
   @Link wallpaperOpacity: number;
   @Link termThemeKey: string;
   @Link monitorCollapsed: boolean;
+  // ── 监控采集开关（设置 → 侧栏分类）──────────────────────────────────
+  // 这两个开关决定「采不采」而非「画不画」：关掉后对应探测整轮都不发，
+  // 打开的服务器首轮会做一次能力嗅探，远端没有对应硬件时区块不显示（见 Index.accelSections）。
+  @Link accelMonitorEnabled: boolean;
+  @Link containerMonitorEnabled: boolean;
+  // 回写开关由父组件负责（要一并清零嗅探状态以触发重新探测），故走回调而非直接改 @Link
+  onSetAccelMonitor: (on: boolean) => void = (on: boolean): void => {};
+  onSetContainerMonitor: (on: boolean) => void = (on: boolean): void => {};
   @Link sftpCollapsed: boolean;
   @Link sidebarCollapsed: boolean;
   @Link highlightRules: HighlightRule[];
@@ -1498,6 +1506,59 @@ export struct UIPrefsDialog {
                     .onChange((isOn: boolean): void => {
                       this.sftpCollapsed = !isOn;
                       this.onSaveTermPrefs();
+                    })
+                  }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+
+                // 采集开关：关掉即停止探测（不是只隐藏渲染），这是「没用的功能还在耗流量」的解药
+                Column() {
+                  Text('监控采集')
+                    .fontSize(FONT_S)
+                    .fontColor(COL_FG)
+                  Text('关闭后整轮都不再探测。开启时首轮自动探测一次，远端没有对应硬件的服务器不显示该区块。')
+                    .fontSize(FONT_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                  }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                Row() {
+                  Column() {
+                    Text('加速卡监控')
+                      .fontSize(FONT_XS)
+                      .fontColor(T_TEXT_SECONDARY)
+                    Text('GPU / NPU 利用率、显存与温度。重新打开开关可重新探测。')
+                      .fontSize(FONT_XS)
+                      .fontColor(COL_FG_DIM)
+                      .margin({ top: 2 })
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+                  Toggle({ type: ToggleType.Switch, isOn: this.accelMonitorEnabled })
+                    .selectedColor(COL_ACCENT)
+                    .onChange((isOn: boolean): void => {
+                      this.onSetAccelMonitor(isOn);
+                    })
+                  }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+                Row() {
+                  Column() {
+                    Text('容器监控')
+                      .fontSize(FONT_XS)
+                      .fontColor(T_TEXT_SECONDARY)
+                    Text('容器运行状态与版本，随监控自动刷新。关闭后不自动刷新，左侧「容器」页仍按需取数照常使用。')
+                      .fontSize(FONT_XS)
+                      .fontColor(COL_FG_DIM)
+                      .margin({ top: 2 })
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+                  Toggle({ type: ToggleType.Switch, isOn: this.containerMonitorEnabled })
+                    .selectedColor(COL_ACCENT)
+                    .onChange((isOn: boolean): void => {
+                      this.onSetContainerMonitor(isOn);
                     })
                   }
                 .width('100%')

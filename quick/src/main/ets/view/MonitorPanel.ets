@@ -252,6 +252,10 @@ struct TrendRow {
 export struct MonitorPanel {
   @ObjectLink tab: TermTab;
   @StorageProp('wallpaperTint') wallpaperTint: string = T_BG_ROOT;
+  // 加速卡 / 容器两个区块的显示开关（设置项 + 首轮能力嗅探的结果，由父组件算好传入）。
+  // 关掉时不只是不画，父组件连探测都不发 —— 没显卡的机器不再每 10s 空跑一轮 GPU 脚本。
+  @Prop showAccel: boolean = true;
+  @Prop showDocker: boolean = true;
   onCollapse: () => void = () => {};
   onSysInfo: () => void = () => {};
   onAbout: () => void = () => {};
@@ -279,15 +283,29 @@ export struct MonitorPanel {
     return this.tab.docker !== null && this.tab.docker.available;
   }
 
+  // 加速卡区块可见性：由父组件传入的开关（用户设置 + 能力嗅探结果）决定，
+  // 不再是「采到什么就画什么」——关掉的项连采集都不发，也就没有数据可画。
   private accelVisible(): boolean {
-    return this.gpus().length > 0 || this.npus().length > 0 || this.dockerReady();
+    const cards = this.showAccel && (this.gpus().length > 0 || this.npus().length > 0);
+    // 容器行是「进容器管理」的快捷入口：只要容器监控开着就常驻，
+    // 远端没装 docker 时也留一个通往引导页的入口，而不是整行消失。
+    return cards || this.showDocker;
+  }
+
+  // 铺开的加速卡：开关关掉时返回空数组，配合 ForEach / 计数行一起收起
+  private visibleGpus(): GpuRow[] {
+    return this.showAccel ? this.gpus().slice(0, ACCEL_CARD_LIMIT) : [];
+  }
+
+  private visibleNpus(): NpuRow[] {
+    return this.showAccel ? this.npus().slice(0, ACCEL_CARD_LIMIT) : [];
   }
 
   // ARM 平台且远端没装 inxi：核显型号/显存只能靠设备树凑，提示装上 inxi 补齐。
   // 其余情况（x86、已装 inxi、没识别到核显）不需要这行提示。
   private gpuInxiHint(): string {
     const gpu = this.tab.gpu;
-    if (gpu === null || gpu.inxi_available || this.gpus().length === 0) {
+    if (!this.showAccel || gpu === null || gpu.inxi_available || this.gpus().length === 0) {
       return '';
     }
     return isArmArch(gpu.arch) ? 'ARM 平台：安装 inxi 可补齐核显数据' : '';
@@ -516,14 +534,14 @@ export struct MonitorPanel {
 
         Scroll() {
           Column() {
-            ForEach(this.gpus().slice(0, ACCEL_CARD_LIMIT), (g: GpuRow) => {
+            ForEach(this.visibleGpus(), (g: GpuRow) => {
               // 核显标成「核显」并与 NPU/独显区分；内存栏显示为共享内存
               this.AccelCard(g.integrated ? '核显' + g.index : 'GPU' + g.index, g.name,
                 g.utilization_gpu_percent, g.memory_used_mb, g.memory_total_mb, g.temperature_c,
                 g.integrated)
             }, (g: GpuRow): string => 'g' + g.uuid + '_' + g.utilization_gpu_percent + '_'
               + g.memory_used_mb + '_' + g.temperature_c)
-            if (this.gpus().length > ACCEL_CARD_LIMIT) {
+            if (this.showAccel && this.gpus().length > ACCEL_CARD_LIMIT) {
               this.AccelMore('GPU', this.gpus().length)
             }
             if (this.gpuInxiHint() !== '') {
@@ -535,15 +553,15 @@ export struct MonitorPanel {
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .padding({ left: SP_S, top: 2, bottom: 2 })
             }
-            ForEach(this.npus().slice(0, ACCEL_CARD_LIMIT), (n: NpuRow) => {
+            ForEach(this.visibleNpus(), (n: NpuRow) => {
               this.AccelCard('NPU' + n.index, n.name, n.utilization_aicore_percent,
                 n.memory_used_mb, n.memory_total_mb, n.temperature_c, false)
             }, (n: NpuRow): string => 'n' + n.device_key + '_' + n.utilization_aicore_percent + '_'
               + n.memory_used_mb + '_' + n.temperature_c)
-            if (this.npus().length > ACCEL_CARD_LIMIT) {
+            if (this.showAccel && this.npus().length > ACCEL_CARD_LIMIT) {
               this.AccelMore('NPU', this.npus().length)
             }
-            if (this.dockerReady()) {
+            if (this.showDocker) {
               this.DockerLine()
             }
           }
@@ -777,16 +795,19 @@ export struct MonitorPanel {
       .padding({ left: SP_S })
   }
 
-  // 容器摘要行：运行/总数 + docker 版本，点击进入容器管理
+  // 容器摘要行：运行/总数 + docker 版本。容器管理已在左侧功能栏单列成一级入口
+  // （见 DockerPanel），这里只留一条直达「完整容器管理」弹窗的快捷方式。
   @Builder
   DockerLine() {
     Row() {
       Text('Docker')
         .fontSize(FONT_XS)
         .fontColor(T_ACCENT)
-      Text(this.dockerTail() + ' 容器')
+      // 已采集到运行时显示「运行/总数 容器」，否则点名「未检测到」——
+      // 用户手动打开容器监控却看不到数据时，至少知道是远端没有 docker 而不是面板坏了
+      Text(this.dockerReady() ? this.dockerTail() + ' 容器' : '未检测到运行时')
         .fontSize(FONT_XS)
-        .fontColor(T_TEXT_PRIMARY)
+        .fontColor(this.dockerReady() ? T_TEXT_PRIMARY : T_TEXT_MUTED)
         .margin({ left: SP_XS })
       Text(this.dockerVersion())
         .fontSize(FONT_XS)

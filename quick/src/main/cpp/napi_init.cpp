@@ -102,7 +102,7 @@ extern "C" {
     int32_t quick_gpu_query(const char* session_id);
     int32_t quick_npu_query(const char* session_id);
     int32_t quick_docker_query(const char* session_id, int32_t with_size);
-    int32_t quick_accel_query(const char* session_id, int32_t with_size);
+    int32_t quick_accel_query(const char* session_id, int32_t with_size, int32_t sections);
     int32_t quick_docker_resources_query(const char* session_id);
     int32_t quick_docker_inspect_query(const char* session_id, const char* container_id);
 }
@@ -723,17 +723,23 @@ static napi_value QuickDockerQuery(napi_env env, napi_callback_info info) {
     return QuickMakeInt(env, quick_docker_query(sid.c_str(), with_size ? 1 : 0));
 }
 
-// ArkTS: quickAccelQuery(sessionId, withSize): number —— 触发一轮 GPU+NPU+容器合并采集
+// ArkTS: quickAccelQuery(sessionId, withSize, sections): number —— 触发一轮加速卡/容器合并采集
 // 三者共用一条 SSH 通道：dropbear ≤2024.85 在通道开/关交替频繁时断言失败并 abort，
 // 合并后由三次通道开关降为一次，可避免服务端进程崩溃导致断连
+// sections 是分段位掩码（1=GPU 2=NPU 4=容器，见 types/libquick/Index.d.ts）：
+// 只拼装、只回传被选中的分段，用户关掉的监控连脚本都不进；传 0 走全采（兼容旧调用）
 static napi_value QuickAccelQuery(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2] = {nullptr, nullptr};
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     std::string sid = QuickGetStr(env, args[0]);
     bool with_size = false;
     napi_get_value_bool(env, args[1], &with_size);
-    return QuickMakeInt(env, quick_accel_query(sid.c_str(), with_size ? 1 : 0));
+    int32_t sections = 0;
+    if (argc >= 3 && args[2] != nullptr) {
+        napi_get_value_int32(env, args[2], &sections);
+    }
+    return QuickMakeInt(env, quick_accel_query(sid.c_str(), with_size ? 1 : 0, sections));
 }
 
 // ArkTS: quickDockerResourcesQuery(sessionId): number —— 镜像/卷/网络/Compose 采集

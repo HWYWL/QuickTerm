@@ -325,11 +325,22 @@ export class TermTab {
   npu: NpuOverview | null = null;
   docker: DockerOverview | null = null;
   lastAccelQuery: number = 0;
-  // 在途计数：三条加速卡/容器探测全部回传后才归零，避免慢查询在远端叠加
+  // 在途计数：本轮发出的加速卡/容器分段事件全部回传后才归零，避免慢查询在远端叠加
   accelPending: number = 0;
+  // ── 能力嗅探（每个会话首轮做一次）──────────────────────────────────────
+  // 目的：让「加速卡 / 容器」只在真有对应硬件时才占版面。没硬件的机器嗅探一轮后
+  // 把对应项永久关掉，此后不再发那一段探测，普通 VPS 上等于零成本。
+  // 用户在设置里关掉开关时也走同一套判定（见 Index.pollMonitor）。
+  accelSniffDone: boolean = false;  // 本轮连接是否已完成嗅探
+  accelDetected: boolean = false;   // 嗅探结果：远端有 GPU 或 NPU
+  dockerDetected: boolean = false;  // 嗅探结果：远端装了 docker（含无权限但存在的情况）
+  accelSniffTries: number = 0;      // 空采重试次数（达到上限即认定「远端没有」，停止再采）
   // 镜像/卷/网络/Compose：仅在 Docker 面板切页时按需拉取，不参与轮询
   dockerRes: DockerResources | null = null;
   dockerResQuerying: boolean = false;
+  // 按需探测容器列表的时间戳。容器监控关着时左栏容器页靠一次性探测取数，
+  // 用它做节流：连点刷新 / 反复切进这一页不该把多次采集叠到远端（弱机上会堆通道）
+  lastDockerProbe: number = 0;
   // 容器详情（点击容器后拉取，containerId 用于丢弃过期响应）
   dockerInspect: DockerContainerDetails | null = null;
   dockerInspectId: string = '';

@@ -106,9 +106,13 @@ export const quickExecCommand: (sessionId: string, command: string) => number;
 // withSize=false 走轻量采集（不带 --size，供监控栏轮询）；true 取完整数据（Docker 面板）
 export const quickDockerQuery: (sessionId: string, withSize: boolean) => number;
 // GPU / NPU / 容器合并为一条 SSH 通道采集（结果仍分 quick-gpu / quick-npu / quick-docker
-// 三个事件回传）。dropbear ≤2024.85 在通道开/关交替频繁时会断言失败并 abort，
+// 事件回传）。dropbear ≤2024.85 在通道开/关交替频繁时会断言失败并 abort，
 // 合并后由三次通道开关降为一次。
-export const quickAccelQuery: (sessionId: string, withSize: boolean) => number;
+// sections 是分段位掩码，调用方按「用户打开了哪些监控」传入：
+//   1 = GPU，2 = NPU，4 = 容器（可位或取并集）；传 0 表示三段全采。
+// 只有被选中的分段会被拼进脚本执行并回传事件，未选中的分段既不耗远端时间也不产生事件，
+// 因此发起方按 sections 的置位数记在途计数。加速卡 = 1|2 = 3。
+export const quickAccelQuery: (sessionId: string, withSize: boolean, sections: number) => number;
 export const quickDockerResourcesQuery: (sessionId: string) => number;
 export const quickDockerInspectQuery: (sessionId: string, containerId: string) => number;
 
