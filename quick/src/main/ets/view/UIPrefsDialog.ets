@@ -89,6 +89,9 @@ export struct UIPrefsDialog {
   @State uiPrefSel: number = 0;
   @State cursorPickerOpen: boolean = false;
   @StorageProp('dialogPanel') dialogPanel: string = COL_PANEL;
+  // 打开时定位到的分类（-1 = 默认「字体」）。侧栏 AI 面板的「设置」入口传 9（AI 助手），
+  // 省去用户在分类列表里翻找；从别处打开时不传，走默认分类。
+  @Prop initialPrefSel: number = -1;
 
   private presetColors: string[] = [
     '#9E9E9E', '#FFFFFF', '#F44336', '#FF9800', '#FFEB3B', '#4CAF50',
@@ -112,6 +115,12 @@ export struct UIPrefsDialog {
     { icon: $r('sys.symbol.arrow_down'), label: '下载' },
     { icon: $r('sys.symbol.info_circle'), label: '关于' },
   ];
+
+  aboutToAppear(): void {
+    if (this.initialPrefSel >= 0 && this.initialPrefSel < this.uiPrefItems.length) {
+      this.uiPrefSel = this.initialPrefSel;
+    }
+  }
 
   // 录制轮转策略的分段选择按钮（设置 → 录制）
   @Builder

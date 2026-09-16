@@ -38,6 +38,7 @@ import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVA
   DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_SCROLL, SP_S, SP_XS, SP_M, SP_XL, SP_L } from '../model/Theme';
 import { DialogShell } from '../view/DialogShell';
 import { WelcomeView } from '../view/WelcomeView';
+import { ActivityBar, ACT_SESSION, ACT_FILES, ACT_MONITOR, ACT_AI } from '../view/ActivityBar';
 import { SessionDialogView } from '../view/SessionDialogView';
 import { KeyManagerDialog, SshTarget } from '../view/KeyManagerDialog';
 import { TextInputDialog } from '../view/TextInputDialog';
@@ -65,6 +66,7 @@ import { RecordingDialog } from '../view/RecordingDialog';
 import { RecStartReq, RecRotationReq, RecContextReq, REC_ROT_SIZE, REC_MODE_RAW,
   REC_MODE_TRANSCRIPT } from '../model/RecConfig';
 import { AiResultDialog } from '../view/AiResultDialog';
+import { AiChatPanel } from '../view/AiChatPanel';
 import { AiStore } from '../model/ai/AiStore';
 import { AiCustomAction, AiHistoryEntry, AiSettings, AiTurn, AI_MAX_CTX_TURNS,
   enabledAiActions, findAiAction } from '../model/ai/AiTypes';
@@ -691,12 +693,18 @@ struct Index {
   @State showUIPrefs: boolean = false;
   // SSH 密钥管理弹窗（顶部工具栏钥匙按钮入口）
   @State showKeys: boolean = false;
-  @State uiPrefSel: number = 0;
+  // 设置弹窗打开时定位到的分类（-1 = 默认「字体」；侧栏 AI 面板的「设置」置为 9 = AI 助手）
+  @State uiPrefSel: number = -1;
   // AI 助手（终端选中内容 → 大模型）
   private aiSettings: AiSettings = new AiSettings();
   @State aiMenuActions: AiCustomAction[] = [];
   @State showAiResult: boolean = false;
   @State aiBusy: boolean = false;
+  // AI 配置是否可用。必须用 @State 而不是每次 build 里现算 aiChatReady()：
+  // aiSettings 是普通字段（不可观测），用户在设置里补完 API Key 后如果只有它变化，
+  // 界面不会重绘，侧栏「AI 对话」就会一直挂着「去设置里配置」的提示。
+  @State aiReady: boolean = false;
+  @State aiHint: string = 'AI 助手尚未配置';
   @State aiActionName: string = '';
   @State aiQuestion: string = '';
   @State aiAnswer: string = '';
@@ -730,6 +738,9 @@ struct Index {
   @State tunnelTarget: string = '';
   @State tunnelName: string = '';
   // 三栏布局折叠状态（左侧快速连接 / 右侧运行状态 / 下方文件模块）
+  // 左侧功能栏（Activity Bar）当前选中的功能页：会话 / 文件 / 监控 / AI。
+  // 决定左侧栏渲染哪个面板；侧栏折叠不影响它，展开后仍回到上次那页。
+  @State activityTab: string = ACT_SESSION;
   @State sidebarCollapsed: boolean = false;
   @State monitorCollapsed: boolean = false;
   @State sftpCollapsed: boolean = false;
@@ -1019,6 +1030,8 @@ struct Index {
       }
       // 三栏折叠状态持久化（默认都展开显示）
       this.sidebarCollapsed = this.uiPrefStore.getSync('sidebarCollapsed', false) as boolean;
+      // 左侧功能栏停留页（默认「会话」）
+      this.activityTab = this.uiPrefStore.getSync('activityTab', ACT_SESSION) as string;
       this.monitorCollapsed = this.uiPrefStore.getSync('monitorCollapsed', false) as boolean;
       this.sftpCollapsed = this.uiPrefStore.getSync('sftpCollapsed', false) as boolean;
       this.customWallpaperPath = this.uiPrefStore.getSync('customWallpaperPath', '') as string;
@@ -1060,6 +1073,7 @@ struct Index {
       this.uiPrefStore.putSync('recRotationMb', this.recRotationMb);
       this.uiPrefStore.putSync('recPathTemplate', this.recPathTemplate);
       this.uiPrefStore.putSync('sidebarCollapsed', this.sidebarCollapsed);
+      this.uiPrefStore.putSync('activityTab', this.activityTab);
       this.uiPrefStore.putSync('monitorCollapsed', this.monitorCollapsed);
       this.uiPrefStore.putSync('sftpCollapsed', this.sftpCollapsed);
       this.uiPrefStore.putSync('customWallpaperPath', this.customWallpaperPath);
@@ -1094,9 +1108,9 @@ struct Index {
     testNapi.setEventCallback((sid: number, type: number, data: Uint8Array): void => {
       this.onEvent(sid, type, data);
     });
-    // 载入 AI 助手配置（决定终端右键菜单是否显示 AI 动作）；
-    // 菜单每次打开时也会刷新一次，见右键/长按处理。
-    this.reloadAiSettings();
+    // 注意：AI 配置不能在这里读。其中的 API Key 是加密落盘的，而主密钥要等
+    // 下面 credentialInit 才就绪；读早了 Key 会恒为空串，界面就会把「已配置」
+    // 误判成「未配置」。真正的加载放在 credentialInit 之后。
     // quickterm 后端事件回调（真机验证）：(event, payload) 字符串对
     testNapi.quickSetEventCallback((event: string, payload: string): void => {
       this.onQuickEvent(event, payload);
@@ -1110,6 +1124,9 @@ struct Index {
     if (ctx) {
       // 初始化凭据加密主密钥（filesDir/.credkey），load 前必须就绪以便解密
       testNapi.credentialInit(ctx.filesDir);
+      // 载入 AI 助手配置（决定终端右键菜单是否显示 AI 动作、侧栏对话是否就绪）；
+      // 菜单每次打开时也会刷新一次，见右键/长按处理。
+      this.reloadAiSettings();
       // quickterm 后端初始化：配置目录 + 日志目录
       testNapi.quickInit(ctx.filesDir, ctx.filesDir + '/logs');
       // 【临时诊断】ssh-diag.log 只存在于应用沙盒（hdc 读不到），倒进 hilog 便于导出分析
@@ -7916,7 +7933,9 @@ struct Index {
     }
     if (this.showUIPrefs) {
       this.showUIPrefs = false;
+      this.uiPrefSel = -1;
       this.reloadAiSettings();
+      this.aiModelLabel = AiClient.describeTarget(this.aiSettings);
       return true;
     }
     if (this.showRecManager) {
@@ -8020,6 +8039,10 @@ struct Index {
     }
     this.aiSettings = AiStore.loadSettings(ctx);
     this.aiMenuActions = this.aiSettings.enabled ? enabledAiActions(this.aiSettings) : [];
+    // 同步一份可观测的就绪状态：设置面板改完 Key / 模型后由这里驱动界面刷新，
+    // 否则侧栏 AI 页会一直停留在「未配置」的提示上
+    this.aiReady = this.aiChatReady();
+    this.aiHint = this.aiChatHint();
   }
 
   // 选区文本；超过上下文行数上限时只保留末尾（报错多出现在末尾）
@@ -8099,7 +8122,48 @@ struct Index {
     this.aiAttachedContext = this.aiContextText();
     this.aiModelLabel = AiClient.describeTarget(this.aiSettings);
     this.aiBusy = false;
+    // 左侧功能栏正停在「AI」页时，会话就在侧栏里就地继续，不再叠一个弹窗盖住终端
+    if (this.activityTab === ACT_AI && !this.sidebarCollapsed) {
+      this.showAiResult = false;
+      return;
+    }
     this.showAiResult = true;
+  }
+
+  // ── 左侧功能栏「AI」页：侧栏内直接对话 ────────────────────────────────
+  // 与终端右键的「AI 问答」共用同一份会话状态（aiTurns / aiQuestion / aiAnswer …），
+  // 因此两处看到的是同一段对话，切换侧栏分页再回来也不会丢。
+  // 是否具备对话条件：已启用 + 服务商 / 模型 / Key 配全（本机端点免 Key）
+  private aiChatReady(): boolean {
+    return this.aiSettings.enabled && AiClient.targetError(this.aiSettings).length === 0;
+  }
+
+  // 不具备条件时的原因（面板里原样展示，替代「点了没反应」）
+  private aiChatHint(): string {
+    if (!this.aiSettings.enabled) {
+      return 'AI 助手未启用，请先在设置中开启并填写 API Key。';
+    }
+    return AiClient.targetError(this.aiSettings);
+  }
+
+  // 清空当前会话（保留面板）：中断流式请求并复位多轮上下文
+  private clearAiChat(): void {
+    this.cancelAiRequest(true);
+    this.aiTurns = [];
+    this.aiQuestion = '';
+    this.aiAnswer = '';
+    this.aiReasoning = '';
+    this.aiError = '';
+    this.aiCurPrompt = '';
+    this.aiAttachedContext = '';
+    this.aiInterrupted = false;
+    this.aiActionName = 'AI 问答';
+  }
+
+  // 打开设置并直接定位到「AI 助手」分类（省去用户在分类列表里翻找）
+  private openAiSettings(): void {
+    this.uiPrefSel = 9;
+    this.showUIPrefs = true;
   }
 
   // 把当前轮归档进 aiTurns（无内容时跳过），此后它只作为历史展示与上下文存在
@@ -8234,58 +8298,72 @@ struct Index {
   // 流式请求：增量文本节流后刷到 aiAnswer，界面边收边显示。
   // seq 用于丢弃过期回调——用户点「重新生成」或关闭面板后，旧请求的结果不再回写。
   private async requestAi(): Promise<void> {
-    this.cancelAiRequest(false);
-    this.aiInterrupted = false;
+    // stream / seq 提到 try 外面，好让 finally 判断「这一轮还是不是我」
     const stream = new HttpStream();
-    this.aiStream = stream;
-    const seq = ++this.aiReqSeq;
-    const messages: AiChatMessage[] = this.buildAiMessages();
+    let seq: number = 0;
+    try {
+      this.cancelAiRequest(false);
+      this.aiInterrupted = false;
+      this.aiStream = stream;
+      seq = ++this.aiReqSeq;
+      const messages: AiChatMessage[] = this.buildAiMessages();
 
-    const onDelta = (delta: string): void => {
-      if (seq !== this.aiReqSeq) {
-        return;
-      }
-      this.aiPending += delta;
-      // 只按时间节流：任何「攒够多少字符就立即刷」的旁路都会让高频推流下
-      // 的刷新频率失控，进而占满主线程（见 AI_FLUSH_MS 注释）。
-      this.scheduleAiFlush(seq);
-    };
-
-    // 推理模型的思考过程单独走一条流，界面上折叠展示
-    const onReasoning = (delta: string): void => {
-      if (seq !== this.aiReqSeq) {
-        return;
-      }
-      this.aiReasoningPending += delta;
-      this.scheduleAiFlush(seq);
-    };
-
-    const r = await AiClient.chatStream(this.aiSettings, messages, onDelta, stream, onReasoning);
-    if (seq !== this.aiReqSeq) {
-      return;
-    }
-    this.flushAiPending(seq);
-    if (this.aiStream === stream) {
-      this.aiStream = null;
-    }
-    hilog.info(DOMAIN, 'quickcore', '[AIQ] req done seq=%{public}d reqSeq=%{public}d textLen=%{public}d errLen=%{public}d',
-      seq, this.aiReqSeq, r.text.length, r.error.length);
-    this.aiBusy = false;
-    if (r.text.length > 0) {
-      this.aiAnswer = r.text;
-    }
-    this.aiError = r.error;
-    const ctx = this.getUIContext().getHostContext();
-    if (ctx) {
-      const entry: AiHistoryEntry = {
-        timestampMs: Date.now(),
-        actionName: this.aiActionName,
-        model: r.model.length > 0 ? r.model : this.aiModelLabel,
-        question: this.aiQuestion,
-        answer: r.text.length > 0 ? r.text : this.aiAnswer,
-        ok: r.ok,
+      const onDelta = (delta: string): void => {
+        if (seq !== this.aiReqSeq) {
+          return;
+        }
+        this.aiPending += delta;
+        // 只按时间节流：任何「攒够多少字符就立即刷」的旁路都会让高频推流下
+        // 的刷新频率失控，进而占满主线程（见 AI_FLUSH_MS 注释）。
+        this.scheduleAiFlush(seq);
       };
-      AiStore.appendHistory(ctx, entry);
+
+      // 推理模型的思考过程单独走一条流，界面上折叠展示
+      const onReasoning = (delta: string): void => {
+        if (seq !== this.aiReqSeq) {
+          return;
+        }
+        this.aiReasoningPending += delta;
+        this.scheduleAiFlush(seq);
+      };
+
+      const r = await AiClient.chatStream(this.aiSettings, messages, onDelta, stream, onReasoning);
+      if (seq !== this.aiReqSeq) {
+        return;
+      }
+      this.flushAiPending(seq);
+      if (this.aiStream === stream) {
+        this.aiStream = null;
+      }
+      hilog.info(DOMAIN, 'quickcore', '[AIQ] req done seq=%{public}d reqSeq=%{public}d textLen=%{public}d errLen=%{public}d',
+        seq, this.aiReqSeq, r.text.length, r.error.length);
+      this.aiBusy = false;
+      if (r.text.length > 0) {
+        this.aiAnswer = r.text;
+      }
+      this.aiError = r.error;
+      const ctx = this.getUIContext().getHostContext();
+      if (ctx) {
+        const entry: AiHistoryEntry = {
+          timestampMs: Date.now(),
+          actionName: this.aiActionName,
+          model: r.model.length > 0 ? r.model : this.aiModelLabel,
+          question: this.aiQuestion,
+          answer: r.text.length > 0 ? r.text : this.aiAnswer,
+          ok: r.ok,
+        };
+        AiStore.appendHistory(ctx, entry);
+      }
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', '[AIQ] req exception');
+    } finally {
+      // 兜底：无论正常结束、异常还是被取消，都要把 busy 收回去。
+      // 漏掉任何一条路径，界面上「仍在生成…」就会一直转圈。
+      // 只有本轮仍是归属方（没被新请求接管、也没被取消）时才清，
+      // 否则会把正在跑的新请求的 busy 误清掉。
+      if (seq !== 0 && (seq === this.aiReqSeq || this.aiStream === stream)) {
+        this.aiBusy = false;
+      }
     }
   }
 
@@ -10153,8 +10231,10 @@ struct Index {
     .border({ width: { bottom: 1 }, color: COL_BORDER })
   }
 
+  // full = true：供左侧功能栏「文件」页使用（吃满侧栏宽度，不带右分隔线）；
+  // 中部 SFTP 区仍走固定宽度（宽度可拖动，见 sftpTreeWidth 与分隔条）
   @Builder
-  treePanel() {
+  treePanel(full: boolean) {
     Column() {
       Text('目录树')
         .fontSize(FONT_XS)
@@ -10228,10 +10308,10 @@ struct Index {
       .border({ width: { top: 1 }, color: COL_BORDER })
       .alignItems(VerticalAlign.Center)
     }
-    .width(this.sftpTreeWidth)
+    .width(full ? '100%' : this.sftpTreeWidth)
     .height('100%')
     .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层
-    .border({ width: { right: 1 }, color: COL_BORDER })
+    .border({ width: { right: full ? 0 : 1 }, color: COL_BORDER })
   }
 
   @Builder
@@ -10738,7 +10818,7 @@ struct Index {
         Column() {
           this.pathToolbar()
           Row() {
-          this.treePanel()
+          this.treePanel(false)
           // 可拖动分隔条：横向拖动调整目录树宽度
           Row()
             .width(6)
@@ -10979,6 +11059,25 @@ struct Index {
         .combine(TransitionEffect.OPACITY)
         .animation({ duration: DUR_PANEL, curve: CURVE_SCROLL }))
     }
+  }
+
+  // ── 左侧功能栏（Activity Bar）切换 ────────────────────────────────────────
+  // 点其它功能 = 切页并确保侧栏展开（折叠态下点图标视为「我要看这页」）；
+  // 再点当前功能 = 折叠侧栏（对齐 VS Code 活动栏的点按语义）。
+  selectActivity(key: string): void {
+    // 进入 AI 页前重读一次配置：设置面板可能刚改过服务商 / 模型 / Key
+    if (key === ACT_AI) {
+      this.reloadAiSettings();
+      this.aiModelLabel = AiClient.describeTarget(this.aiSettings);
+    }
+    if (this.activityTab === key && !this.sidebarCollapsed) {
+      this.sidebarCollapsed = true;
+    } else {
+      this.activityTab = key;
+      this.sidebarCollapsed = false;
+    }
+    // 与三栏折叠状态同一条持久化路径（重启后回到上次停留的功能页）
+    this.saveTermPrefs();
   }
 
   // 文件/目录右键菜单（下载/查看/编辑/重命名/复制路径/删除 + 新建/刷新）
@@ -12116,9 +12215,75 @@ struct Index {
       // 全屏沉浸后内容整体避开状态栏；蒙层色 = 根色+alpha(遮罩%)，壁纸从其下透出
       // 三栏布局（对应桌面版 app.slint）：左快速连接侧栏 / 中标签+终端+SFTP / 右运行状态
       Row() {
-        // ── 左：快速连接侧栏（折叠后完全隐藏，恢复入口在标签栏首位）──────────
+        // ── 最左：功能栏（窄图标条，常驻；侧栏折叠后它也是唯一恢复入口）────────
+        ActivityBar({
+          active: this.activityTab,
+          collapsed: this.sidebarCollapsed,
+          onSelect: (k: string): void => {
+            this.selectActivity(k);
+          },
+          onToggleSidebar: (): void => {
+            this.sidebarCollapsed = !this.sidebarCollapsed;
+          },
+        })
+
+        // ── 左：功能面板（会话 / 文件 / 监控 / AI，由最左功能栏切换）──────────
         if (!this.sidebarCollapsed) {
           Column() {
+            if (this.activityTab === ACT_FILES) {
+              this.treePanel(true)
+            } else if (this.activityTab === ACT_MONITOR) {
+              // 与右栏同一份进程/资源数据：左栏占用大屏空白，右栏保持原样
+              MonitorPanel({
+                tab: this.activeTab,
+                onProcTap: (p: ProcRow): void => {
+                  this.procActionRow = p;
+                  this.showProcAction = true;
+                },
+                onCollapse: (): void => {
+                  this.sidebarCollapsed = true;
+                },
+                onSysInfo: (): void => {
+                  this.openSysInfo();
+                },
+                onAbout: (): void => {
+                  this.showAbout = true;
+                },
+                onDocker: (): void => {
+                  this.openDocker();
+                },
+              })
+            } else if (this.activityTab === ACT_AI) {
+              // 侧栏内直接对话（与终端右键「AI 问答」共用同一份会话状态）
+              AiChatPanel({
+                turns: this.aiTurns,
+                question: this.aiQuestion,
+                answer: this.aiAnswer,
+                reasoning: this.aiReasoning,
+                error: this.aiError,
+                busy: this.aiBusy,
+                modelLabel: this.aiModelLabel,
+                ready: this.aiReady,
+                hint: this.aiHint,
+                contextLines: this.aiAttachedContext.length > 0
+                  ? this.aiAttachedContext.split('\n').length : 0,
+                onAsk: (q: string): void => {
+                  this.askAi(q);
+                },
+                onStop: (): void => {
+                  this.cancelAiRequest(true);
+                },
+                onRegenerate: (): void => {
+                  this.regenerateAi();
+                },
+                onClear: (): void => {
+                  this.clearAiChat();
+                },
+                onSettings: (): void => {
+                  this.openAiSettings();
+                },
+              })
+            } else {
             WelcomeView({
               sessions: $sessions,
               extraGroups: $extraGroups,
@@ -12170,6 +12335,7 @@ struct Index {
                 this.deleteGroup(g);
               },
             })
+            }
             }
           .width(this.sidebarWidth)
           .height('100%')
@@ -12225,6 +12391,8 @@ struct Index {
             onSettings: (): void => {
               // 齿轮直接打开设置弹窗（下拉菜单已移除；快捷键并入设置页分类）
               // 拖动偏移不再由 Index 持有：弹窗拖动已收进 DialogShell 内部状态
+              // 走默认分类：清掉侧栏 AI 面板可能留下的定位值
+              this.uiPrefSel = -1;
               this.showUIPrefs = true;
             },
             // 坐标已是标签下沿的窗口 vp 值（覆盖层与窗口同原点，不再做顶部避让补偿）
@@ -12557,6 +12725,8 @@ struct Index {
       }
       if (this.showUIPrefs) {
         UIPrefsDialog({
+          // 侧栏 AI 面板的「设置」入口会把它置为 AI 分类；关闭时复位，从别处打开仍走默认
+          initialPrefSel: this.uiPrefSel,
           termFontPx: $termFontPx,
           termLineSpacing: $termLineSpacing,
           termBoldNormal: $termBoldNormal,
@@ -12595,12 +12765,19 @@ struct Index {
           onOpenRecManager: (): void => {
             // 先收起设置面板，避免两个弹窗叠在一起
             this.showUIPrefs = false;
+            this.uiPrefSel = -1;
+            // 这条路径同样会关掉设置面板：AI 配置可能刚被改过，一并刷新，
+            // 否则侧栏 AI 页会停留在旧的「未配置」状态
+            this.reloadAiSettings();
+            this.aiModelLabel = AiClient.describeTarget(this.aiSettings);
             this.showRecManager = true;
           },
           onClose: (): void => {
             this.showUIPrefs = false;
+            this.uiPrefSel = -1;
             // 设置面板可能刚改过 AI 配置，回到终端后刷新右键菜单动作
             this.reloadAiSettings();
+            this.aiModelLabel = AiClient.describeTarget(this.aiSettings);
           },
           onSaveTermPrefs: (): void => {
             this.saveTermPrefs();

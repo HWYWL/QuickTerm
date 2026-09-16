@@ -95,6 +95,26 @@ export class HttpUtil {
       options.extraData = body;
     }
     const decoder = util.TextDecoder.create('utf-8', { fatal: false, ignoreBOM: true });
+    // decodeToString（decodeWithStream 的替代 API）在入参为空数组时按文档返回 undefined，
+    // 直接读 .length 会抛 TypeError。这个异常一旦发生在 dataReceive 回调里，会一路抛回
+    // http 原生回调栈，导致下面的 settle() 执行不到：Promise 永不结算、连接也不会 destroy，
+    // 界面就永久停在「仍在生成…」。这里统一做空值与异常兜底。
+    const decodeChunk = (bytes: Uint8Array, stream: boolean): string => {
+      try {
+        const t: string = decoder.decodeToString(bytes, { stream: stream });
+        return (t === undefined || t === null) ? '' : t;
+      } catch (e) {
+        return '';
+      }
+    };
+    // onChunk 由调用方提供，其内部异常同样绝不能破坏本次结算
+    const safeChunk = (text: string): boolean => {
+      try {
+        return onChunk(text);
+      } catch (e) {
+        return false;
+      }
+    };
     // 空闲多久没有任何数据就认为流已结束。
     // 服务端可能既不关连接、也不发 [DONE]、也不给 finish_reason（部分网关如此），
     // 没有这道兜底，Promise 永不结算，界面就一直停在「仍在生成…」。
@@ -153,22 +173,31 @@ export class HttpUtil {
           return;
         }
         armIdle();
-        const text = decoder.decodeWithStream(new Uint8Array(data), { stream: true });
-        if (raw.length < rawLimit) {
-          raw += text;
-        }
-        if (text.length === 0) {
-          return;
-        }
-        if (!onChunk(text)) {
-          // 尾部可能还有解码器没吐出的字节，先冲干净再收尾
-          const tail = decoder.decodeWithStream(new Uint8Array(0), { stream: false });
-          if (tail.length > 0) {
-            if (raw.length < rawLimit) {
-              raw += tail;
-            }
-            onChunk(tail);
+        let done = false;
+        try {
+          const text = decodeChunk(new Uint8Array(data), true);
+          if (raw.length < rawLimit) {
+            raw += text;
           }
+          if (text.length === 0) {
+            return;
+          }
+          if (!safeChunk(text)) {
+            done = true;
+            // 尾部可能还有解码器没吐出的字节，先冲干净再收尾
+            const tail = decodeChunk(new Uint8Array(0), false);
+            if (tail.length > 0) {
+              if (raw.length < rawLimit) {
+                raw += tail;
+              }
+              safeChunk(tail);
+            }
+          }
+        } catch (e) {
+          // 兜底：回调里漏出的任何异常都必须让请求收尾，否则 Promise 永不结算
+          done = true;
+        }
+        if (done) {
           settle(200, '');
         }
       });
@@ -178,12 +207,16 @@ export class HttpUtil {
           return;
         }
         // 冲掉解码器里可能残留的尾部字节
-        const tail = decoder.decodeWithStream(new Uint8Array(0), { stream: false });
-        if (tail.length > 0) {
-          if (raw.length < rawLimit) {
-            raw += tail;
+        try {
+          const tail = decodeChunk(new Uint8Array(0), false);
+          if (tail.length > 0) {
+            if (raw.length < rawLimit) {
+              raw += tail;
+            }
+            safeChunk(tail);
           }
-          onChunk(tail);
+        } catch (e) {
+          // 忽略：绝不能阻止下面的 settle
         }
         settle(code, '');
       });

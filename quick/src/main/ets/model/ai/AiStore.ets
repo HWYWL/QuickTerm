@@ -15,6 +15,30 @@ const KEY_HISTORY: string = 'history';
 const ENC_PREFIX: string = 'enc:v1:';
 const HISTORY_LIMIT: number = 20;
 
+// 主密钥就绪标记。credentialInit 自身幂等（已加载直接返回 0），这里再短路一层，
+// 避免每次读写配置都过一次 napi。
+let credentialReady: boolean = false;
+
+// 确保本机凭据主密钥已就绪 —— 解密 API Key 之前必须先走到这里。
+// 主密钥未加载时 credentialDecrypt 返回 null，密钥会被当成「用户没填」：
+// 现象就是「明明配置过 AI，界面却一直提示去设置里填写 API Key」。
+// 这里主动兜底而不是依赖调用方顺序：初始化一旦排在配置读取之后，
+// 启动时读到的 Key 恒为空串。
+function ensureCredential(context: common.Context): void {
+  if (credentialReady) {
+    return;
+  }
+  try {
+    const r = testNapi.credentialInit(context.filesDir);
+    credentialReady = r === 0;
+    if (!credentialReady) {
+      hilog.warn(DOMAIN, 'quickcore', 'AiStore.credentialInit ret=%{public}d', r);
+    }
+  } catch (e) {
+    hilog.warn(DOMAIN, 'quickcore', 'AiStore.credentialInit err');
+  }
+}
+
 function enc(s: string): string {
   if (s.length === 0) {
     return s;
@@ -28,7 +52,13 @@ function dec(s: string): string {
     return s;
   }
   const c = testNapi.credentialDecrypt(s.substring(ENC_PREFIX.length));
-  return c ?? '';
+  if (c === null || c === undefined || c.length === 0) {
+    // 主密钥不一致 / 密文损坏：拿不到明文，且空串不等于「用户没填」，
+    // 必须留下日志，否则这种失败在界面上只会表现为「未配置」
+    hilog.warn(DOMAIN, 'quickcore', 'AiStore.decrypt failed');
+    return '';
+  }
+  return c;
 }
 
 export class AiStore {
@@ -38,6 +68,8 @@ export class AiStore {
 
   // ── 设置 ────────────────────────────────────────────────────────────
   static loadSettings(context: common.Context): AiSettings {
+    // 解密 API Key 前必须先让主密钥就绪，否则读出来的 Key 恒为空
+    ensureCredential(context);
     try {
       const raw = AiStore.pref(context).getSync(KEY_SETTINGS, '{}') as string;
       const o = JSON.parse(raw) as Record<string, Object>;
@@ -53,6 +85,8 @@ export class AiStore {
   }
 
   static saveSettings(context: common.Context, settings: AiSettings): void {
+    // 同样先就绪主密钥：否则 enc 拿不到密文，Key 会以明文落盘
+    ensureCredential(context);
     try {
       const copy = AiSettings.fromObject(
         JSON.parse(JSON.stringify(settings)) as Record<string, Object>);

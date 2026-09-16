@@ -66,6 +66,11 @@ const FIRST_BYTE_IDLE_MS: number = 30000;
 // 已经开始输出正文之后：模型流式输出时 token 间隔通常在百毫秒级，
 // 静默这么久基本可以认定这一轮回答已经结束了。
 const STREAM_TAIL_IDLE_MS: number = 6000;
+// 单次流式请求的绝对上限（毫秒）。上面两档阈值都会随内容增长被重置，这里再挂一个
+// 不重置的兜底，保证任何异常路径（服务端持续吐心跳、回调被主线程阻塞等）下请求都
+// 一定会结束 —— 一旦有哪条路漏掉，界面上的「仍在生成…」就会一直转圈。
+// 取值刻意宽松：正常回答不该被它截断，它只负责兜住异常。
+const STREAM_HARD_LIMIT_MS: number = 10 * 60 * 1000;
 
 // 拼接 baseUrl（容忍结尾斜杠）→ /chat/completions
 export function chatCompletionsUrl(baseUrl: string): string {
@@ -197,8 +202,20 @@ export class AiClient {
         stream.cancel();
       }, ms);
     };
+    // 不随内容重置的绝对时限，见 STREAM_HARD_LIMIT_MS
+    let hardTimer = -1;
+    const clearHard = (): void => {
+      if (hardTimer !== -1) {
+        clearTimeout(hardTimer);
+        hardTimer = -1;
+      }
+    };
     try {
       armStall();
+      hardTimer = setTimeout((): void => {
+        hardTimer = -1;
+        stream.cancel();
+      }, STREAM_HARD_LIMIT_MS);
       const resp = await HttpUtil.sendStream(
         http.RequestMethod.POST, url, headers, JSON.stringify(body),
         (chunk: string): boolean => {
@@ -256,6 +273,7 @@ export class AiClient {
     } finally {
       // 无论走哪条分支返回，都不能把看门狗留给下一次请求
       clearStall();
+      clearHard();
     }
   }
 
