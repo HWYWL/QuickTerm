@@ -8,7 +8,6 @@ import { abilityAccessCtrl, common, PermissionRequestResult } from '@kit.Ability
 import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { systemShare } from '@kit.ShareKit';
-import { preferences as dataPreferences } from '@kit.ArkData';
 import { notificationManager } from '@kit.NotificationKit';
 import { statistics } from '@kit.NetworkKit';
 import testNapi from 'libquick.so';
@@ -80,562 +79,55 @@ import { AiCustomAction, AiHistoryEntry, AiSettings, AiTurn, AI_MAX_CTX_TURNS,
 import { AiClient, AiChatMessage } from '../model/ai/AiClient';
 import { HttpStream } from '../model/cloud/HttpUtil';
 
-// SFTP 目录列表的数据源（配合 List + LazyForEach 懒加载）。
-// 用 ForEach 时 List 会在一次渲染里把「整个目录」的 ListItem 全部建出来，
-// 遇到几千条目的目录会明显卡顿；LazyForEach 只创建视口（含 cachedCount 缓冲）内的节点。
-// 列表始终是整体替换（列目录 / 切标签 / 断开），所以只需要 reload + onDataReloaded。
-class SftpEntryDataSource implements IDataSource {
-  private listeners: DataChangeListener[] = [];
-  private items: SftpEntry[] = [];
+// ── 协议类型 / 常量 / 列表数据源（MVVM 整改 P0 从本文件抽出）────────────────
+import { DOMAIN, RDP_SIDE_W, AI_FLUSH_MS } from '../common/AppConstants';
+import { SftpEntryDataSource, SFTP_LIST_CACHED, SFTP_MATCH_LIMIT,
+  SFTP_IMAGE_EXTS, SFTP_TEXT_EXTS, SFTP_BINARY_EXTS, SFTP_TEXT_BASENAMES,
+  SFTP_IMAGE_MAX_BYTES, SFTP_IMAGE_MAX_SIDE,
+  sftpExtOf, imageKindFromHead } from '../model/remote/SftpFileTypes';
+import { TREND_POINTS, TREND_INTERVAL_MS, ALERT_STREAK, ALERT_DEDUP_MS, ALERT_NOTIFY_ID,
+  MONITOR_INFLIGHT_MS, PROC_INFLIGHT_MS, ACCEL_INFLIGHT_MS,
+  ACCEL_SEC_GPU, ACCEL_SEC_NPU, ACCEL_SEC_DOCKER, ACCEL_SEC_ACCEL, ACCEL_SNIFF_MAX_TRIES,
+  RemoteSystemStats, RemoteLoadStats, RemoteCpuCoreStats, RemoteCpuStats, RemoteMemoryStats,
+  RemoteNetworkStats, RemoteNetworkSummaryStats, RemoteDiskStats,
+  RemoteMonitorStats } from '../model/remote/MonitorStatsTypes';
+import { QuickAuth, QuickPostLogin, QuickSshConfig, QuickTelnetConfig, QuickSerialConfig,
+  RdpConnectCfg, RdpCertProbe, VncConnectCfg, VncCertProbe, VncScreenItem, VncDisplaySnapshot,
+  EMPTY_VNC_DISPLAY, RDP_STATE_DISCONNECTED, RDP_STATE_CONNECTING, RDP_STATE_CONNECTED,
+  RDP_STATE_RECONNECTING, RDP_STATE_ERROR, RDP_STATE_AUTHENTICATING,
+  RDP_MOUSE_LEFT, RDP_MOUSE_MIDDLE, RDP_MOUSE_RIGHT, RDP_MOUSE_MOVE,
+  RDP_WHEEL_DELTA, RDP_WHEEL_ACCUM_PX } from '../model/remote/ConnectConfigTypes';
+import { EVT_CONNECTED, EVT_OUTPUT, EVT_ERROR, EVT_DISCONNECTED, EVT_SCREEN, EVT_MONITOR,
+  EVT_SFTP_LIST, EVT_SFTP_TEXT, EVT_SFTP_DONE, EVT_SFTP_FILE, EVT_SFTP_DL_START,
+  EVT_TERM_TEXT, EVT_TERM_LINES, EVT_SYSINFO, EVT_PROC, EVT_CWD, EVT_PROBE, EVT_TUNNEL,
+  EVT_MFA_PROMPT, EVT_SFTP_HEAD,
+  QuickExecResult, QuickCausalityResult, QuickTerminalOutput, QuickTransferEvent,
+  QuickTunnelState, QuickTunnelConfig, DlStartInfo, TermSearchResult,
+  ProbeResult, TunnelAddr, MfaPromptInfo } from '../model/remote/QuickEventTypes';
+import { COL_BG, COL_SIDEBAR, COL_PANEL, COL_BORDER, COL_FG, COL_FG_DIM, COL_ACCENT,
+  COL_GREEN, COL_RED, COL_TERM_FG, TERM_PAD_L, TERM_PAD_T } from '../model/remote/TerminalColors';
 
-  totalCount(): number {
-    return this.items.length;
-  }
+// ── 协议解析器（MVVM 整改 P1 从本文件抽出）─────────────────────────────────
+import { parseMonitorText, parseMonitorStats, parseProcsText } from '../model/remote/MonitorProtocolParser';
+import { parseSysInfoText } from '../model/remote/SysInfoProtocolParser';
+import { mapTunnelRuntimeState, parseTunnelAddr, mergeTunnelEvent } from '../model/remote/TunnelProtocol';
+import { parseScreenFrame, parseSegLines, segsToLine } from '../model/remote/ScreenProtocol';
+import { decodeSftpList } from '../model/remote/SftpProtocolParser';
 
-  getData(index: number): SftpEntry {
-    return this.items[index];
-  }
+// ── 持久化仓储（MVVM 整改 P2 从本文件抽出）────────────────────────────────
+import { UiPrefsRepository } from '../model/repository/UiPrefsRepository';
+import { TransferHistoryRepository } from '../model/repository/TransferHistoryRepository';
 
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (this.listeners.indexOf(listener) < 0) {
-      this.listeners.push(listener);
-    }
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const pos = this.listeners.indexOf(listener);
-    if (pos >= 0) {
-      this.listeners.splice(pos, 1);
-    }
-  }
-
-  reload(items: SftpEntry[]): void {
-    this.items = items;
-    for (const listener of this.listeners) {
-      listener.onDataReloaded();
-    }
-  }
-}
-
-// SFTP 列表懒加载的预取条数（视口外上下各缓存若干行，滚动时不易露白）
-const SFTP_LIST_CACHED: number = 6;
-
-const DOMAIN = 0x0000;
-// RDP 右侧工具条（滑出面板）宽度（vp）
-const RDP_SIDE_W = 112;
-
-// 监控趋势条：10s 一点，滚动保留 30 点（=5 分钟窗口）。
-// 监控轮询是 2s 一轮，逐轮入栈会把窗口压成 1 分钟，所以按时间降采样。
-const TREND_POINTS = 30;
-const TREND_INTERVAL_MS = 10000;
-// 阈值告警：指标连续 2 次采样超阈值才提醒；同一指标 15 分钟内不重复推送
-const ALERT_STREAK = 2;
-const ALERT_DEDUP_MS = 900000;
-// 阈值告警的通知 id（长命令完成用 9001，区分开避免互相覆盖）
-const ALERT_NOTIFY_ID = 9002;
-
-// AI 流式刷新：每 AI_FLUSH_MS 毫秒内的多次增量合并成一次 UI 更新。
-// 必须是「纯时间节流」。曾在这里额外加过「单批攒够 N 字符立即刷」的捷径，
-// 但服务端推流通常是每几毫秒一片小包，那条捷径会被反复命中，实际刷新率反而
-// 飙到每秒几十次 —— 长文本重排把主线程占满，现象就是整个弹窗连「停止生成 /
-// 关闭 / 右上角 X」都点不动。刷新频率必须只由时间决定。
-const AI_FLUSH_MS: number = 200;
-
-// quick-exec 事件负载：进程操作类一次性命令（kill / renice / 查端口）的执行回执
-interface QuickExecResult {
-  session_id: string;
-  ok: boolean;
-  exit_status: number | null;
-  stdout: string;
-  stderr: string;
-}
-
-// quick-causality 事件负载：进程因果链（溯源）回执。data 是 CausalityReport 的 JSON 文本
-// （与 quick-proc / quick-docker 一致：data 为字符串，不在此层展开）
-interface QuickCausalityResult {
-  session_id: string;
-  ok: boolean;
-  data: string;
-}
-const EVT_CONNECTED = 1;
-const EVT_OUTPUT = 2;
-const EVT_ERROR = 3;
-const EVT_DISCONNECTED = 4;
-const EVT_SCREEN = 5;
-const EVT_MONITOR = 6;
-const EVT_SFTP_LIST = 7;
-const EVT_SFTP_TEXT = 8;
-const EVT_SFTP_DONE = 9;
-const EVT_SFTP_FILE = 10;
-const EVT_SFTP_DL_START = 11;
-const EVT_TERM_TEXT = 12;
-const EVT_TERM_LINES = 13;
-const EVT_SYSINFO = 14;
-const EVT_PROC = 15;
-const EVT_CWD = 16;
-const EVT_PROBE = 18;
-const EVT_TUNNEL = 19;
-const EVT_MFA_PROMPT = 20;
-// 头字节嗅探结果（Rust quick_sftp_read_head 回传），用于按魔数判断文件真实类型
-const EVT_SFTP_HEAD = 21;
-
-// 监控探测的在途兜底上限（ms）：必须大于 Rust 侧命令超时（monitor/proc 8s、加速卡 15s）。
-// 超过该时限仍未回传即视为响应丢失（例如重连换了 sessionId），允许重新发起，
-// 否则轮询会被永久卡死。
-const MONITOR_INFLIGHT_MS = 12000;
-const PROC_INFLIGHT_MS = 12000;
-const ACCEL_INFLIGHT_MS = 20000;
-
-// 加速卡 / 容器合并采集的分段位掩码，取值与 Rust 侧 ACCEL_SECTION_* 一一对应
-// （cpp/rust/quickterm/src/ffi.rs）。传给 quickAccelQuery 后，只有被选中的分段会被
-// 拼进远端脚本并回传事件 —— 用户关掉的监控不只是不画，而是连脚本都不执行。
-const ACCEL_SEC_GPU = 1;
-const ACCEL_SEC_NPU = 2;
-const ACCEL_SEC_DOCKER = 4;
-// 加速卡 = GPU + NPU，对应「加速卡监控」一个开关
-const ACCEL_SEC_ACCEL = ACCEL_SEC_GPU | ACCEL_SEC_NPU;
-// 空采（一段都没采到东西）时允许的嗅探重试次数：首次探测常撞上刚连上时的通道抖动，
-// 一次失败就断定「远端没这块硬件」会让区块永久消失，因此给几次机会再下结论。
-const ACCEL_SNIFF_MAX_TRIES = 3;
-
-
-// 远端资源监控（core::monitoring::stats 的 RemoteStats JSON，quick-monitor 事件负载）
-interface RemoteSystemStats {
-  hostname: string;
-  uptime_sec: number;
-  os: string;
-  arch: string;
-}
-
-interface RemoteLoadStats {
-  load1: number;
-  load5: number;
-  load15: number;
-}
-
-interface RemoteCpuCoreStats {
-  id: number;
-  usage: number;
-}
-
-interface RemoteCpuStats {
-  model: string;
-  cores: number;
-  usage: number | null;
-  per_core: RemoteCpuCoreStats[];
-  sample_window_ms: number | null;
-  usage_source: string;
-}
-
-interface RemoteMemoryStats {
-  used: number;
-  available: number;
-  cached: number;
-}
-
-interface RemoteNetworkStats {
-  nic: string;
-  state: string;
-  rx_bytes_per_sec: number;
-  tx_bytes_per_sec: number;
-}
-
-interface RemoteNetworkSummaryStats {
-  rx_bytes_per_sec: number;
-  tx_bytes_per_sec: number;
-}
-
-interface RemoteDiskStats {
-  device: string;
-  mount: string;
-  total: number;
-  available: number;
-  use_percent: number;
-}
-
-interface RemoteMonitorStats {
-  system: RemoteSystemStats;
-  load: RemoteLoadStats;
-  cpu: RemoteCpuStats;
-  memory: RemoteMemoryStats;
-  networks: RemoteNetworkStats[];
-  network_summary: RemoteNetworkSummaryStats;
-  disks: RemoteDiskStats[];
-}
-
-// 命令片段（常用命令收藏，点击发送到当前终端执行）
-// 主机在线探测结果（EVT_PROBE 负载）
-interface ProbeResult {
-  host: string;
-  port: number;
-  ok: boolean;
-}
-
-// 隧道地址解析结果（"host:port"，host 可省略默认 127.0.0.1）
-interface TunnelAddr {
-  host: string;
-  port: number;
-}
-
-// keyboard-interactive MFA 提示（Rust EVT_MFA_PROMPT 负载）
-interface MfaPromptInfo {
-  host: string;
-  prompt: string;
-  echo: boolean;
-}
-
-// quickterm 认证信息（QuickTerm SshAuth JSON，内部 tag=type）
-interface QuickAuth {
-  type: string;            // 'password' | 'key' | 'none' | 'agent'
-  password?: string;
-  key_data?: string;       // 私钥内容（PEM 明文）
-  passphrase?: string;
-}
-
-// quickterm SSH 配置（QuickTerm SshConfig JSON，snake_case 字段）
-interface QuickSshConfig {
-  name: string;
-  host: string;
-  port: number;
-  username: string;
-  auth: QuickAuth;
-  encoding: string;
-  connection_id?: string;  // 用于 session-created 回传匹配前端标签
-  // ── 断线重连（不传则 Rust 侧默认启用，最多重试 5 次）──
-  reconnect_enabled?: boolean;          // 传输意外中断后自动重连
-  reconnect_max_attempts?: number;      // 最大连续重连次数
-  reconnect_tmux?: boolean;             // 连接后自动附着远端 tmux 会话
-  reconnect_tmux_session?: string;      // tmux 会话名，空串 = 使用会话名称
-  post_login?: QuickPostLogin;          // 登录后自动执行一次命令（不传 = 不执行）
-}
-
-// quickterm 登录后自动执行（SshConfig.post_login，snake_case）
-interface QuickPostLogin {
-  command: string;
-  delay_ms: number;
-}
-
-// quickterm Telnet 配置（QuickTerm TelnetSessionConfig JSON，snake_case 字段）
-interface QuickTelnetConfig {
-  name: string;
-  host: string;
-  port: number;
-  username: string;
-  password?: string;
-  encoding: string;
-  connection_id?: string;
-}
-
-// quickterm Serial 配置（QuickTerm SerialSessionConfig JSON，snake_case 字段）
-interface QuickSerialConfig {
-  name: string;
-  port_path: string;
-  baud_rate: number;
-  data_bits: number;
-  stop_bits: number;
-  parity: string;
-  flow_control: string;
-  encoding: string;
-  connection_id?: string;
-}
-
-// RDP 连接参数（对齐原生 RdpConnectConfig，camelCase 直接传对象给 rdpConnect）
-interface RdpConnectCfg {
-  host: string;
-  port: number;
-  username: string;
-  password: string;
-  domain: string;
-  width: number;
-  height: number;
-  colorDepth: number;
-  codec: string;
-  targetServerName: string;
-  clientHostname: string;
-  rdpAuthMode: string;
-  expectedRdpCertificateFingerprintSha256?: string;
-  rdpAllowUntrustedRoot?: boolean;
-  rdpAllowHostMismatch?: boolean;
-  rdpCertificateAllowUnpinnedOnce?: boolean;
-  rdAudioEnabled: boolean;
-  rdClipboardEnabled: boolean;
-}
-
-// RDP 证书预检结果（对齐原生 RdpCertificateInfo，rdpProbeCertificate 返回值）
-interface RdpCertProbe {
-  ok: boolean;
-  host: string;
-  port: number;
-  serverName: string;
-  commonName: string;
-  subject: string;
-  issuer: string;
-  fingerprintSha256: string;
-  notBeforeMs: number;
-  notAfterMs: number;
-  flags: number;
-  rootTrusted: boolean;
-  hostMismatch: boolean;
-  errorCode: number;
-  errorMessage: string;
-  preflightStatus: string;
-  riskFlags: string[];
-}
-
-// VNC 连接参数（对齐原生 VncConnectConfig，camelCase 直接传对象给 vncConnect）
-interface VncConnectCfg {
-  host: string;
-  port: number;
-  password: string;
-  width: number;
-  height: number;
-  vncTransport: string;
-  vncTls: boolean;
-  vncSecurityPolicy: string;
-  vncViewOnly: boolean;
-  vncClipboardEnabled: boolean;
-  vncPreferredEncoding: string;
-  vncColorDepth: string;
-  vncFrameRateLimit: number;
-  vncServerName: string;
-  vncExpectedCertificateFingerprintSha256?: string;
-}
-
-// VNC 证书预检结果（对齐原生 VncCertificateInfo，vncProbeCertificate 返回值）
-interface VncCertProbe {
-  ok: boolean;
-  host: string;
-  port: number;
-  serverName: string;
-  fingerprintSha256: string;
-  commonName: string;
-  subject: string;
-  issuer: string;
-  notBeforeMs: number;
-  notAfterMs: number;
-  rootTrusted: boolean;
-  hostMismatch: boolean;
-  tlsVersion: string;
-  cipherCategory: string;
-  errorCode: number;
-  errorCategory: string;
-  errorMessage: string;
-}
-
-// VNC 服务端上报的单块显示器矩形（对齐原生 VncDisplayScreen，桌面坐标系）
-interface VncScreenItem {
-  id: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  active: boolean;
-}
-
-// VNC 多显示器布局与当前显示区域（对齐原生 VncDisplayInfo）
-// layoutReported 为 false 时 screens 为空，UI 退化为按比例切分。
-interface VncDisplaySnapshot {
-  ok: boolean;
-  connected: boolean;
-  layoutReported: boolean;
-  desktopWidth: number;
-  desktopHeight: number;
-  viewX: number;
-  viewY: number;
-  viewWidth: number;
-  viewHeight: number;
-  screens: VncScreenItem[];
-}
-
-const EMPTY_VNC_DISPLAY: VncDisplaySnapshot = {
-  ok: false,
-  connected: false,
-  layoutReported: false,
-  desktopWidth: 0,
-  desktopHeight: 0,
-  viewX: 0,
-  viewY: 0,
-  viewWidth: 0,
-  viewHeight: 0,
-  screens: []
-};
-
-// RDP 原生枚举镜像（避免依赖 .d.ts 的 const enum 导出）
-const RDP_STATE_DISCONNECTED: number = 0;
-const RDP_STATE_CONNECTING: number = 1;
-const RDP_STATE_CONNECTED: number = 2;
-const RDP_STATE_RECONNECTING: number = 3;
-const RDP_STATE_ERROR: number = 4;
-const RDP_STATE_AUTHENTICATING: number = 5;
-const RDP_MOUSE_LEFT: number = 0;
-const RDP_MOUSE_MIDDLE: number = 1;
-const RDP_MOUSE_RIGHT: number = 2;
-const RDP_MOUSE_MOVE: number = -1; // rdpSendMouse 传 -1：仅移动指针
-// RDP 滚轮：原生把每格幅度固定为 0x78(120)，只用 delta 的正负决定滚动方向
-const RDP_WHEEL_DELTA: number = 120;
-const RDP_WHEEL_ACCUM_PX: number = 40; // 触摸板累计多少像素位移折算一格滚轮
-
-// quickterm 主机密钥确认请求（host-key-verify，snake_case 负载）
-// QuickHostKeyInfo / QuickSshAuthPrompt / QuickOtpItem / QuickOtpPrompt 已移至 model/Types.ets
-
-// quickterm 终端输出负载（terminal-output-{sid}，camelCase：data/bytes/droppedBytes）
-interface QuickTerminalOutput {
-  data: string;
-  bytes: number;
-  droppedBytes: number;
-}
-
-// quickterm 文件传输进度（transfer-event 负载，snake_case）
-interface QuickTransferEvent {
-  id: string;
-  session_id: string;
-  file_name: string;
-  remote_path: string;
-  local_path: string;
-  direction: string;  // upload | download
-  kind: string;       // file | directory
-  status: string;     // started | progress | completed | cancelled | error
-  size: number;
-  bytes_transferred: number;
-  total_size: number;
-  parent_id?: string | null;
-  item_count_total?: number | null;
-  item_count_completed?: number | null;
-  error_msg?: string | null;
-}
-
-// quickterm 隧道运行时状态（tunnel-runtime-state-changed 负载，后端 camelCase 序列化）
-interface QuickTunnelState {
-  tunnelId: string;
-  status: string;   // running | stopped | error | starting | ...
-  error?: string | null;
-  updatedAt?: number | null;
-}
-
-// quickterm 隧道配置（quickTunnelStart 的 tunnel 部分，snake_case）
-interface QuickTunnelConfig {
-  id: string;
-  name: string;
-  tunnel_type: string;      // 'local' | 'remote' | 'dynamic'
-  connection_id?: string;
-  listen_port: number;
-  target_host: string;
-  target_port: number;
-  bind_localhost: boolean;
-}
-
-// 下载开始事件负载（Rust EVT_SFTP_DL_START 的 JSON）
-interface DlStartInfo {
-  name: string;
-  total: number;
-}
-
-// 终端搜索结果（Rust EVT_TERM_TEXT 的 JSON）
-interface TermSearchResult {
-  sm: number;
-  hits: number[];
-  sample?: string;
-}
+// ── 视图组件（MVVM 整改 P3 从本文件 @Builder 抽出）─────────────────────────
+import { TunnelRowView } from '../view/TunnelRowView';
+import { RecBarView } from '../view/RecBarView';
+import { RdpCertBodyView } from '../view/RdpCertBodyView';
+import { SftpHlBody } from '../view/SftpHlBody';
+import { SftpPathToolbar } from '../view/SftpPathToolbar';
+import { SftpTreePanel } from '../view/SftpTreePanel';
 
 // 快捷键弹窗行/分组
 // ShortcutRowData / ShortcutGroup / UIPrefItem 已移至 model/Types.ets（设置弹窗组件共用）
-
-// 深色主题别名（沿用旧渲染代码中的命名）
-const COL_BG = T_TERM_BG;
-const COL_SIDEBAR = T_BG_PANEL_ALT;
-const COL_PANEL = T_BG_ELEVATED;
-const COL_BORDER = T_BORDER_SUBTLE;
-const COL_FG = T_TEXT_PRIMARY;
-const COL_FG_DIM = T_TEXT_MUTED;
-const COL_ACCENT = T_ACCENT;
-const COL_GREEN = T_SUCCESS;
-const COL_RED = T_DANGER;
-
-// ── SFTP 双击打开方式：扩展名初判 + 头部魔数兜底 ────────────────────────────
-// 图片：可交给 ImageKit 解码的位图格式。svg 虽归在图片配色里，但它本身是 XML
-// 文本，双击应进内置编辑器（在 SFTP_TEXT_EXTS 中），故不列在这里。
-const SFTP_IMAGE_EXTS: string[] = ['png', 'jpg', 'jpeg', 'jpe', 'jfif', 'gif', 'bmp', 'webp', 'ico', 'heic', 'heif', 'avif'];
-// 常见文本 / 脚本 / 配置：直接进内置编辑器，省掉一次头部读取
-const SFTP_TEXT_EXTS: string[] = [
-  'txt', 'text', 'log', 'md', 'markdown', 'rst', 'csv', 'tsv', 'srt', 'vtt', 'tex',
-  'ini', 'conf', 'config', 'cfg', 'json', 'json5', 'jsonc', 'yaml', 'yml', 'toml', 'xml',
-  'properties', 'env', 'service', 'desktop', 'list', 'repo', 'pub', 'pem', 'crt', 'csr',
-  'sh', 'bash', 'zsh', 'fish', 'ksh', 'bat', 'cmd', 'ps1', 'py', 'pl', 'rb', 'lua', 'tcl', 'r',
-  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'vue', 'svelte', 'dart',
-  'c', 'h', 'cc', 'cpp', 'cxx', 'hpp', 'cs', 'java', 'kt', 'go', 'rs', 'php', 'sql', 'swift', 'scala',
-  'html', 'htm', 'css', 'scss', 'less', 'styl', 'svg', 'diff', 'patch', 'lock', 'mk', 'cmake', 'gradle',
-];
-// 明确的二进制 / 归档 / 媒体 / 办公文档：双击直接下载，不再白试一次文本读取
-const SFTP_BINARY_EXTS: string[] = [
-  'zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'jar', 'war', 'zst', 'whl', 'apk', 'aab',
-  'mp3', 'wav', 'flac', 'ogg', 'aac', 'm4a', 'mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', 'wmv',
-  'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp',
-  'exe', 'dll', 'so', 'dylib', 'a', 'o', 'obj', 'class', 'pyc', 'wasm', 'bin', 'iso', 'img',
-  'deb', 'rpm', 'appimage', 'dmg', 'msi', 'pkg', 'snap', 'flatpak',
-  'db', 'sqlite', 'sqlite3', 'mdb', 'ttf', 'otf', 'woff', 'woff2', 'eot', 'psd', 'ai', 'sketch',
-];
-// 无扩展名的常见文本文件名（全小写整名匹配）：Makefile / Dockerfile 这类直接进编辑器
-const SFTP_TEXT_BASENAMES: string[] = [
-  'makefile', 'dockerfile', 'cmakelists.txt', 'readme', 'license', 'licence', 'notice', 'changelog',
-  'authors', 'contributors', 'gemfile', 'rakefile', 'procfile', 'vagrantfile', 'brewfile',
-  '.gitignore', '.gitattributes', '.gitmodules', '.env', '.bashrc', '.bash_profile', '.zshrc',
-  '.profile', '.vimrc', '.npmrc', '.editorconfig', '.dockerignore', '.htaccess', '.babelrc',
-];
-
-// 图片查看器上限：超过则拒绝预览（解码后的位图会按最长边降采样，见 decodeSftpImage）
-const SFTP_IMAGE_MAX_BYTES = 32 * 1024 * 1024;
-const SFTP_IMAGE_MAX_SIDE = 2560;
-
-// 取小写扩展名（无扩展名返回 ''；以点开头的隐藏文件如 .bashrc 视为无扩展名）
-function sftpExtOf(name: string): string {
-  const lower = name.toLowerCase();
-  const dot = lower.lastIndexOf('.');
-  return dot > 0 ? lower.substring(dot + 1) : '';
-}
-
-// 按头部字节的十六进制串判断图片类型，返回空串表示"不是已知图片"。
-// 参数来自 Rust 侧 read_file_head 的回传（大写十六进制）。
-function imageKindFromHead(headHex: string): string {
-  const h = headHex.toUpperCase();
-  if (h.length < 8) {
-    return '';
-  }
-  if (h.startsWith('89504E47')) {
-    return 'png';
-  }
-  if (h.startsWith('FFD8FF')) {
-    return 'jpeg';
-  }
-  if (h.startsWith('47494638')) {
-    return 'gif';
-  }
-  if (h.startsWith('424D')) {
-    return 'bmp';
-  }
-  // WebP：RIFF....WEBP（偏移 8 起为 'WEBP'），只认 RIFF 会把 wav/avi 误判成图片
-  if (h.startsWith('52494646') && h.substring(16, 24) === '57454250') {
-    return 'webp';
-  }
-  if (h.startsWith('00000100')) {
-    return 'ico';
-  }
-  // HEIF / AVIF：ISO BMFF 容器，偏移 4 起为 'ftyp'，主品牌见偏移 8
-  if (h.substring(8, 16) === '66747970') {
-    const brand = h.substring(16, 24);
-    if (brand === '61766966' || brand === '68656963' || brand === '68656978'
-      || brand === '6D696631' || brand === '6D696632' || brand === '6D736631') {
-      return 'heif';
-    }
-  }
-  return '';
-}
-// 语法高亮配色与关键字表已移至 model/SyntaxHighlighter.ets
-// 远端文本编辑器搜索：单次最多记录的匹配数（防止超长文件把数组铺满导致卡顿）
-const SFTP_MATCH_LIMIT = 5000;
-// 终端专用：默认前景 = theme.slint term-fg；画布内边距左 10px / 顶 8px
-const COL_TERM_FG = T_TERM_FG;
-const TERM_PAD_L = 10;
-const TERM_PAD_T = 8;
 
 @Entry
 @Component
@@ -950,7 +442,7 @@ struct Index {
   // 弹窗面板/侧栏色（跟随壁纸主色派生；由 syncWallpaperTint 写入）
   @StorageProp('dialogPanel') dialogPanel: string = COL_PANEL;
   @StorageProp('dialogSidebar') dialogSidebar: string = COL_SIDEBAR;
-  private uiPrefStore: dataPreferences.Preferences | null = null;
+  private uiPrefs: UiPrefsRepository = new UiPrefsRepository();
 
   // 壁纸蒙层色写入 AppStorage（沉浸式适配壁纸颜色）：
   //   渐变预设 = 预设基色 + alpha(遮罩%)；图片 = 主色 + alpha(遮罩%)；
@@ -1048,45 +540,45 @@ struct Index {
   loadTermPrefs(): void {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      this.uiPrefStore = dataPreferences.getPreferencesSync(ctx, { name: 'uiprefs' });
-      this.termFontPx = this.uiPrefStore.getSync('termFontPx', 20) as number;
-      this.termLineSpacing = this.uiPrefStore.getSync('termLineSpacing', 100) as number;
-      this.termBoldNormal = this.uiPrefStore.getSync('termBoldNormal', false) as boolean;
-      this.cursorStyle = this.uiPrefStore.getSync('cursorStyle', 'block') as string;
-      this.cursorColorHex = this.uiPrefStore.getSync('cursorColorHex', '#D4D4D4') as string;
-      this.pasteConfirmMulti = this.uiPrefStore.getSync('pasteConfirmMulti', true) as boolean;
-      this.pasteExtraShortcuts = this.uiPrefStore.getSync('pasteExtraShortcuts', true) as boolean;
-      this.rendererFps = this.uiPrefStore.getSync('rendererFps', 0) as number;
-      const savedWallpaper = this.uiPrefStore.getSync('wallpaper', 'img:ms_cyan') as string;
+      this.uiPrefs.open(ctx);
+      this.termFontPx = this.uiPrefs.getNumber('termFontPx', 20);
+      this.termLineSpacing = this.uiPrefs.getNumber('termLineSpacing', 100);
+      this.termBoldNormal = this.uiPrefs.getBool('termBoldNormal', false);
+      this.cursorStyle = this.uiPrefs.getString('cursorStyle', 'block');
+      this.cursorColorHex = this.uiPrefs.getString('cursorColorHex', '#D4D4D4');
+      this.pasteConfirmMulti = this.uiPrefs.getBool('pasteConfirmMulti', true);
+      this.pasteExtraShortcuts = this.uiPrefs.getBool('pasteExtraShortcuts', true);
+      this.rendererFps = this.uiPrefs.getNumber('rendererFps', 0);
+      const savedWallpaper = this.uiPrefs.getString('wallpaper', 'img:ms_cyan');
       // 旧纯色预设 id（light/dark/fantasy/ms）迁移为新的渐变预设
       this.wallpaper = migrateWallpaperId(savedWallpaper);
-      this.wallpaperOpacity = this.uiPrefStore.getSync('wallpaperOpacity', 48) as number;
-      this.dialogOpacity = this.uiPrefStore.getSync('dialogOpacity', 30) as number;
-      this.dockOpacity = this.uiPrefStore.getSync('dockOpacity', 65) as number;
-      this.termThemeKey = this.uiPrefStore.getSync('termThemeKey', 'github-dark') as string;
+      this.wallpaperOpacity = this.uiPrefs.getNumber('wallpaperOpacity', 48);
+      this.dialogOpacity = this.uiPrefs.getNumber('dialogOpacity', 30);
+      this.dockOpacity = this.uiPrefs.getNumber('dockOpacity', 65);
+      this.termThemeKey = this.uiPrefs.getString('termThemeKey', 'github-dark');
       setTermThemeByKey(this.termThemeKey);
-      this.notifyOnDone = this.uiPrefStore.getSync('notifyOnDone', true) as boolean;
+      this.notifyOnDone = this.uiPrefs.getBool('notifyOnDone', true);
       // 监控阈值告警（设置面板「通知」分类）：三项默认都是 90%
-      this.alertEnabled = this.uiPrefStore.getSync('alertEnabled', false) as boolean;
+      this.alertEnabled = this.uiPrefs.getBool('alertEnabled', false);
       // 早期版本 CPU 默认 85%，把「还是旧默认值」的一次性抬到 90；手调过的原样保留
-      const savedAlertCpu = this.uiPrefStore.getSync('alertCpu', 90) as number;
+      const savedAlertCpu = this.uiPrefs.getNumber('alertCpu', 90);
       this.alertCpu = savedAlertCpu === 85 ? 90 : savedAlertCpu;
       if (savedAlertCpu === 85) {
-        this.uiPrefStore.putSync('alertCpu', 90);
+        this.uiPrefs.put('alertCpu', 90);
       }
-      this.alertMem = this.uiPrefStore.getSync('alertMem', 90) as number;
-      this.alertDisk = this.uiPrefStore.getSync('alertDisk', 90) as number;
+      this.alertMem = this.uiPrefs.getNumber('alertMem', 90);
+      this.alertDisk = this.uiPrefs.getNumber('alertDisk', 90);
       // 录制偏好（设置面板「录制」分类）
-      this.recAutoStart = this.uiPrefStore.getSync('recAutoStart', false) as boolean;
-      this.recRawMode = this.uiPrefStore.getSync('recRawMode', false) as boolean;
-      this.recTimestamps = this.uiPrefStore.getSync('recTimestamps', true) as boolean;
-      this.recIoLabels = this.uiPrefStore.getSync('recIoLabels', true) as boolean;
-      this.recSessionMeta = this.uiPrefStore.getSync('recSessionMeta', false) as boolean;
-      this.recRotation = this.uiPrefStore.getSync('recRotation', 'session') as string;
-      this.recRotationMb = this.uiPrefStore.getSync('recRotationMb', 8) as number;
-      this.recPathTemplate = this.uiPrefStore.getSync('recPathTemplate', '') as string;
+      this.recAutoStart = this.uiPrefs.getBool('recAutoStart', false);
+      this.recRawMode = this.uiPrefs.getBool('recRawMode', false);
+      this.recTimestamps = this.uiPrefs.getBool('recTimestamps', true);
+      this.recIoLabels = this.uiPrefs.getBool('recIoLabels', true);
+      this.recSessionMeta = this.uiPrefs.getBool('recSessionMeta', false);
+      this.recRotation = this.uiPrefs.getString('recRotation', 'session');
+      this.recRotationMb = this.uiPrefs.getNumber('recRotationMb', 8);
+      this.recPathTemplate = this.uiPrefs.getString('recPathTemplate', '');
       // 文本高亮规则：首次无数据时写入预设
-      const savedHl = this.uiPrefStore.getSync('highlightRules', '') as string;
+      const savedHl = this.uiPrefs.getString('highlightRules', '');
       if (savedHl.length > 0) {
         try {
           this.highlightRules = JSON.parse(savedHl) as HighlightRule[];
@@ -1096,20 +588,20 @@ struct Index {
       } else {
         this.highlightRules = defaultHighlightRules();
         try {
-          this.uiPrefStore.putSync('highlightRules', JSON.stringify(this.highlightRules));
+          this.uiPrefs.put('highlightRules', JSON.stringify(this.highlightRules));
         } catch (e) {
           }
       }
       // 三栏折叠状态持久化（默认都展开显示）
-      this.sidebarCollapsed = this.uiPrefStore.getSync('sidebarCollapsed', false) as boolean;
+      this.sidebarCollapsed = this.uiPrefs.getBool('sidebarCollapsed', false);
       // 左侧功能栏停留页（默认「会话」）
-      this.activityTab = this.uiPrefStore.getSync('activityTab', ACT_SESSION) as string;
-      this.monitorCollapsed = this.uiPrefStore.getSync('monitorCollapsed', false) as boolean;
+      this.activityTab = this.uiPrefs.getString('activityTab', ACT_SESSION);
+      this.monitorCollapsed = this.uiPrefs.getBool('monitorCollapsed', false);
       // 加速卡 / 容器监控开关（默认关：要用的用户在设置里自行打开，打开后首轮自动探测）
-      this.accelMonitorEnabled = this.uiPrefStore.getSync('accelMonitor', false) as boolean;
-      this.containerMonitorEnabled = this.uiPrefStore.getSync('containerMonitor', false) as boolean;
-      this.sftpCollapsed = this.uiPrefStore.getSync('sftpCollapsed', false) as boolean;
-      this.customWallpaperPath = this.uiPrefStore.getSync('customWallpaperPath', '') as string;
+      this.accelMonitorEnabled = this.uiPrefs.getBool('accelMonitor', false);
+      this.containerMonitorEnabled = this.uiPrefs.getBool('containerMonitor', false);
+      this.sftpCollapsed = this.uiPrefs.getBool('sftpCollapsed', false);
+      this.customWallpaperPath = this.uiPrefs.getString('customWallpaperPath', '');
       // 壁纸恢复完成后再刷新蒙层/弹窗派生色（否则启动时蒙层为不透明根色，壁纸被盖住）
       this.syncWallpaperTint();
     } catch (e) {
@@ -1118,45 +610,45 @@ struct Index {
   }
 
   saveTermPrefs(): void {
-    if (!this.uiPrefStore) {
+    if (!this.uiPrefs.isReady()) {
       return;
     }
     try {
-      this.uiPrefStore.putSync('termFontPx', this.termFontPx);
-      this.uiPrefStore.putSync('termLineSpacing', this.termLineSpacing);
-      this.uiPrefStore.putSync('termBoldNormal', this.termBoldNormal);
-      this.uiPrefStore.putSync('cursorStyle', this.cursorStyle);
-      this.uiPrefStore.putSync('cursorColorHex', this.cursorColorHex);
-      this.uiPrefStore.putSync('pasteConfirmMulti', this.pasteConfirmMulti);
-      this.uiPrefStore.putSync('pasteExtraShortcuts', this.pasteExtraShortcuts);
-      this.uiPrefStore.putSync('rendererFps', this.rendererFps);
-      this.uiPrefStore.putSync('wallpaper', this.wallpaper);
-      this.uiPrefStore.putSync('wallpaperOpacity', this.wallpaperOpacity);
-      this.uiPrefStore.putSync('dialogOpacity', this.dialogOpacity);
-      this.uiPrefStore.putSync('dockOpacity', this.dockOpacity);
-      this.uiPrefStore.putSync('termThemeKey', this.termThemeKey);
-      this.uiPrefStore.putSync('notifyOnDone', this.notifyOnDone);
-      this.uiPrefStore.putSync('alertEnabled', this.alertEnabled);
-      this.uiPrefStore.putSync('alertCpu', this.alertCpu);
-      this.uiPrefStore.putSync('alertMem', this.alertMem);
-      this.uiPrefStore.putSync('alertDisk', this.alertDisk);
-      this.uiPrefStore.putSync('recAutoStart', this.recAutoStart);
-      this.uiPrefStore.putSync('recRawMode', this.recRawMode);
-      this.uiPrefStore.putSync('recTimestamps', this.recTimestamps);
-      this.uiPrefStore.putSync('recIoLabels', this.recIoLabels);
-      this.uiPrefStore.putSync('recSessionMeta', this.recSessionMeta);
-      this.uiPrefStore.putSync('recRotation', this.recRotation);
-      this.uiPrefStore.putSync('recRotationMb', this.recRotationMb);
-      this.uiPrefStore.putSync('recPathTemplate', this.recPathTemplate);
-      this.uiPrefStore.putSync('sidebarCollapsed', this.sidebarCollapsed);
-      this.uiPrefStore.putSync('activityTab', this.activityTab);
-      this.uiPrefStore.putSync('monitorCollapsed', this.monitorCollapsed);
-      this.uiPrefStore.putSync('accelMonitor', this.accelMonitorEnabled);
-      this.uiPrefStore.putSync('containerMonitor', this.containerMonitorEnabled);
-      this.uiPrefStore.putSync('sftpCollapsed', this.sftpCollapsed);
-      this.uiPrefStore.putSync('customWallpaperPath', this.customWallpaperPath);
+      this.uiPrefs.put('termFontPx', this.termFontPx);
+      this.uiPrefs.put('termLineSpacing', this.termLineSpacing);
+      this.uiPrefs.put('termBoldNormal', this.termBoldNormal);
+      this.uiPrefs.put('cursorStyle', this.cursorStyle);
+      this.uiPrefs.put('cursorColorHex', this.cursorColorHex);
+      this.uiPrefs.put('pasteConfirmMulti', this.pasteConfirmMulti);
+      this.uiPrefs.put('pasteExtraShortcuts', this.pasteExtraShortcuts);
+      this.uiPrefs.put('rendererFps', this.rendererFps);
+      this.uiPrefs.put('wallpaper', this.wallpaper);
+      this.uiPrefs.put('wallpaperOpacity', this.wallpaperOpacity);
+      this.uiPrefs.put('dialogOpacity', this.dialogOpacity);
+      this.uiPrefs.put('dockOpacity', this.dockOpacity);
+      this.uiPrefs.put('termThemeKey', this.termThemeKey);
+      this.uiPrefs.put('notifyOnDone', this.notifyOnDone);
+      this.uiPrefs.put('alertEnabled', this.alertEnabled);
+      this.uiPrefs.put('alertCpu', this.alertCpu);
+      this.uiPrefs.put('alertMem', this.alertMem);
+      this.uiPrefs.put('alertDisk', this.alertDisk);
+      this.uiPrefs.put('recAutoStart', this.recAutoStart);
+      this.uiPrefs.put('recRawMode', this.recRawMode);
+      this.uiPrefs.put('recTimestamps', this.recTimestamps);
+      this.uiPrefs.put('recIoLabels', this.recIoLabels);
+      this.uiPrefs.put('recSessionMeta', this.recSessionMeta);
+      this.uiPrefs.put('recRotation', this.recRotation);
+      this.uiPrefs.put('recRotationMb', this.recRotationMb);
+      this.uiPrefs.put('recPathTemplate', this.recPathTemplate);
+      this.uiPrefs.put('sidebarCollapsed', this.sidebarCollapsed);
+      this.uiPrefs.put('activityTab', this.activityTab);
+      this.uiPrefs.put('monitorCollapsed', this.monitorCollapsed);
+      this.uiPrefs.put('accelMonitor', this.accelMonitorEnabled);
+      this.uiPrefs.put('containerMonitor', this.containerMonitorEnabled);
+      this.uiPrefs.put('sftpCollapsed', this.sftpCollapsed);
+      this.uiPrefs.put('customWallpaperPath', this.customWallpaperPath);
       this.syncWallpaperTint();
-      this.uiPrefStore.flush();
+      this.uiPrefs.flush();
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'saveTermPrefs err: %{public}s', JSON.stringify(e));
     }
@@ -1679,6 +1171,8 @@ struct Index {
     }
     // RDP / VNC 走独立弹窗，不占用标签页
     const proto = s.proto || 'ssh';
+    hilog.info(DOMAIN, 'rdpdiag', 'connectSession name=%{public}s proto=[%{public}s]',
+      s.displayName(), proto);
     if (proto === 'rdp' || proto === 'vnc') {
       this.startRdpConnect(s);
       return new TermTab(util.generateRandomUUID(true), 'none', s.displayName());
@@ -1870,6 +1364,8 @@ struct Index {
 
   // 启动远程桌面独立弹窗连接（不占用标签页）：证书预检 → rdpConnect/vncConnect → XComponent+GL 原生渲染
   startRdpConnect(s: Session): void {
+    hilog.info(DOMAIN, 'rdpdiag', 'startRdpConnect ENTER name=%{public}s proto=[%{public}s]',
+      s.displayName(), s.proto);
     // 若已有活动远程会话，先关闭旧的
     if (this.rdpState.sessionId > 0) {
       try {
@@ -1909,6 +1405,9 @@ struct Index {
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'rdpProbeCertificate threw: %{public}s', JSON.stringify(e));
     }
+    hilog.info(DOMAIN, 'rdpdiag', 'startRdpConnect probe=%{public}s fp=[%{public}s] risks=%{public}d',
+      String(probe !== null), probe !== null ? probe.fingerprintSha256 : '',
+      probe !== null ? probe.riskFlags.length : -1);
     if (probe !== null && probe.fingerprintSha256.length > 0) {
       cfg.expectedRdpCertificateFingerprintSha256 = probe.fingerprintSha256;
     }
@@ -2493,7 +1992,7 @@ struct Index {
     const lines: string[] = [];
     const sb = vt.getScrollback();
     for (let i = 0; i < sb.length; i++) {
-      lines.push(this.segsToLine(sb[i]).replace(/\s+$/, ''));
+      lines.push(segsToLine(sb[i]).replace(/\s+$/, ''));
     }
     const screen = tab.frame.lines;
     for (let j = 0; j < screen.length; j++) {
@@ -3796,7 +3295,9 @@ struct Index {
       // 先解除在途标记：成功与失败都算本轮结束，否则一次失败就让轮询停摆
       tab.monitorQuerying = false;
       if (p['ok'] === true) {
-        this.parseMonitorJson(tab, p['data'] as string);
+        parseMonitorStats(tab, p['data'] as string);
+        // 阈值告警（CPU/内存/磁盘均已更新完毕）
+        this.checkAlerts(tab);
       }
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'quick monitor parse err');
@@ -3812,7 +3313,7 @@ struct Index {
         return;
       }
       if (p['ok'] === true) {
-        this.parseSysInfo(tab, p['data'] as string);
+        parseSysInfoText(tab, p['data'] as string);
         if (tab.id === this.activeTabId && this.showSysInfo) {
           this.syncSysInfo(tab);
         }
@@ -3833,7 +3334,7 @@ struct Index {
       // 先解除在途标记：成功与失败都算本轮结束，否则一次失败就让轮询停摆
       tab.procQuerying = false;
       if (p['ok'] === true) {
-        this.parseProcs(tab, p['data'] as string);
+        parseProcsText(tab, p['data'] as string);
       }
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'quick proc parse err');
@@ -4568,7 +4069,7 @@ struct Index {
   // 更新 state / msg；closed 时移除。事件是全局的（隧道按 connection_id 归属标签）。
   private onQuickTunnelState(s: QuickTunnelState): void {
     hilog.info(DOMAIN, 'quickcore', 'tunnel state id=%{public}s status=%{public}s', s.tunnelId, s.status);
-    const state = this.mapTunnelState(s.status);
+    const state = mapTunnelRuntimeState(s.status);
     for (const tab of this.tabs) {
       const idx = tab.tunnels.findIndex((t: TunnelInfo): boolean => t.key === s.tunnelId);
       if (idx < 0) {
@@ -4598,20 +4099,6 @@ struct Index {
       }
       return;
     }
-  }
-
-  // 后端 TunnelRuntimeStatus（snake_case）→ 前端 TunnelInfo.state
-  private mapTunnelState(status: string): string {
-    if (status === 'running') {
-      return 'listening';
-    }
-    if (status === 'error') {
-      return 'error';
-    }
-    if (status === 'stopped' || status === 'disconnected') {
-      return 'closed';
-    }
-    return 'starting'; // starting | reconnecting
   }
 
   // ── 事件路由（按 sessionId 找到所属标签）────────────────────────────────
@@ -4687,7 +4174,7 @@ struct Index {
       // 新增历史行（段式带颜色）：仅入内存缓冲（每标签独立，关标签随对象释放）
       const active = this.tabs.find((t: TermTab): boolean => t.sessionId === String(sid));
       if (active) {
-        const newSegs = this.parseSegLines(data);
+        const newSegs = parseSegLines(data, this.decoder);
         hilog.info(DOMAIN, 'quickcore', 'term lines +{public}d total={public}d', newSegs.length, active.histSegs.length + newSegs.length);
         const added = newSegs.length;
         active.histSegs.push(...newSegs);
@@ -4706,7 +4193,7 @@ struct Index {
     } else if (type === EVT_SCREEN) {
       // 本地回看中：保留该标签的本地视口位置（Rust 侧始终回实时屏 view_offset=0）
       const prevOffset = tab.frame.viewOffset;
-      const newFrame = this.parseScreen(data);
+      const newFrame = parseScreenFrame(data, this.decoder);
       // 后台通知：记录最近输出时刻（用于判定「后台命令执行完成」）
       this.lastTermOutputTick = Date.now();
       if (AppStorage.get<boolean>('appInBackground') === true) {
@@ -4865,15 +4352,15 @@ struct Index {
       }
     } else if (type === EVT_MONITOR) {
       tab.monitoring = false;
-      this.parseMonitor(tab, this.decoder.decodeToString(data));
+      parseMonitorText(tab, this.decoder.decodeToString(data));
     } else if (type === EVT_SYSINFO) {
-      this.parseSysInfo(tab, this.decoder.decodeToString(data));
+      parseSysInfoText(tab, this.decoder.decodeToString(data));
       this.tabs = this.tabs.slice();
       if (isActive && this.showSysInfo) {
         this.syncSysInfo(tab);
       }
     } else if (type === EVT_PROC) {
-      this.parseProcs(tab, this.decoder.decodeToString(data));
+      parseProcsText(tab, this.decoder.decodeToString(data));
       tab.procQuerying = false;
     } else if (type === EVT_CWD) {
       // 终端 cwd 跟随（shell 集成 OSC 7）：cd 后文件面板自动切到远端当前目录。
@@ -4949,32 +4436,13 @@ struct Index {
       }
     } else if (type === EVT_TUNNEL) {
       // 隧道状态上报：按 key 增量更新（-L/-D/-R 启动/错误/关闭逐条回报）
-      this.parseTunnel(tab, this.decoder.decodeToString(data));
-    }
-  }
-
-  // 解析 EVT_TUNNEL JSON，增量更新 tab.tunnels；活动标签同步组件级镜像
-  private parseTunnel(tab: TermTab, json: string): void {
-    let info: TunnelInfo;
-    try {
-      info = JSON.parse(json) as TunnelInfo;
-    } catch (e) {
-      return;
-    }
-    const list = tab.tunnels.slice();
-    const idx = list.findIndex((t: TunnelInfo): boolean => t.key === info.key);
-    if (info.state === 'closed') {
-      if (idx >= 0) {
-        list.splice(idx, 1);
+      const merged = mergeTunnelEvent(tab, this.decoder.decodeToString(data));
+      if (merged !== null) {
+        tab.tunnels = merged;
+        if (tab.id === this.activeTabId) {
+          this.tunnels = merged;
+        }
       }
-    } else if (idx >= 0) {
-      list.splice(idx, 1, info);
-    } else {
-      list.push(info);
-    }
-    tab.tunnels = list;
-    if (tab.id === this.activeTabId) {
-      this.tunnels = list;
     }
   }
 
@@ -4985,24 +4453,6 @@ struct Index {
     this.tunnelTarget = '';
     this.tunnelName = '';
     this.showTunnelDialog = true;
-  }
-
-  // 解析 "host:port"（host 可省略，默认 127.0.0.1）
-  private parseHostPort(s: string): TunnelAddr | null {
-    const str = s.trim();
-    if (str === '') {
-      return null;
-    }
-    const idx = str.lastIndexOf(':');
-    if (idx < 0) {
-      return null;
-    }
-    const host = idx === 0 ? '127.0.0.1' : str.substring(0, idx);
-    const port = parseInt(str.substring(idx + 1));
-    if (isNaN(port) || port <= 0 || port > 65535) {
-      return null;
-    }
-    return { host: host, port: port };
   }
 
   // 提交隧道：复用当前会话凭据构造 SshConfig + TunnelConfig，调用 quickTunnelStart
@@ -5017,10 +4467,10 @@ struct Index {
       this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
       return;
     }
-    const listen = this.parseHostPort(this.tunnelListen);
+    const listen = parseTunnelAddr(this.tunnelListen);
     const target: TunnelAddr | null = this.tunnelKind === 'D'
       ? { host: '0.0.0.0', port: 0 }
-      : this.parseHostPort(this.tunnelTarget);
+      : parseTunnelAddr(this.tunnelTarget);
     if (!listen || !target) {
       this.getUIContext().getPromptAction().showToast({ message: '请输入有效的监听地址与目标地址（host:port）' });
       return;
@@ -5507,257 +4957,26 @@ struct Index {
     this.showTextInput = true;
   }
 
-  // ── 系统监控数据解析（写入指定标签）────────────────────────────────────
-  parseMonitor(tab: TermTab, text: string): void {
-    const lines = text.split('\n');
-    let cpu: number[] = [];
-    const mem: Map<string, number> = new Map();
-    const netRxTx: Map<string, number[]> = new Map();
-    const disks: DiskInfo[] = [];
-    let inDf = false;
-    for (const raw of lines) {
-      const line = raw.trim();
-      if (line.length === 0) {
-        continue;
-      }
-      if (line === '__DF__') {
-        inDf = true;
-        continue;
-      }
-      if (line.startsWith('cpu ') || line.startsWith('cpu\t')) {
-        const parts = line.split(/\s+/);
-        cpu = parts.slice(1).map((s: string): number => parseInt(s) || 0);
-        continue;
-      }
-      if (inDf) {
-        const parts = line.split(/\s+/);
-        // 数据行判定：第二列是纯数字（header 的 "1024-blocks"/"1K-blocks" 含非数字字符；
-        // 本地化 header 如 "文件系统" 也非数字，可一并跳过）
-        if (parts.length >= 6 && /^\d+$/.test(parts[1])) {
-          const path = parts[parts.length - 1];
-          const sizeKb = parseInt(parts[1]) || 0;
-          const availKb = parseInt(parts[3]) || 0;
-          if (sizeKb > 0) {
-            disks.push(new DiskInfo(path, this.fmtSize(availKb * 1024), this.fmtSize(sizeKb * 1024),
-              Math.min(1, Math.max(0, (sizeKb - availKb) / sizeKb))));
-            }
-          }
-        continue;
-      }
-      const colon = line.indexOf(':');
-      if (colon <= 0) {
-        continue;
-      }
-      const key = line.substring(0, colon).trim();
-      const rest = line.substring(colon + 1).trim();
-      if (key.startsWith('Mem') || key.startsWith('Swap') || key === 'Buffers' || key === 'Cached') {
-        const kv = rest.split(/\s+/);
-        mem.set(key, parseInt(kv[0]) || 0);
-      } else {
-        const kv = rest.split(/\s+/).map((s: string): number => parseInt(s) || 0);
-        if (kv.length >= 9) {
-          netRxTx.set(key, [kv[0], kv[8]]);
-          }
-      }
-    }
-
-    if (cpu.length >= 5) {
-      const idleIdx = 3;
-      const iowaitIdx = 4;
-      const total = cpu.reduce((a: number, b: number): number => a + b, 0);
-      const idle = cpu[idleIdx] + (cpu[iowaitIdx] || 0);
-      if (tab.cpuPrev.length >= 5) {
-        const prevTotal = tab.cpuPrev.reduce((a: number, b: number): number => a + b, 0);
-        const prevIdle = tab.cpuPrev[idleIdx] + (tab.cpuPrev[iowaitIdx] || 0);
-        const dt = total - prevTotal;
-        const di = idle - prevIdle;
-        if (dt > 0) {
-          tab.cpuUsage = Math.min(100, Math.max(0, Math.round((dt - di) / dt * 100)));
-          }
-      }
-      tab.cpuPrev = cpu;
-    }
-
-    const memTotal = mem.get('MemTotal') || 0;
-    const memAvail = mem.get('MemAvailable') || mem.get('MemFree') || 0;
-    if (memTotal > 0) {
-      tab.memUsage = Math.min(100, Math.round((memTotal - memAvail) / memTotal * 100));
-      tab.memUsed = this.fmtSize((memTotal - memAvail) * 1024);
-      tab.memTotal = this.fmtSize(memTotal * 1024);
-    }
-    const swapTotal = mem.get('SwapTotal') || 0;
-    const swapFree = mem.get('SwapFree') || 0;
-    if (swapTotal > 0) {
-      tab.swapUsage = Math.min(100, Math.round((swapTotal - swapFree) / swapTotal * 100));
-      tab.swapUsed = this.fmtSize((swapTotal - swapFree) * 1024);
-      tab.swapTotal = this.fmtSize(swapTotal * 1024);
-    }
-
-    let iface = '';
-    let rx = 0;
-    let tx = 0;
-    netRxTx.forEach((kv: number[], name: string): void => {
-      if (name === 'lo' || iface !== '') {
-        return;
-      }
-      iface = name;
-      rx = kv[0];
-      tx = kv[1];
-    });
-    if (iface !== '') {
-      tab.netIface = iface;
-      const now = Date.now();
-      const dt = (now - tab.lastMonitorTick) / 1000;
-      if (tab.lastMonitorTick > 0 && dt > 0.5) {
-        const downRate = Math.max(0, (rx - tab.netPrev.rx) / dt);
-        const upRate = Math.max(0, (tx - tab.netPrev.tx) / dt);
-        tab.netDown = this.fmtRate(downRate);
-        tab.netUp = this.fmtRate(upRate);
-        // 采样入历史（保底窗口 60 个点，供 sparkline 渲染）
-        tab.netHistory = tab.netHistory.concat(Math.min(1e6, downRate)).slice(-60);
-        tab.localHistory = tab.localHistory.concat(0).slice(-60);
-      }
-      tab.lastMonitorTick = now;
-      tab.netPrev = new NetCounter(rx, tx);
-    }
-    tab.diskList = disks.slice(0, 8);
-  }
-
-  // 解析 quick-monitor 的结构化 JSON（RemoteStats）：
-  // CPU 使用率与网络速率已由 Rust 采样器跨次差分计算，这里只做单位格式化与历史入栈。
-  parseMonitorJson(tab: TermTab, text: string): void {
-    let s: RemoteMonitorStats;
-    try {
-      s = JSON.parse(text) as RemoteMonitorStats;
-    } catch (e) {
-      return;
-    }
-    // CPU（usage 可能为 null：采样器尚在预热）
-    if (s.cpu !== undefined && s.cpu !== null) {
-      const cu: number | null = s.cpu.usage;
-      if (cu !== null && cu !== undefined) {
-        tab.cpuUsage = Math.min(100, Math.max(0, Math.round(cu)));
-      }
-    }
-    // 内存：新数据源无总量字段，已用 + 可用 ≈ 总量；cached 单列展示
-    if (s.memory !== undefined && s.memory !== null) {
-      const total = s.memory.used + s.memory.available;
-      if (total > 0) {
-        tab.memUsage = Math.min(100, Math.round(s.memory.used / total * 100));
-        tab.memUsed = this.fmtSize(s.memory.used);
-        tab.memTotal = this.fmtSize(total);
-        tab.cacheUsage = Math.min(100, Math.round(s.memory.cached / total * 100));
-        tab.cacheUsed = this.fmtSize(s.memory.cached);
-        tab.cacheTotal = this.fmtSize(total);
-      }
-    }
-    // 负载（1/5/15 分钟）
-    if (s.load !== undefined && s.load !== null) {
-      tab.loadText = s.load.load1.toFixed(2) + ' / ' + s.load.load5.toFixed(2) + ' / ' + s.load.load15.toFixed(2);
-    }
-    // 网络：Rust 已排除 lo 与虚拟网卡，汇总速率可直接使用
-    if (s.network_summary !== undefined && s.network_summary !== null) {
-      tab.netDown = this.fmtRate(s.network_summary.rx_bytes_per_sec);
-      tab.netUp = this.fmtRate(s.network_summary.tx_bytes_per_sec);
-      tab.netHistory = tab.netHistory.concat(Math.min(1e6, s.network_summary.rx_bytes_per_sec)).slice(-60);
-      tab.localHistory = tab.localHistory.concat(0).slice(-60);
-    }
-    if (s.networks !== undefined && s.networks !== null && s.networks.length > 0) {
-      tab.netIface = s.networks[0].nic;
-    }
-    // 磁盘
-    if (s.disks !== undefined && s.disks !== null) {
-      const list: DiskInfo[] = [];
-      for (const d of s.disks) {
-        if (d.total > 0) {
-          list.push(new DiskInfo(d.mount, this.fmtSize(d.available), this.fmtSize(d.total),
-            Math.min(1, Math.max(0, d.use_percent / 100))));
-        }
-      }
-      tab.diskList = list.slice(0, 8);
-    }
-    // 趋势入栈：10s 一点（监控 2s 一轮，逐轮入栈会把 30 点窗口压成 1 分钟）
-    const nowTick = Date.now();
-    if (tab.trendTick === 0 || nowTick - tab.trendTick >= TREND_INTERVAL_MS) {
-      tab.trendTick = nowTick;
-      tab.cpuHistory = tab.cpuHistory.concat(tab.cpuUsage).slice(-TREND_POINTS);
-      tab.memHistory = tab.memHistory.concat(tab.memUsage).slice(-TREND_POINTS);
-    }
-    // 阈值告警（CPU/内存/磁盘均已更新完毕）
-    this.checkAlerts(tab);
-  }
-
-  // 解析 EVT_PROC：__ME__ 后为有效用户名，
-  // __PS__ 后为 ps 行；首列非数字（表头 PID）自动跳过，命令列合并内部空格。
-  private parseProcs(tab: TermTab, text: string): void {
-    const meIdx = text.indexOf('__ME__');
-    const psIdx = text.indexOf('__PS__');
-    if (meIdx >= 0) {
-      const meEnd = psIdx >= 0 ? psIdx : text.length;
-      const meLine = text.substring(meIdx + 6, meEnd).trim().split('\n')[0].trim();
-      if (meLine.length > 0) {
-        tab.procUser = meLine;
-      }
-    }
-    if (psIdx < 0) {
-      return;
-    }
-    const rows: ProcRow[] = [];
-    for (const raw of text.substring(psIdx + 6).split('\n')) {
-      const line = raw.trim();
-      if (line.length === 0) {
-        continue;
-      }
-      const parts = line.split(/\s+/);
-      if (parts.length < 5) {
-        continue;
-      }
-      const pid = parseInt(parts[0]);
-      if (isNaN(pid)) {
-        continue; // 表头行 "PID USER ..."
-      }
-      const cpuV = parseFloat(parts[2]) || 0;
-      // ProcRow 是 @Observed 类：必须构造实例再赋值，监听才能生效
-      const row = new ProcRow();
-      row.pid = String(pid);
-      row.user = parts[1];
-      row.cpu = cpuV.toFixed(1);
-      row.mem = (parseFloat(parts[3]) || 0).toFixed(1);
-      row.command = parts.slice(4).join(' ');
-      row.cpuV = Math.min(100, Math.max(0, cpuV));
-      rows.push(row);
-      if (rows.length >= 15) {
-        break; // 远端 head -n 16 已限 top-15，此处兜底
-      }
-    }
-    tab.procs = rows;
-  }
+  // ── 系统监控 / 进程 / 系统信息数据解析已抽出（MVVM 整改 P1）──────────────
+  //   model/remote/MonitorProtocolParser.ets  parseMonitorText / parseMonitorStats / parseProcsText
+  //   model/remote/SysInfoProtocolParser.ets  parseSysInfoText
 
   // ── SFTP 文件管理（按标签操作）─────────────────────────────────────────
   parseSftpList(tab: TermTab, txt: string): void {
-    try {
-      // 响应格式 {"path":"/xx","entries":[...]}：path 是请求路径。
-      // 快速连点多个节点时"当前路径"已变，目录树数据必须按响应携带的
-      // 请求路径归位（treeDirs 的键），否则挂错节点、展开后无内容
-      const wrapper = JSON.parse(txt) as Record<string, Object>;
-      const dirPath = wrapper['path'] as string;
-      const arr = wrapper['entries'] as object[];
-      const list: SftpEntry[] = [];
-      for (const item of arr) {
-        const obj = item as Record<string, Object>;
-        const name = obj['name'] as string;
-        const isDir = obj['is_dir'] as boolean;
-        const size = obj['size'] as number;
-        const mtime = obj['mtime'] as number;
-        list.push(new SftpEntry(name, isDir, size, mtime));
+    // 解码与排序在 model 层完成（纯函数，便于单测）
+    const decoded = decodeSftpList(txt);
+    if (decoded === null) {
+      hilog.info(DOMAIN, 'quickcore', 'parseSftpList err: %{public}s', txt.substring(0, 100));
+      tab.sftpEntries = [];
+      if (tab.id === this.activeTabId) {
+        this.setSftpEntries([]);
       }
-      list.sort((a: SftpEntry, b: SftpEntry): number => {
-        if (a.isDir !== b.isDir) {
-          return a.isDir ? -1 : 1;
-          }
-        return a.name < b.name ? -1 : 1;
-      });
-      const dirsOnly = list.filter((e: SftpEntry): boolean => e.isDir);
+      return;
+    }
+    const dirPath = decoded.dirPath;
+    const list = decoded.list;
+    const dirsOnly = decoded.dirsOnly;
+    try {
       // cd 补全专用响应：只填充补全列表，文件面板保持原目录（回车执行 cd 后经 OSC 7 跟随）
       if (this.cdPopupOpen && this.cdReqPath !== '' && dirPath === this.cdReqPath) {
         this.cdReqPath = '';
@@ -6229,7 +5448,7 @@ struct Index {
 
   // ── 传输记录（preferences 持久化）──────────
   @State transfers: TransferItem[] = [];
-  private prefStore: dataPreferences.Preferences | null = null;
+  private transfersRepo: TransferHistoryRepository = new TransferHistoryRepository();
 
   // ── 详细系统信息（手动触发一次性采集）──────
   @State showSysInfo: boolean = false;
@@ -6485,43 +5704,14 @@ struct Index {
 
   // 从 preferences 加载传输记录（懒加载，仅首次）
   private async loadTransfers(): Promise<void> {
-    if (this.prefStore) {
-      return;
-    }
-    try {
-      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const store = await dataPreferences.getPreferences(ctx, 'transfers');
-      this.prefStore = store;
-      const raw = (await store.get('list', '')) as string;
-      if (raw.length > 0) {
-        const arr = JSON.parse(raw) as TransferItem[];
-        // 兼容旧版本记录：补默认方向为「下载」
-        arr.forEach((t: TransferItem): void => {
-          if (!t.dir) {
-            t.dir = '下载';
-            }
-        });
-        this.transfers = arr;
-      }
-    } catch (e) {
+    const list = await this.transfersRepo.load(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    if (list !== null) {
+      this.transfers = list;
     }
   }
 
   private saveTransfers(): void {
-    const write = (): void => {
-      if (this.prefStore) {
-        this.prefStore.put('list', JSON.stringify(this.transfers)).then((): void => {
-          this.prefStore?.flush();
-        });
-      }
-    };
-    if (!this.prefStore) {
-      this.loadTransfers().then((): void => {
-        write();
-      });
-      return;
-    }
-    write();
+    this.transfersRepo.save(this.getUIContext().getHostContext() as common.UIAbilityContext, this.transfers);
   }
 
   clearTransfers(): void {
@@ -6537,11 +5727,11 @@ struct Index {
   // ── 命令片段库 ─────────────────────────────────────────────────────────
   // 从偏好存储加载（uiPrefStore 在 loadTermPrefs 初始化）
   private loadSnippets(): void {
-    if (!this.uiPrefStore) {
+    if (!this.uiPrefs.isReady()) {
       return;
     }
     try {
-      const raw = this.uiPrefStore.getSync('snippetList', '') as string;
+      const raw = this.uiPrefs.getString('snippetList', '');
       if (raw.length > 0) {
         this.snippets = JSON.parse(raw) as Snippet[];
       }
@@ -6551,12 +5741,12 @@ struct Index {
   }
 
   private saveSnippets(): void {
-    if (!this.uiPrefStore) {
+    if (!this.uiPrefs.isReady()) {
       return;
     }
     try {
-      this.uiPrefStore.putSync('snippetList', JSON.stringify(this.snippets));
-      this.uiPrefStore.flush();
+      this.uiPrefs.put('snippetList', JSON.stringify(this.snippets));
+      this.uiPrefs.flush();
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'saveSnippets err');
     }
@@ -7318,11 +6508,11 @@ struct Index {
 
   // ── 收藏夹持久化 ──────────────────────────────────────────────────────
   private loadFavorites(): void {
-    if (!this.uiPrefStore) {
+    if (!this.uiPrefs.isReady()) {
       return;
     }
     try {
-      const raw = this.uiPrefStore.getSync('sftpFavorites', '') as string;
+      const raw = this.uiPrefs.getString('sftpFavorites', '');
       if (raw.length > 0) {
         this.favorites = JSON.parse(raw) as string[];
       }
@@ -7332,12 +6522,12 @@ struct Index {
   }
 
   private saveFavorites(): void {
-    if (!this.uiPrefStore) {
+    if (!this.uiPrefs.isReady()) {
       return;
     }
     try {
-      this.uiPrefStore.putSync('sftpFavorites', JSON.stringify(this.favorites));
-      this.uiPrefStore.flush();
+      this.uiPrefs.put('sftpFavorites', JSON.stringify(this.favorites));
+      this.uiPrefs.flush();
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'saveFavorites err');
     }
@@ -7672,30 +6862,13 @@ struct Index {
   }
 
 
-  // 保留空白：空格/制表符替换为非断行空格，避免 Text 组件折叠缩进
-  preserveSpaces(s: string): string {
-    return SyntaxHighlighter.preserveSpaces(s);
-  }
+  // 保留空白 / 高亮行键值已随高亮内容体移入 view/SftpHlBody.ets（MVVM 整改 P4）：
+  //   SyntaxHighlighter.preserveSpaces / SftpHlBody.hlLineKey / SftpHlBody.hlTokenKey
 
   // 重算高亮行：加载文件、编辑输入后都必须调用（见 hlLines 注释——
   // @Builder 内通过方法读 @State 不会被追踪，故结果必须显式存进 @State）
   refreshHlLines(): void {
     this.hlLines = this.highlighter.lines(this.sftpTextContent, this.sftpTextPath);
-  }
-
-  // 高亮行 / token 的 ForEach 键值。必须把内容拼进键里：键值不变时 ForEach 会
-  // 直接复用旧节点，只按行号做键在「行数不变、内容变了」时会停留在旧文本上。
-  // 行号仍要保留——相邻的重复行（空格行、空行）内容相同，只靠内容无法保证键唯一。
-  private hlLineKey(line: HlToken[], li: number): string {
-    let text: string = '';
-    for (let k = 0; k < line.length; k++) {
-      text += line[k].text;
-    }
-    return li.toString() + '|' + text;
-  }
-
-  private hlTokenKey(tok: HlToken, ti: number): string {
-    return ti.toString() + '|' + tok.color + '|' + tok.text;
   }
 
   // 内容区最大高度（vp）：弹窗最高 88% 屏高，减去标题栏/状态栏/边框/边距。
@@ -7818,125 +6991,8 @@ struct Index {
   }
 
   // ── 终端屏幕解析 / 绘制 ────────────────────────────────────────────────
-  parseScreen(data: Uint8Array): ScreenFrame {
-    const f = new ScreenFrame();
-    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
-    let off = 0;
-    f.rows = dv.getUint32(off, true);
-    off += 4;
-    f.cols = dv.getUint32(off, true);
-    off += 4;
-    f.cursorRow = dv.getUint32(off, true);
-    off += 4;
-    f.cursorCol = dv.getUint32(off, true);
-    off += 4;
-    f.isAlt = data[off];
-    off += 1;
-    f.scrollMax = dv.getUint32(off, true);
-    off += 4;
-    f.viewOffset = dv.getUint32(off, true);
-    off += 4;
-    for (let r = 0; r < f.rows; r++) {
-      const lineLen = dv.getUint16(off, true);
-      off += 2;
-      const lineEnd = off + lineLen;
-      const segCount = data[off];
-      off += 1;
-      const segs: ScreenSegment[] = [];
-      let lineText = '';
-      for (let i = 0; i < segCount && off < lineEnd; i++) {
-        const fgCode = dv.getUint16(off, true);
-        const bgCode = dv.getUint16(off + 2, true);
-        const flags = data[off + 4];
-        const col = dv.getUint16(off + 5, true);
-        const cells = dv.getUint16(off + 7, true);
-        const textLen = dv.getUint16(off + 9, true);
-        off += 11;
-        let fg = '';
-        let bg = '';
-        if (fgCode === 257) {
-          const r0 = data[off];
-          const g0 = data[off + 1];
-          const b0 = data[off + 2];
-          off += 3;
-          fg = '#' + [r0, g0, b0].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
-        } else if (fgCode > 0) {
-          fg = idxToColor(fgCode - 1);
-          }
-        if (bgCode === 257) {
-          const r0 = data[off];
-          const g0 = data[off + 1];
-          const b0 = data[off + 2];
-          off += 3;
-          bg = '#' + [r0, g0, b0].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
-        } else if (bgCode > 0) {
-          bg = idxToColor(bgCode - 1);
-          }
-        const sub = data.subarray(off, off + textLen);
-        off += textLen;
-        const text = this.decoder.decodeToString(sub);
-        segs.push(new ScreenSegment(fg, bg, (flags & 1) !== 0, (flags & 2) !== 0, col, cells, text));
-        lineText += text;
-      }
-      off = lineEnd;
-      f.segs.push(segs);
-      f.lines.push(lineText);
-    }
-    return f;
-  }
-
-  // 解析历史行段数据（EVT_TERM_LINES payload）：每行 = lineLen(u16) + segCount(u8) + 段序列，
-  // 段格式与 parseScreen 完全一致，返回每行一段数组。
-  parseSegLines(data: Uint8Array): ScreenSegment[][] {
-    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
-    const rows: ScreenSegment[][] = [];
-    const end = data.byteLength;
-    let off = 0;
-    while (off + 3 <= end) {
-      const lineLen = dv.getUint16(off, true);
-      off += 2;
-      const lineEnd = off + lineLen;
-      const segCount = data[off];
-      off += 1;
-      const segs: ScreenSegment[] = [];
-      for (let i = 0; i < segCount && off < lineEnd; i++) {
-        const fgCode = dv.getUint16(off, true);
-        const bgCode = dv.getUint16(off + 2, true);
-        const flags = data[off + 4];
-        const col = dv.getUint16(off + 5, true);
-        const cells = dv.getUint16(off + 7, true);
-        const textLen = dv.getUint16(off + 9, true);
-        off += 11;
-        let fg = '';
-        let bg = '';
-        if (fgCode === 257) {
-          const r0 = data[off];
-          const g0 = data[off + 1];
-          const b0 = data[off + 2];
-          off += 3;
-          fg = '#' + [r0, g0, b0].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
-        } else if (fgCode > 0) {
-          fg = idxToColor(fgCode - 1);
-          }
-        if (bgCode === 257) {
-          const r0 = data[off];
-          const g0 = data[off + 1];
-          const b0 = data[off + 2];
-          off += 3;
-          bg = '#' + [r0, g0, b0].map((x: number): string => x.toString(16).padStart(2, '0')).join('');
-        } else if (bgCode > 0) {
-          bg = idxToColor(bgCode - 1);
-          }
-        const sub = data.subarray(off, off + textLen);
-        off += textLen;
-        const text = this.decoder.decodeToString(sub);
-        segs.push(new ScreenSegment(fg, bg, (flags & 1) !== 0, (flags & 2) !== 0, col, cells, text));
-      }
-      off = lineEnd;
-      rows.push(segs);
-    }
-    return rows;
-  }
+  // 屏幕/历史行段二进制解析已抽出（MVVM 整改 P1）：model/remote/ScreenProtocol.ets
+  //   parseScreenFrame(data, decoder) / parseSegLines(data, decoder) / segsToLine(segs)
 
   // 回看视图：用本地历史段缓冲绘制（与实时屏一致带彩色，底部实时屏行也走段渲染）
   drawHistoryView(): void {
@@ -9306,7 +8362,7 @@ struct Index {
     const sb = vt.getScrollback();
     const sm = sb.length;
     for (let i = 0; i < sm; i++) {
-      if (this.segsToLine(sb[i]).includes(q)) {
+      if (segsToLine(sb[i]).includes(q)) {
         hits.push(i);
       }
     }
@@ -9324,15 +8380,6 @@ struct Index {
     } else {
       this.draw();
     }
-  }
-
-  // 段式行 → 纯文本（拼接各段 text，忽略颜色/列号）
-  private segsToLine(segs: ScreenSegment[]): string {
-    let s = '';
-    for (let k = 0; k < segs.length; k++) {
-      s += segs[k].text;
-    }
-    return s;
   }
 
   // 打开顶部搜索栏（Ctrl+F）
@@ -9426,12 +8473,12 @@ struct Index {
 
   // 保存高亮规则并重算当前帧
   private saveHighlightRules(): void {
-    if (!this.uiPrefStore) {
+    if (!this.uiPrefs.isReady()) {
       return;
     }
     try {
-      this.uiPrefStore.putSync('highlightRules', JSON.stringify(this.highlightRules));
-      this.uiPrefStore.flush();
+      this.uiPrefs.put('highlightRules', JSON.stringify(this.highlightRules));
+      this.uiPrefs.flush();
     } catch (e) {
     }
     this.recomputeHl();
@@ -10193,120 +9240,25 @@ struct Index {
     })
   }
 
+  // 证书内容体（实现见 view/RdpCertBodyView.ets）。
+  // 必须经 @Builder 中转：DialogShell 的 content 是普通闭包，不是声明式构建上下文，
+  // 在其中直接实例化自定义组件会抛 "class constructor cannot called without 'new'"，
+  // 表现为弹窗渲染失败且点击「没有任何反应」。
   @Builder
   rdpCertBody() {
-    Column({ space: SP_L }) {
-        Text('远程桌面证书验证')
-          .fontSize(FONT_S)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(COL_FG)
-        Text(this.rdpProbe !== null ? (this.rdpProbe.host + ':' + this.rdpProbe.port) : '')
-          .fontSize(FONT_XS)
-          .fontColor(T_TEXT_SECONDARY)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (this.rdpProbe !== null && this.rdpProbe.riskFlags.length > 0) {
-          Text('风险: ' + this.rdpProbe.riskFlags.join(' / '))
-            .fontSize(FONT_XS)
-            .fontColor('#E5A50A')
-            .width('100%')
-            .textAlign(TextAlign.Center)
-            .maxLines(3)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        Text('SHA256 指纹\n' + (this.rdpProbe !== null ? this.rdpProbe.fingerprintSha256 : ''))
-          .fontSize(FONT_XS)
-          .fontColor(T_TEXT_MUTED)
-          .maxLines(8)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-          .textAlign(TextAlign.Center)
-        if (this.rdpProbe !== null && this.rdpProbe.subject.length > 0) {
-          Text('证书主体: ' + this.rdpProbe.subject)
-            .fontSize(FONT_XS)
-            .fontColor(T_TEXT_MUTED)
-            .width('100%')
-            .textAlign(TextAlign.Center)
-            .maxLines(3)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        Row({ space: SP_S }) {
-          Button('拒绝')
-            .layoutWeight(1)
-            .height(34)
-            .fontSize(FONT_XS)
-            .backgroundColor(T_BTN_SECONDARY)
-            .fontColor(COL_FG)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-            .onClick((): void => {
-              this.rdpRespondCert(false);
-            })
-          Button('接受')
-            .layoutWeight(1)
-            .height(34)
-            .fontSize(FONT_XS)
-            .backgroundColor(T_ACCENT)
-            .fontColor(Color.White)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-            .onClick((): void => {
-              this.rdpRespondCert(true);
-            })
-        }
-        .width('100%')
-      }
-    .width('100%')
-    .padding(SP_XL)
-    .alignItems(HorizontalAlign.Center)
+    RdpCertBodyView({
+      hostPort: this.rdpProbe !== null ? (this.rdpProbe.host + ':' + this.rdpProbe.port) : '',
+      riskText: (this.rdpProbe !== null && this.rdpProbe.riskFlags.length > 0)
+        ? this.rdpProbe.riskFlags.join(' / ') : '',
+      fingerprint: this.rdpProbe !== null ? this.rdpProbe.fingerprintSha256 : '',
+      subject: (this.rdpProbe !== null && this.rdpProbe.subject.length > 0) ? this.rdpProbe.subject : '',
+      onRespond: (accept: boolean): void => {
+        this.rdpRespondCert(accept);
+      },
+    })
   }
 
-  // ── UI Builders：录制状态条 ─────────────────────────────────────────────
-  // 有会话在录制时常驻于标签栏下方：当前会话显示已录时长与停止按钮，
-  // 后台会话录制时也给出计数提示（否则切走标签后录制状态不可见）。
-  @Builder
-  recBar() {
-    Row() {
-      Circle({ width: 8, height: 8 })
-        .fill(T_DANGER)
-        .margin({ right: SP_S })
-      Text(this.termRecording
-        ? ('录制中 ' + this.recElapsed)
-        : ('后台录制中 · ' + this.recordingTabIds().length + ' 个会话'))
-        .fontSize(FONT_XS)
-        .fontColor(T_TEXT_PRIMARY)
-        .layoutWeight(1)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-      if (this.termRecording) {
-        Text('停止')
-          .fontSize(FONT_XS)
-          .fontColor(T_DANGER)
-          .padding({ left: SP_M, right: SP_M, top: 2, bottom: 2 })
-          .borderRadius(RAD_XS)
-          .border({ width: 1, color: T_DANGER })
-          .onClick((): void => {
-            // 走既有流程：停止后自动弹出系统保存选择器
-            this.toggleRecording();
-          })
-      }
-      Text('录制文件')
-        .fontSize(FONT_XS)
-        .fontColor(T_TEXT_SECONDARY)
-        .padding({ left: SP_M, right: SP_M, top: 2, bottom: 2 })
-        .margin({ left: SP_S })
-        .borderRadius(RAD_XS)
-        .border({ width: 1, color: T_BORDER_SUBTLE })
-        .onClick((): void => {
-          this.showRecManager = true;
-        })
-    }
-    .width('100%')
-    .height(26)
-    .padding({ left: SP_M, right: SP_S })
-    .backgroundColor(T_BG_ELEVATED)
-    .borderRadius(RAD_XS)
-    .margin({ bottom: 2 })
-    .alignItems(VerticalAlign.Center)
-  }
+  // 录制状态条已抽出（MVVM 整改 P3）：view/RecBarView.ets
 
   // 刷新环境横幅（连接成功 / 切换标签 / 保存会话后调用）。
   // 改动点集中在这一处，横幅只认 @State，绕开嵌套属性的观察不确定性。
@@ -10504,210 +9456,8 @@ struct Index {
     .border({ width: { bottom: 1 }, color: COL_BORDER })
   }
 
-  @Builder
-  pathToolbar() {
-    Row() {
-      Text('Files')
-        .fontSize(FONT_S)
-        .fontColor(this.fileTab === 0 ? Color.White : COL_FG_DIM)
-        .padding({ left: SP_M, right: SP_M, top: 5, bottom: 5 })
-        .borderRadius(RAD_XS)
-        .backgroundColor(this.fileTab === 0 ? COL_ACCENT : Color.Transparent)
-        .hoverEffect(HoverEffect.None)
-        .onClick((): void => {
-          this.fileTab = 0;
-        })
-      Text('收藏')
-        .fontSize(FONT_S)
-        .fontColor(this.fileTab === 1 ? Color.White : COL_FG_DIM)
-        .padding({ left: SP_M, right: SP_M, top: 5, bottom: 5 })
-        .borderRadius(RAD_XS)
-        .backgroundColor(this.fileTab === 1 ? COL_ACCENT : Color.Transparent)
-        .margin({ left: SP_S })
-        .hoverEffect(HoverEffect.None)
-        .onClick((): void => {
-          this.fileTab = 1;
-        })
-      Text('Tunnels')
-        .fontSize(FONT_S)
-        .fontColor(this.fileTab === 2 ? Color.White : COL_FG_DIM)
-        .padding({ left: SP_M, right: SP_M, top: 5, bottom: 5 })
-        .borderRadius(RAD_XS)
-        .backgroundColor(this.fileTab === 2 ? COL_ACCENT : Color.Transparent)
-        .margin({ left: SP_S })
-        .hoverEffect(HoverEffect.None)
-        .onClick((): void => {
-          this.fileTab = 2;
-        })
-      Text(this.sftpPath)
-        .fontSize(FONT_XS)
-        .fontColor(COL_FG)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .layoutWeight(1)
-        .margin({ left: SP_M })
-      SymbolGlyph($r('sys.symbol.plus_square_on_square'))
-        .fontSize(15)
-        .fontColor([COL_FG_DIM])
-        .width(30)
-        .hoverEffect(HoverEffect.None)
-        .onClick((): void => {
-          this.copySelected();
-        })
-      Text('📋')
-        .fontSize(14)
-        .fontColor(COL_FG_DIM)
-        .width(30)
-        .textAlign(TextAlign.Center)
-        .hoverEffect(HoverEffect.None)
-        .onClick((): void => {
-          this.pasteAction();
-        })
-      Text('↑')
-        .fontSize(15)
-        .fontColor(COL_FG_DIM)
-        .width(30)
-        .textAlign(TextAlign.Center)
-        .hoverEffect(HoverEffect.None)
-        .onClick((): void => {
-          this.sftpGoUp();
-        })
-      Button('上传')
-        .height(28)
-        .fontSize(FONT_XS)
-        .backgroundColor(COL_ACCENT)
-        .fontColor(Color.White)
-        .margin({ left: 2 })
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-        .onClick((): void => {
-          this.uploadAction();
-        })
-      Button('记录')
-        .height(28)
-        .fontSize(FONT_XS)
-        .backgroundColor(T_BTN_SECONDARY)
-        .fontColor(COL_FG)
-        .border({ width: 1, color: COL_BORDER })
-        .margin({ left: SP_XS })
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-        .onClick((): void => {
-          this.openTransfers();
-        })
-      Button('刷新')
-        .height(28)
-        .fontSize(FONT_XS)
-        .backgroundColor(T_BTN_SECONDARY)
-        .fontColor(COL_FG)
-        .border({ width: 1, color: COL_BORDER })
-        .margin({ left: SP_XS })
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-        .onClick((): void => {
-          this.sftpList();
-        })
-      // 文件模块向下折叠（对齐快速连接/运行状态的折叠交互）
-      SymbolGlyph($r('sys.symbol.arrow_down_to_line'))
-        .fontSize(15)
-        .fontColor([COL_FG_DIM])
-        .width(28)
-        .height(28)
-        .borderRadius(RAD_XS)
-        .margin({ left: SP_XS })
-        .hoverEffect(HoverEffect.None)
-        .onClick((): void => {
-          this.sftpCollapsed = true;
-          hilog.info(DOMAIN, 'quickcore', 'sftp panel collapse clicked');
-        })
-    }
-    .width('100%')
-    .height(40)
-    .padding({ left: SP_S, right: SP_S })
-    .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层
-    .alignItems(VerticalAlign.Center)
-    .border({ width: { bottom: 1 }, color: COL_BORDER })
-  }
-
-  // full = true：供左侧功能栏「文件」页使用（吃满侧栏宽度，不带右分隔线）；
-  // 中部 SFTP 区仍走固定宽度（宽度可拖动，见 sftpTreeWidth 与分隔条）
-  @Builder
-  treePanel(full: boolean) {
-    Column() {
-      Text('目录树')
-        .fontSize(FONT_XS)
-        .fontColor(COL_FG_DIM)
-        .width('100%')
-        .padding({ left: SP_M, top: SP_S, bottom: SP_S })
-      if (this.sftpTreeNodes.length === 0) {
-        Text(this.isTerminalActive() && this.activeTab.connected ? '加载中...' : '连接后自动加载')
-          .fontSize(FONT_XS)
-          .fontColor(COL_FG_DIM)
-          .padding({ left: SP_M, top: SP_S })
-      } else {
-        List({ space: 0 }) {
-          ForEach(this.sftpTreeNodes, (node: SftpTreeNode) => {
-            ListItem() {
-              Row() {
-                Row().width(node.depth * 16)
-                // 根目录 / 不显示折叠三角（对齐用户要求），有子目录时用原生 chevron
-                if (node.path !== '/' && node.hasChildren) {
-                  SymbolGlyph(node.expanded ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
-                    .fontSize(11)
-                    .fontColor([COL_ACCENT])
-                    .width(14)
-                } else {
-                  Row().width(14)
-                  }
-                SymbolGlyph($r('sys.symbol.folder'))
-                  .fontSize(12)
-                  .fontColor(['#e2c08d'])
-                  .margin({ left: 2, right: SP_S })
-                Text(node.name)
-                  .fontSize(FONT_XS)
-                  .fontColor(node.path === this.sftpPath ? Color.White : COL_FG)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
-                }
-              .width('100%')
-              .height(28)
-              .padding({ left: SP_S, right: SP_S })
-              .borderRadius(RAD_XS)
-              .backgroundColor(node.path === this.sftpPath
-                ? '#4a90e233'
-                : (this.hoveredTree === node.path ? COL_PANEL : Color.Transparent))
-              .hoverEffect(HoverEffect.None)
-              .onHover((isHover: boolean): void => {
-                this.hoveredTree = isHover ? node.path : '';
-              })
-              .onClick((): void => {
-                this.sftpTreeClick(node);
-              })
-              }
-          }, (node: SftpTreeNode): string => node.path)
-          }
-        .layoutWeight(1)
-        .width('100%')
-        .scrollBar(BarState.Off)
-      }
-      Row() {
-        Text(this.sftpPath)
-          .fontSize(11)
-          .fontColor(COL_FG_DIM)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-      }
-      .width('100%')
-      .height(28)
-      .padding({ left: SP_M, right: SP_M })
-      .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层
-      .border({ width: { top: 1 }, color: COL_BORDER })
-      .alignItems(VerticalAlign.Center)
-    }
-    .width(full ? '100%' : this.sftpTreeWidth)
-    .height('100%')
-    .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层
-    .border({ width: { right: full ? 0 : 1 }, color: COL_BORDER })
-  }
+  // 路径工具条 / 目录树面板已抽出（MVVM 整改 P4）：
+  //   view/SftpPathToolbar.ets  view/SftpTreePanel.ets
 
   @Builder
   filePanel() {
@@ -11052,7 +9802,7 @@ struct Index {
             List() {
               ForEach(this.tunnels, (tun: TunnelInfo) => {
                 ListItem() {
-                  this.tunnelRow(tun)
+                  TunnelRowView({ tun: tun })
                   }
               }, (tun: TunnelInfo): string => tun.key)
               }
@@ -11089,90 +9839,8 @@ struct Index {
       }))
   }
 
-  // 隧道类型徽标配色
-  private tunnelKindColor(kind: string): string {
-    if (kind === 'R') {
-      return COL_GREEN;
-    }
-    if (kind === 'D') {
-      return '#b07ce8';
-    }
-    return COL_ACCENT;
-  }
-
-  private tunnelStateColor(state: string): string {
-    if (state === 'listening') {
-      return COL_GREEN;
-    }
-    if (state === 'error') {
-      return COL_RED;
-    }
-    return COL_FG_DIM;
-  }
-
-  private tunnelStateText(state: string): string {
-    if (state === 'listening') {
-      return '运行中';
-    }
-    if (state === 'error') {
-      return '错误';
-    }
-    if (state === 'closed') {
-      return '已关闭';
-    }
-    return '启动中';
-  }
-
-  // 单条隧道行
-  @Builder
-  tunnelRow(tun: TunnelInfo) {
-    Column() {
-      Row() {
-        Text(tun.kind)
-          .fontSize(FONT_XS)
-          .fontColor(Color.White)
-          .fontWeight(FontWeight.Medium)
-          .padding({ left: SP_S, right: SP_S, top: 2, bottom: 2 })
-          .borderRadius(4)
-          .backgroundColor(this.tunnelKindColor(tun.kind))
-        Text(tun.name.length > 0 ? tun.name : `${tun.listen}:${tun.actualPort > 0 ? tun.actualPort : tun.listenPort}`)
-          .fontSize(FONT_S)
-          .fontColor(COL_FG)
-          .margin({ left: SP_S })
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-        Text(this.tunnelStateText(tun.state))
-          .fontSize(FONT_XS)
-          .fontColor(this.tunnelStateColor(tun.state))
-        }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      Row() {
-        Text(`${tun.listen}:${tun.actualPort > 0 ? tun.actualPort : tun.listenPort} → ${tun.target}:${tun.targetPort}`)
-          .fontSize(FONT_XS)
-          .fontColor(COL_FG_DIM)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-      .width('100%')
-      .margin({ top: 2, left: 26 })
-
-      if (tun.msg.length > 0) {
-        Text(tun.msg)
-          .fontSize(FONT_XS)
-          .fontColor(COL_RED)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ top: 2, left: 26 })
-      }
-    }
-    .width('100%')
-    .padding({ left: SP_M, right: SP_M, top: 7, bottom: 7 })
-    .alignItems(HorizontalAlign.Start)
-    .border({ width: { bottom: 1 }, color: COL_BORDER })
-  }
+  // 隧道配色与状态文案已抽出（MVVM 整改 P3）：
+  //   model/remote/TunnelProtocol.ets  tunnelKindColorOf / tunnelStateColorOf / tunnelStateTextOf
 
   @Builder
   mainArea() {
@@ -11217,9 +9885,41 @@ struct Index {
       }
       if (!this.sftpCollapsed) {
         Column() {
-          this.pathToolbar()
+          SftpPathToolbar({
+            fileTab: $fileTab,
+            sftpCollapsed: $sftpCollapsed,
+            sftpPath: this.sftpPath,
+            onCopySelected: (): void => {
+              this.copySelected();
+            },
+            onPaste: (): void => {
+              this.pasteAction();
+            },
+            onGoUp: (): void => {
+              this.sftpGoUp();
+            },
+            onUpload: (): void => {
+              this.uploadAction();
+            },
+            onOpenTransfers: (): void => {
+              this.openTransfers();
+            },
+            onRefresh: (): void => {
+              this.sftpList();
+            },
+          })
           Row() {
-          this.treePanel(false)
+          SftpTreePanel({
+            nodes: $sftpTreeNodes,
+            hoveredPath: $hoveredTree,
+            currentPath: this.sftpPath,
+            treeWidth: this.sftpTreeWidth,
+            full: false,
+            emptyHint: this.isTerminalActive() && this.activeTab.connected ? '加载中...' : '连接后自动加载',
+            onNodeClick: (node: SftpTreeNode): void => {
+              this.sftpTreeClick(node);
+            },
+          })
           // 可拖动分隔条：横向拖动调整目录树宽度
           Row()
             .width(6)
@@ -11960,116 +10660,8 @@ struct Index {
     this.sysInfo.loading = false;
   }
 
-  // 解析 EVT_SYSINFO 全量输出（分节）：
-  // __SYS__ 之前为轻量样本（cpu/meminfo/net/dev/df），之后为 KEY=VALUE 详情。
-  private parseSysInfo(tab: TermTab, text: string): void {
-    const sysIdx = text.indexOf('__SYS__');
-    const topText = sysIdx >= 0 ? text.substring(0, sysIdx) : text;
-    const sysText = sysIdx >= 0 ? text.substring(sysIdx + 7) : '';
-
-    let cpu: number[] = [];
-    const mem: Map<string, number> = new Map();
-    const nets: SysNetRow[] = [];
-    const fss: SysFsRow[] = [];
-    let inDf = false;
-    for (const raw of topText.split('\n')) {
-      const line = raw.trim();
-      if (line.length === 0) {
-        continue;
-      }
-      if (line === '__DF__') {
-        inDf = true;
-        continue;
-      }
-      if (line.startsWith('cpu ') || line.startsWith('cpu\t')) {
-        cpu = line.split(/\s+/).slice(1).map((s: string): number => parseInt(s) || 0);
-        continue;
-      }
-      if (inDf) {
-        const parts = line.split(/\s+/);
-        if (parts.length >= 6 && /^\d+$/.test(parts[1])) {
-          fss.push({
-            name: parts[0],
-            size: this.fmtSize((parseInt(parts[1]) || 0) * 1024),
-            used: this.fmtSize((parseInt(parts[2]) || 0) * 1024),
-            avail: this.fmtSize((parseInt(parts[3]) || 0) * 1024),
-            mount: parts[parts.length - 1],
-          });
-          }
-        continue;
-      }
-      const colon = line.indexOf(':');
-      if (colon <= 0) {
-        continue;
-      }
-      const key = line.substring(0, colon).trim();
-      const rest = line.substring(colon + 1).trim();
-      if (key.startsWith('Mem') || key.startsWith('Swap') || key === 'Buffers' || key === 'Cached') {
-        mem.set(key, parseInt(rest.split(/\s+/)[0]) || 0);
-      } else {
-        // /proc/net/dev 数据行（header 行无冒号不会进来）
-        const kv = rest.split(/\s+/).map((s: string): number => parseInt(s) || 0);
-        if (kv.length >= 9) {
-          nets.push({
-            name: key,
-            sent: this.fmtSize(kv[8]),
-            recv: this.fmtSize(kv[0]),
-            sentRate: '-',
-            recvRate: '-',
-          });
-          }
-      }
-    }
-
-    // CPU 占用：一次性 jiffies 快照各分项占比
-    if (cpu.length >= 5) {
-      const total = cpu.reduce((a: number, b: number): number => a + b, 0);
-      const pct = (i: number): string =>
-        total > 0 ? (cpu[i] / total * 100).toFixed(1) + '%' : '-';
-      tab.sysCpu = {
-        user: pct(0),
-        nice: pct(1),
-        system: pct(2),
-        idle: pct(3),
-        other: 'IO ' + pct(4) + ' / 硬件中断 ' + pct(5) + ' / 软件中断 ' + pct(6) +
-          ' / 实时 ' + (cpu.length > 7 ? pct(7) : '-'),
-      };
-    }
-    const memTotal = mem.get('MemTotal') || 0;
-    const memAvail = mem.get('MemAvailable') || mem.get('MemFree') || 0;
-    if (memTotal > 0) {
-      tab.sysMem = {
-        total: this.fmtSize(memTotal * 1024),
-        used: this.fmtSize((memTotal - memAvail) * 1024),
-        free: this.fmtSize((mem.get('MemFree') || 0) * 1024),
-        usage: Math.round((memTotal - memAvail) / memTotal * 1000) / 10 + '%',
-        cache: this.fmtSize(((mem.get('Buffers') || 0) + (mem.get('Cached') || 0)) * 1024),
-      };
-    }
-    const swapTotal = mem.get('SwapTotal') || 0;
-    const swapFree = mem.get('SwapFree') || 0;
-    if (swapTotal > 0) {
-      tab.sysSwap = {
-        total: this.fmtSize(swapTotal * 1024),
-        used: this.fmtSize((swapTotal - swapFree) * 1024),
-        free: this.fmtSize(swapFree * 1024),
-        usage: Math.round((swapTotal - swapFree) / swapTotal * 1000) / 10 + '%',
-      };
-    }
-    tab.sysNets = nets;
-    tab.sysFss = fss;
-
-    // KEY=VALUE 详情（同 KEY 后值覆盖前值）
-    const kv: Record<string, string> = {};
-    sysText.split('\n').forEach((line: string): void => {
-      const l = line.trim();
-      const eq = l.indexOf('=');
-      if (eq > 0) {
-        kv[l.substring(0, eq)] = l.substring(eq + 1).trim();
-      }
-    });
-    tab.sysKv = kv;
-  }
+  // 解析 EVT_SYSINFO 已抽出（MVVM 整改 P1）：model/remote/SysInfoProtocolParser.ets
+  //   parseSysInfoText(tab, text)
 
 
   @Builder
@@ -12253,42 +10845,7 @@ struct Index {
   // 高亮内容渲染（查看/编辑共用）：按行 Text + Span 着色，顶部对齐。
   // fill=true：撑满父容器（查看模式需要，规避 Scroll 子组件默认居中）；
   // fill=false：高度跟随内容（编辑模式，使 TextArea 与其等高、自身不滚动）。
-  @Builder
-  sftpHlBody(fill: boolean = true) {
-    Column() {
-      if (this.hlLines.length === 0 && this.sftpTextContent.length > 0) {
-        // token 超限退化：纯文本
-        Text(this.preserveSpaces(this.sftpTextContent))
-          .width('100%')
-          .textAlign(TextAlign.Start)
-          .fontSize(FONT_S)
-          .fontColor(COL_FG)
-          .fontFamily('monospace')
-          .lineHeight(20)
-      } else {
-        ForEach(this.hlLines, (line: HlToken[], li: number) => {
-          Text() {
-            ForEach(line, (tok: HlToken, ti: number) => {
-              Span(tok.text)
-                .fontColor(tok.color)
-            }, (tok: HlToken, ti: number): string => this.hlTokenKey(tok, ti))
-          }
-          .width('100%')
-          .textAlign(TextAlign.Start)
-          .fontSize(FONT_S)
-          .fontFamily('monospace')
-          .lineHeight(20)
-          .constraintSize({ minHeight: 20 })
-        }, (line: HlToken[], li: number): string => this.hlLineKey(line, li))
-      }
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-    .justifyContent(FlexAlign.Start)
-    // 内边距与上层 TextArea 完全一致，保证高亮文字与输入光标同行同位
-    .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_S })
-    .constraintSize({ minHeight: fill ? '100%' : 0 })
-  }
+  // 高亮内容体已抽出（MVVM 整改 P4）：view/SftpHlBody.ets
 
   // 编辑 / 查看弹窗：外壳走 DialogShell。
   // 标题栏形态是「标签 + 路径 + 未保存态 + 操作组」，与外壳的标准标题栏不同，
@@ -12540,7 +11097,7 @@ struct Index {
         Scroll(this.sftpHlScroll) {
           Stack({ alignContent: Alignment.TopStart }) {
             if (this.sftpTextReadonly) {
-              this.sftpHlBody(false)
+              SftpHlBody({ hlLines: $hlLines, textContent: this.sftpTextContent, fill: false })
             } else {
               TextArea({ text: this.sftpTextContent, controller: this.sftpEditorCtrl })
                 .width('100%')
@@ -12879,7 +11436,17 @@ struct Index {
         if (!this.sidebarCollapsed) {
           Column() {
             if (this.activityTab === ACT_FILES) {
-              this.treePanel(true)
+              SftpTreePanel({
+                nodes: $sftpTreeNodes,
+                hoveredPath: $hoveredTree,
+                currentPath: this.sftpPath,
+                treeWidth: this.sftpTreeWidth,
+                full: true,
+                emptyHint: this.isTerminalActive() && this.activeTab.connected ? '加载中...' : '连接后自动加载',
+                onNodeClick: (node: SftpTreeNode): void => {
+                  this.sftpTreeClick(node);
+                },
+              })
             } else if (this.activityTab === ACT_MONITOR) {
               // 与右栏同一份进程/资源数据：左栏占用大屏空白，右栏保持原样
               MonitorPanel({
@@ -13111,7 +11678,18 @@ struct Index {
           })
           // 录制状态条：任一会话在录制时常驻显示（当前会话给出时长与停止入口）
           if (this.recordingTabIds().length > 0) {
-            this.recBar()
+            RecBarView({
+              recording: this.termRecording,
+              elapsed: this.recElapsed,
+              tabCount: this.recordingTabIds().length,
+              onStop: (): void => {
+                // 走既有流程：停止后自动弹出系统保存选择器
+                this.toggleRecording();
+              },
+              onOpenRecManager: (): void => {
+                this.showRecManager = true;
+              },
+            })
           }
           if (this.isTerminalActive()) {
             this.mainArea()

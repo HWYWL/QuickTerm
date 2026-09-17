@@ -1,0 +1,2303 @@
+﻿[
+  {
+    "bounds": [
+      0,
+      0,
+      2880,
+      1920
+    ],
+    "children": [
+      {
+        "type": "root",
+        "bounds": [
+          0,
+          86,
+          2880,
+          1920
+        ],
+        "children": [
+          {
+            "type": "ContainerModal",
+            "bounds": [
+              0,
+              86,
+              2880,
+              1920
+            ],
+            "children": [
+              {
+                "type": "Column",
+                "bounds": [
+                  0,
+                  86,
+                  2880,
+                  1920
+                ],
+                "children": [
+                  {
+                    "id": "ContainerModalStack",
+                    "type": "Stack",
+                    "bounds": [
+                      0,
+                      86,
+                      2880,
+                      1920
+                    ],
+                    "children": [
+                      {
+                        "type": "Stack",
+                        "bounds": [
+                          0,
+                          86,
+                          2880,
+                          1920
+                        ],
+                        "children": [
+                          {
+                            "type": "Stack",
+                            "bounds": [
+                              0,
+                              86,
+                              2880,
+                              1920
+                            ],
+                            "children": [
+                              {
+                                "type": "Column",
+                                "bounds": [
+                                  0,
+                                  86,
+                                  2880,
+                                  1920
+                                ],
+                                "children": []
+                              },
+                              {
+                                "type": "Column",
+                                "bounds": [
+                                  0,
+                                  422,
+                                  2304,
+                                  1920
+                                ],
+                                "children": []
+                              },
+                              {
+                                "type": "Column",
+                                "bounds": [
+                                  950,
+                                  86,
+                                  2880,
+                                  1402
+                                ],
+                                "children": []
+                              }
+                            ]
+                          },
+                          {
+                            "type": "Row",
+                            "bounds": [
+                              0,
+                              86,
+                              2880,
+                              1920
+                            ],
+                            "children": [
+                              {
+                                "type": "Column",
+                                "bounds": [
+                                  0,
+                                  78,
+                                  112,
+                                  1920
+                                ],
+                                "children": [
+                                  {
+                                    "type": "Column",
+                                    "bounds": [
+                                      8,
+                                      94,
+                                      104,
+                                      1904
+                                    ],
+                                    "children": [
+                                      {
+                                        "type": "Stack",
+                                        "bounds": [
+                                          12,
+                                          110,
+                                          100,
+                                          198
+                                        ],
+                                        "clickable": true,
+                                        "children": [
+                                          {
+                                            "type": "SymbolGlyph",
+                                            "bounds": [
+                                              38,
+                                              136,
+                                              75,
+                                              172
+                                            ],
+                                            "children": []
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "type": "Stack",
+                                        "bounds": [
+                                          12,
+                                          198,
+                                          100,
+                                          286
+                                        ],
+                                        "clickable": true,
+                                        "children": [
+                                          {
+                                            "type": "SymbolGlyph",
+                                            "bounds": [
+                                              38,
+                                              224,
+                                              75,
+                                              260
+                                            ],
+                                            "children": []
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "type": "Stack",
+                                        "bounds": [
+                                          12,
+                                          286,
+                                          100,
+                                          374
+                                        ],
+                                        "clickable": true,
+                                        "children": [
+                                          {
+                                            "type": "SymbolGlyph",
+                                            "bounds": [
+                                              38,
+                                              312,
+                                              75,
+                                              348
+                                            ],
+                                            "children": []
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "type": "Stack",
+                                        "bounds": [
+                                          12,
+                                          374,
+                                          100,
+                                          462
+                                        ],
+                                        "clickable": true,
+                                        "children": [
+                                          {
+                                            "type": "Image",
+                                            "bounds": [
+                                              36,
+                                              398,
+                                              76,
+                                              438
+                                            ],
+                                            "children": []
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "type": "Stack",
+                                        "bounds": [
+                                          12,
+                                          462,
+                                          100,
+                                          550
+                                        ],
+                                        "clickable": true,
+                                        "children": [
+                                          {
+                                            "type": "Image",
+                                            "bounds": [
+                                              36,
+                                              486,
+                                              76,
+                                              526
+                                            ],
+                                            "children": []
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "type": "Blank",
+                                        "bounds": [
+                                          8,
+                                          550,
+                                          104,
+                                          1782
+                                        ],
+                                        "children": []
+                                      },
+                                      {
+                                        "type": "Row",
+                                        "bounds": [
+                                          32,
+                                          1790,
+                                          80,
+                                          1792
+                                        ],
+                                        "children": []
+                                      },
+                                      {
+                                        "type": "Stack",
+                                        "bounds": [
+                                          12,
+                                          1800,
+                                          100,
+                                          1888
+                                        ],
+                                        "clickable": true,
+                                        "children": [
+                                          {
+                                            "type": "SymbolGlyph",
+                                            "bounds": [
+                                              40,
+                                              1828,
+                                              73,
+                                              1860
+                                            ],
+                                            "children": []
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "Column",
+                                "bounds": [
+                                  112,
+                                  78,
+                                  584,
+                                  1920
+                                ],
+                                "children": [
+                                  {
+                                    "type": "Stack",
+                                    "bounds": [
+                                      112,
+                                      78,
+                                      584,
+                                      1920
+                                    ],
+                                    "children": [
+                                      {
+                                        "type": "Column",
+                                        "bounds": [
+                                          112,
+                                          78,
+                                          584,
+                                          1920
+                                        ],
+                                        "children": [
+                                          {
+                                            "type": "Column",
+                                            "bounds": [
+                                              112,
+                                              82,
+                                              584,
+                                              1916
+                                            ],
+                                            "children": [
+                                              {
+                                                "type": "Row",
+                                                "bounds": [
+                                                  138,
+                                                  108,
+                                                  558,
+                                                  156
+                                                ],
+                                                "children": [
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "快速连接",
+                                                    "bounds": [
+                                                      138,
+                                                      113,
+                                                      510,
+                                                      151
+                                                    ],
+                                                    "children": []
+                                                  },
+                                                  {
+                                                    "type": "SymbolGlyph",
+                                                    "bounds": [
+                                                      510,
+                                                      108,
+                                                      558,
+                                                      156
+                                                    ],
+                                                    "clickable": true,
+                                                    "children": []
+                                                  }
+                                                ]
+                                              },
+                                              {
+                                                "type": "Button",
+                                                "text": "+ 新建会话",
+                                                "bounds": [
+                                                  138,
+                                                  180,
+                                                  558,
+                                                  244
+                                                ],
+                                                "clickable": true,
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "Row",
+                                                "bounds": [
+                                                  138,
+                                                  260,
+                                                  558,
+                                                  320
+                                                ],
+                                                "children": [
+                                                  {
+                                                    "type": "Button",
+                                                    "bounds": [
+                                                      138,
+                                                      260,
+                                                      340,
+                                                      320
+                                                    ],
+                                                    "clickable": true,
+                                                    "children": [
+                                                      {
+                                                        "type": "Row",
+                                                        "bounds": [
+                                                          174,
+                                                          276,
+                                                          305,
+                                                          304
+                                                        ],
+                                                        "children": [
+                                                          {
+                                                            "type": "SymbolGlyph",
+                                                            "bounds": [
+                                                              174,
+                                                              277,
+                                                              201,
+                                                              303
+                                                            ],
+                                                            "children": []
+                                                          },
+                                                          {
+                                                            "type": "Text",
+                                                            "text": "导入连接",
+                                                            "bounds": [
+                                                              209,
+                                                              276,
+                                                              305,
+                                                              304
+                                                            ],
+                                                            "children": []
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "Button",
+                                                    "bounds": [
+                                                      356,
+                                                      260,
+                                                      558,
+                                                      320
+                                                    ],
+                                                    "clickable": true,
+                                                    "children": [
+                                                      {
+                                                        "type": "Row",
+                                                        "bounds": [
+                                                          392,
+                                                          276,
+                                                          523,
+                                                          304
+                                                        ],
+                                                        "children": [
+                                                          {
+                                                            "type": "SymbolGlyph",
+                                                            "bounds": [
+                                                              392,
+                                                              277,
+                                                              419,
+                                                              303
+                                                            ],
+                                                            "children": []
+                                                          },
+                                                          {
+                                                            "type": "Text",
+                                                            "text": "导出连接",
+                                                            "bounds": [
+                                                              427,
+                                                              276,
+                                                              523,
+                                                              304
+                                                            ],
+                                                            "children": []
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              },
+                                              {
+                                                "type": "Scroll",
+                                                "bounds": [
+                                                  138,
+                                                  324,
+                                                  558,
+                                                  1890
+                                                ],
+                                                "children": [
+                                                  {
+                                                    "type": "Column",
+                                                    "bounds": [
+                                                      138,
+                                                      324,
+                                                      558,
+                                                      1236
+                                                    ],
+                                                    "children": [
+                                                      {
+                                                        "type": "Row",
+                                                        "bounds": [
+                                                          138,
+                                                          328,
+                                                          558,
+                                                          380
+                                                        ],
+                                                        "clickable": true,
+                                                        "longClickable": true,
+                                                        "children": [
+                                                          {
+                                                            "type": "SymbolGlyph",
+                                                            "bounds": [
+                                                              146,
+                                                              350,
+                                                              178,
+                                                              374
+                                                            ],
+                                                            "children": []
+                                                          },
+                                                          {
+                                                            "type": "SymbolGlyph",
+                                                            "bounds": [
+                                                              178,
+                                                              350,
+                                                              202,
+                                                              374
+                                                            ],
+                                                            "children": []
+                                                          },
+                                                          {
+                                                            "type": "Text",
+                                                            "text": "默认",
+                                                            "bounds": [
+                                                              210,
+                                                              348,
+                                                              550,
+                                                              376
+                                                            ],
+                                                            "children": []
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        "type": "Row",
+                                                        "bounds": [
+                                                          138,
+                                                          384,
+                                                          558,
+                                                          472
+                                                        ],
+                                                        "clickable": true,
+                                                        "longClickable": true,
+                                                        "children": [
+                                                          {
+                                                            "type": "Stack",
+                                                            "bounds": [
+                                                              162,
+                                                              408,
+                                                              230,
+                                                              448
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "TEL",
+                                                                "bounds": [
+                                                                  162,
+                                                                  410,
+                                                                  230,
+                                                                  446
+                                                                ],
+                                                                "children": []
+                                                              },
+                                                              {
+                                                                "type": "Circle",
+                                                                "bounds": [
+                                                                  218,
+                                                                  400,
+                                                                  234,
+                                                                  416
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "type": "Column",
+                                                            "bounds": [
+                                                              246,
+                                                              400,
+                                                              534,
+                                                              456
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Row",
+                                                                "bounds": [
+                                                                  246,
+                                                                  400,
+                                                                  534,
+                                                                  428
+                                                                ],
+                                                                "children": [
+                                                                  {
+                                                                    "type": "Text",
+                                                                    "text": "测试-Telnet",
+                                                                    "bounds": [
+                                                                      246,
+                                                                      400,
+                                                                      534,
+                                                                      428
+                                                                    ],
+                                                                    "children": []
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "root@172.16.10.119:2323",
+                                                                "bounds": [
+                                                                  246,
+                                                                  428,
+                                                                  529,
+                                                                  456
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        "type": "Row",
+                                                        "bounds": [
+                                                          138,
+                                                          476,
+                                                          558,
+                                                          564
+                                                        ],
+                                                        "clickable": true,
+                                                        "longClickable": true,
+                                                        "children": [
+                                                          {
+                                                            "type": "Stack",
+                                                            "bounds": [
+                                                              162,
+                                                              500,
+                                                              230,
+                                                              540
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "RDP",
+                                                                "bounds": [
+                                                                  162,
+                                                                  502,
+                                                                  230,
+                                                                  538
+                                                                ],
+                                                                "children": []
+                                                              },
+                                                              {
+                                                                "type": "Circle",
+                                                                "bounds": [
+                                                                  218,
+                                                                  492,
+                                                                  234,
+                                                                  508
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "type": "Column",
+                                                            "bounds": [
+                                                              246,
+                                                              492,
+                                                              534,
+                                                              548
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Row",
+                                                                "bounds": [
+                                                                  246,
+                                                                  492,
+                                                                  534,
+                                                                  520
+                                                                ],
+                                                                "children": [
+                                                                  {
+                                                                    "type": "Text",
+                                                                    "text": "测试-RDP",
+                                                                    "bounds": [
+                                                                      246,
+                                                                      492,
+                                                                      534,
+                                                                      520
+                                                                    ],
+                                                                    "children": []
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "Administrator@172.16.10.119:3389",
+                                                                "bounds": [
+                                                                  246,
+                                                                  520,
+                                                                  534,
+                                                                  548
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        "type": "Row",
+                                                        "bounds": [
+                                                          138,
+                                                          568,
+                                                          558,
+                                                          656
+                                                        ],
+                                                        "clickable": true,
+                                                        "longClickable": true,
+                                                        "children": [
+                                                          {
+                                                            "type": "Stack",
+                                                            "bounds": [
+                                                              162,
+                                                              592,
+                                                              230,
+                                                              632
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "VNC",
+                                                                "bounds": [
+                                                                  162,
+                                                                  594,
+                                                                  230,
+                                                                  630
+                                                                ],
+                                                                "children": []
+                                                              },
+                                                              {
+                                                                "type": "Circle",
+                                                                "bounds": [
+                                                                  218,
+                                                                  584,
+                                                                  234,
+                                                                  600
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "type": "Column",
+                                                            "bounds": [
+                                                              246,
+                                                              584,
+                                                              534,
+                                                              640
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Row",
+                                                                "bounds": [
+                                                                  246,
+                                                                  584,
+                                                                  534,
+                                                                  612
+                                                                ],
+                                                                "children": [
+                                                                  {
+                                                                    "type": "Text",
+                                                                    "text": "测试-VNC",
+                                                                    "bounds": [
+                                                                      246,
+                                                                      584,
+                                                                      534,
+                                                                      612
+                                                                    ],
+                                                                    "children": []
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "root@172.16.10.119:5900",
+                                                                "bounds": [
+                                                                  246,
+                                                                  612,
+                                                                  529,
+                                                                  640
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        "type": "Row",
+                                                        "bounds": [
+                                                          138,
+                                                          656,
+                                                          558,
+                                                          708
+                                                        ],
+                                                        "clickable": true,
+                                                        "longClickable": true,
+                                                        "children": [
+                                                          {
+                                                            "type": "SymbolGlyph",
+                                                            "bounds": [
+                                                              146,
+                                                              678,
+                                                              178,
+                                                              702
+                                                            ],
+                                                            "children": []
+                                                          },
+                                                          {
+                                                            "type": "SymbolGlyph",
+                                                            "bounds": [
+                                                              178,
+                                                              678,
+                                                              202,
+                                                              702
+                                                            ],
+                                                            "children": []
+                                                          },
+                                                          {
+                                                            "type": "Text",
+                                                            "text": "个人服务器",
+                                                            "bounds": [
+                                                              210,
+                                                              676,
+                                                              550,
+                                                              704
+                                                            ],
+                                                            "children": []
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        "type": "Row",
+                                                        "bounds": [
+                                                          138,
+                                                          712,
+                                                          558,
+                                                          800
+                                                        ],
+                                                        "clickable": true,
+                                                        "longClickable": true,
+                                                        "children": [
+                                                          {
+                                                            "type": "Stack",
+                                                            "bounds": [
+                                                              162,
+                                                              736,
+                                                              230,
+                                                              776
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "SSH",
+                                                                "bounds": [
+                                                                  162,
+                                                                  738,
+                                                                  230,
+                                                                  774
+                                                                ],
+                                                                "children": []
+                                                              },
+                                                              {
+                                                                "type": "Circle",
+                                                                "bounds": [
+                                                                  218,
+                                                                  728,
+                                                                  234,
+                                                                  744
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "type": "Column",
+                                                            "bounds": [
+                                                              246,
+                                                              728,
+                                                              534,
+                                                              784
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Row",
+                                                                "bounds": [
+                                                                  246,
+                                                                  728,
+                                                                  534,
+                                                                  756
+                                                                ],
+                                                                "children": [
+                                                                  {
+                                                                    "type": "Text",
+                                                                    "text": "家-iStoreOS",
+                                                                    "bounds": [
+                                                                      246,
+                                                                      728,
+                                                                      534,
+                                                                      756
+                                                                    ],
+                                                                    "children": []
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "root@100.66.1.1",
+                                                                "bounds": [
+                                                                  246,
+                                                                  756,
+                                                                  428,
+                                                                  784
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        "type": "Row",
+                                                        "bounds": [
+                                                          138,
+                                                          804,
+                                                          558,
+                                                          892
+                                                        ],
+                                                        "clickable": true,
+                                                        "longClickable": true,
+                                                        "children": [
+                                                          {
+                                                            "type": "Stack",
+                                                            "bounds": [
+                                                              162,
+                                                              828,
+                                                              230,
+                                                              868
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "SSH",
+                                                                "bounds": [
+                                                                  162,
+                                                                  830,
+                                                                  230,
+                                                                  866
+                                                                ],
+                                                                "children": []
+                                                              },
+                                                              {
+                                                                "type": "Circle",
+                                                                "bounds": [
+                                                                  218,
+                                                                  820,
+                                                                  234,
+                                                                  836
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "type": "Column",
+                                                            "bounds": [
+                                                              246,
+                                                              820,
+                                                              534,
+                                                              876
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Row",
+                                                                "bounds": [
+                                                                  246,
+                                                                  820,
+                                                                  534,
+                                                                  848
+                                                                ],
+                                                                "children": [
+                                                                  {
+                                                                    "type": "Text",
+                                                                    "text": "HT2",
+                                                                    "bounds": [
+                                                                      246,
+                                                                      820,
+                                                                      478,
+                                                                      848
+                                                                    ],
+                                                                    "children": []
+                                                                  },
+                                                                  {
+                                                                    "type": "Text",
+                                                                    "text": "预发",
+                                                                    "bounds": [
+                                                                      486,
+                                                                      822,
+                                                                      534,
+                                                                      847
+                                                                    ],
+                                                                    "children": []
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "root@172.16.10.103",
+                                                                "bounds": [
+                                                                  246,
+                                                                  848,
+                                                                  469,
+                                                                  876
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        "type": "Row",
+                                                        "bounds": [
+                                                          138,
+                                                          896,
+                                                          558,
+                                                          984
+                                                        ],
+                                                        "clickable": true,
+                                                        "longClickable": true,
+                                                        "children": [
+                                                          {
+                                                            "type": "Stack",
+                                                            "bounds": [
+                                                              162,
+                                                              920,
+                                                              230,
+                                                              960
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "SSH",
+                                                                "bounds": [
+                                                                  162,
+                                                                  922,
+                                                                  230,
+                                                                  958
+                                                                ],
+                                                                "children": []
+                                                              },
+                                                              {
+                                                                "type": "Circle",
+                                                                "bounds": [
+                                                                  218,
+                                                                  912,
+                                                                  234,
+                                                                  928
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "type": "Column",
+                                                            "bounds": [
+                                                              246,
+                                                              912,
+                                                              534,
+                                                              968
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Row",
+                                                                "bounds": [
+                                                                  246,
+                                                                  912,
+                                                                  534,
+                                                                  940
+                                                                ],
+                                                                "children": [
+                                                                  {
+                                                                    "type": "Text",
+                                                                    "text": "飞牛",
+                                                                    "bounds": [
+                                                                      246,
+                                                                      912,
+                                                                      534,
+                                                                      940
+                                                                    ],
+                                                                    "children": []
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "yi@100.66.1.5",
+                                                                "bounds": [
+                                                                  246,
+                                                                  940,
+                                                                  401,
+                                                                  968
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        "type": "Row",
+                                                        "bounds": [
+                                                          138,
+                                                          984,
+                                                          558,
+                                                          1036
+                                                        ],
+                                                        "clickable": true,
+                                                        "longClickable": true,
+                                                        "children": [
+                                                          {
+                                                            "type": "SymbolGlyph",
+                                                            "bounds": [
+                                                              146,
+                                                              1006,
+                                                              178,
+                                                              1030
+                                                            ],
+                                                            "children": []
+                                                          },
+                                                          {
+                                                            "type": "SymbolGlyph",
+                                                            "bounds": [
+                                                              178,
+                                                              1006,
+                                                              202,
+                                                              1030
+                                                            ],
+                                                            "children": []
+                                                          },
+                                                          {
+                                                            "type": "Text",
+                                                            "text": "工作服务器",
+                                                            "bounds": [
+                                                              210,
+                                                              1004,
+                                                              550,
+                                                              1032
+                                                            ],
+                                                            "children": []
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        "type": "Row",
+                                                        "bounds": [
+                                                          138,
+                                                          1040,
+                                                          558,
+                                                          1128
+                                                        ],
+                                                        "clickable": true,
+                                                        "longClickable": true,
+                                                        "children": [
+                                                          {
+                                                            "type": "Stack",
+                                                            "bounds": [
+                                                              162,
+                                                              1064,
+                                                              230,
+                                                              1104
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "SSH",
+                                                                "bounds": [
+                                                                  162,
+                                                                  1066,
+                                                                  230,
+                                                                  1102
+                                                                ],
+                                                                "children": []
+                                                              },
+                                                              {
+                                                                "type": "Circle",
+                                                                "bounds": [
+                                                                  218,
+                                                                  1056,
+                                                                  234,
+                                                                  1072
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "type": "Column",
+                                                            "bounds": [
+                                                              246,
+                                                              1056,
+                                                              534,
+                                                              1112
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Row",
+                                                                "bounds": [
+                                                                  246,
+                                                                  1056,
+                                                                  534,
+                                                                  1084
+                                                                ],
+                                                                "children": [
+                                                                  {
+                                                                    "type": "Text",
+                                                                    "text": "ikylin.test",
+                                                                    "bounds": [
+                                                                      246,
+                                                                      1056,
+                                                                      478,
+                                                                      1084
+                                                                    ],
+                                                                    "children": []
+                                                                  },
+                                                                  {
+                                                                    "type": "Text",
+                                                                    "text": "测试",
+                                                                    "bounds": [
+                                                                      486,
+                                                                      1058,
+                                                                      534,
+                                                                      1083
+                                                                    ],
+                                                                    "children": []
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "ec2-user@52.83.125.246",
+                                                                "bounds": [
+                                                                  246,
+                                                                  1084,
+                                                                  521,
+                                                                  1112
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        "type": "Row",
+                                                        "bounds": [
+                                                          138,
+                                                          1132,
+                                                          558,
+                                                          1220
+                                                        ],
+                                                        "clickable": true,
+                                                        "longClickable": true,
+                                                        "children": [
+                                                          {
+                                                            "type": "Stack",
+                                                            "bounds": [
+                                                              162,
+                                                              1156,
+                                                              230,
+                                                              1196
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "SSH",
+                                                                "bounds": [
+                                                                  162,
+                                                                  1158,
+                                                                  230,
+                                                                  1194
+                                                                ],
+                                                                "children": []
+                                                              },
+                                                              {
+                                                                "type": "Circle",
+                                                                "bounds": [
+                                                                  218,
+                                                                  1148,
+                                                                  234,
+                                                                  1164
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          },
+                                                          {
+                                                            "type": "Column",
+                                                            "bounds": [
+                                                              246,
+                                                              1148,
+                                                              534,
+                                                              1204
+                                                            ],
+                                                            "children": [
+                                                              {
+                                                                "type": "Row",
+                                                                "bounds": [
+                                                                  246,
+                                                                  1148,
+                                                                  534,
+                                                                  1176
+                                                                ],
+                                                                "children": [
+                                                                  {
+                                                                    "type": "Text",
+                                                                    "text": "正式服务器",
+                                                                    "bounds": [
+                                                                      246,
+                                                                      1148,
+                                                                      478,
+                                                                      1176
+                                                                    ],
+                                                                    "children": []
+                                                                  },
+                                                                  {
+                                                                    "type": "Text",
+                                                                    "text": "生产",
+                                                                    "bounds": [
+                                                                      486,
+                                                                      1150,
+                                                                      534,
+                                                                      1175
+                                                                    ],
+                                                                    "children": []
+                                                                  }
+                                                                ]
+                                                              },
+                                                              {
+                                                                "type": "Text",
+                                                                "text": "huangwenyi1@172.16.100.131",
+                                                                "bounds": [
+                                                                  246,
+                                                                  1176,
+                                                                  534,
+                                                                  1204
+                                                                ],
+                                                                "children": []
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "Row",
+                                "bounds": [
+                                  584,
+                                  78,
+                                  596,
+                                  1920
+                                ],
+                                "children": []
+                              },
+                              {
+                                "type": "Column",
+                                "bounds": [
+                                  600,
+                                  86,
+                                  2420,
+                                  1920
+                                ],
+                                "children": [
+                                  {
+                                    "type": "Row",
+                                    "bounds": [
+                                      602,
+                                      86,
+                                      2418,
+                                      152
+                                    ],
+                                    "children": [
+                                      {
+                                        "type": "SymbolGlyph",
+                                        "bounds": [
+                                          2092,
+                                          88,
+                                          2148,
+                                          144
+                                        ],
+                                        "clickable": true,
+                                        "children": []
+                                      },
+                                      {
+                                        "type": "SymbolGlyph",
+                                        "bounds": [
+                                          2156,
+                                          88,
+                                          2212,
+                                          144
+                                        ],
+                                        "clickable": true,
+                                        "children": []
+                                      },
+                                      {
+                                        "type": "SymbolGlyph",
+                                        "bounds": [
+                                          2220,
+                                          88,
+                                          2276,
+                                          144
+                                        ],
+                                        "clickable": true,
+                                        "children": []
+                                      },
+                                      {
+                                        "type": "SymbolGlyph",
+                                        "bounds": [
+                                          2284,
+                                          88,
+                                          2340,
+                                          144
+                                        ],
+                                        "clickable": true,
+                                        "children": []
+                                      },
+                                      {
+                                        "id": "settings_gear",
+                                        "type": "SymbolGlyph",
+                                        "bounds": [
+                                          2348,
+                                          88,
+                                          2404,
+                                          144
+                                        ],
+                                        "clickable": true,
+                                        "children": []
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "Column",
+                                    "bounds": [
+                                      602,
+                                      152,
+                                      2418,
+                                      1918
+                                    ],
+                                    "children": []
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "Row",
+                                "bounds": [
+                                  2424,
+                                  78,
+                                  2880,
+                                  1920
+                                ],
+                                "children": [
+                                  {
+                                    "type": "Row",
+                                    "bounds": [
+                                      2424,
+                                      78,
+                                      2436,
+                                      1920
+                                    ],
+                                    "children": []
+                                  },
+                                  {
+                                    "type": "Column",
+                                    "bounds": [
+                                      2436,
+                                      78,
+                                      2880,
+                                      1920
+                                    ],
+                                    "children": [
+                                      {
+                                        "type": "Column",
+                                        "bounds": [
+                                          2440,
+                                          82,
+                                          2876,
+                                          1916
+                                        ],
+                                        "children": [
+                                          {
+                                            "type": "Row",
+                                            "bounds": [
+                                              2466,
+                                              108,
+                                              2850,
+                                              152
+                                            ],
+                                            "children": [
+                                              {
+                                                "type": "Circle",
+                                                "bounds": [
+                                                  2466,
+                                                  122,
+                                                  2482,
+                                                  138
+                                                ],
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "Text",
+                                                "text": "运行状态",
+                                                "bounds": [
+                                                  2498,
+                                                  114,
+                                                  2611,
+                                                  147
+                                                ],
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "SymbolGlyph",
+                                                "bounds": [
+                                                  2619,
+                                                  108,
+                                                  2663,
+                                                  152
+                                                ],
+                                                "clickable": true,
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "Blank",
+                                                "bounds": [
+                                                  2663,
+                                                  108,
+                                                  2810,
+                                                  152
+                                                ],
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "SymbolGlyph",
+                                                "bounds": [
+                                                  2810,
+                                                  110,
+                                                  2850,
+                                                  150
+                                                ],
+                                                "clickable": true,
+                                                "children": []
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Row",
+                                            "bounds": [
+                                              2466,
+                                              160,
+                                              2850,
+                                              188
+                                            ],
+                                            "children": [
+                                              {
+                                                "type": "Text",
+                                                "text": "未连接",
+                                                "bounds": [
+                                                  2466,
+                                                  160,
+                                                  2850,
+                                                  188
+                                                ],
+                                                "clickable": true,
+                                                "children": []
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Divider",
+                                            "bounds": [
+                                              2466,
+                                              204,
+                                              2850,
+                                              205
+                                            ],
+                                            "children": []
+                                          },
+                                          {
+                                            "type": "Text",
+                                            "text": "服务器资源",
+                                            "bounds": [
+                                              2466,
+                                              221,
+                                              2850,
+                                              249
+                                            ],
+                                            "children": []
+                                          },
+                                          {
+                                            "type": "Column",
+                                            "bounds": [
+                                              2466,
+                                              265,
+                                              2850,
+                                              397
+                                            ],
+                                            "children": [
+                                              {
+                                                "type": "Row",
+                                                "bounds": [
+                                                  2466,
+                                                  265,
+                                                  2850,
+                                                  309
+                                                ],
+                                                "children": [
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "CPU",
+                                                    "bounds": [
+                                                      2466,
+                                                      273,
+                                                      2570,
+                                                      301
+                                                    ],
+                                                    "children": []
+                                                  },
+                                                  {
+                                                    "type": "Stack",
+                                                    "bounds": [
+                                                      2570,
+                                                      273,
+                                                      2690,
+                                                      301
+                                                    ],
+                                                    "children": [
+                                                      {
+                                                        "type": "Text",
+                                                        "text": "0%",
+                                                        "bounds": [
+                                                          2586,
+                                                          273,
+                                                          2619,
+                                                          301
+                                                        ],
+                                                        "children": []
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              },
+                                              {
+                                                "type": "Row",
+                                                "bounds": [
+                                                  2466,
+                                                  309,
+                                                  2850,
+                                                  353
+                                                ],
+                                                "children": [
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "内存",
+                                                    "bounds": [
+                                                      2466,
+                                                      317,
+                                                      2570,
+                                                      345
+                                                    ],
+                                                    "children": []
+                                                  },
+                                                  {
+                                                    "type": "Stack",
+                                                    "bounds": [
+                                                      2570,
+                                                      317,
+                                                      2690,
+                                                      345
+                                                    ],
+                                                    "children": [
+                                                      {
+                                                        "type": "Text",
+                                                        "text": "0%",
+                                                        "bounds": [
+                                                          2586,
+                                                          317,
+                                                          2619,
+                                                          345
+                                                        ],
+                                                        "children": []
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "0M/0M",
+                                                    "bounds": [
+                                                      2706,
+                                                      317,
+                                                      2850,
+                                                      345
+                                                    ],
+                                                    "children": []
+                                                  }
+                                                ]
+                                              },
+                                              {
+                                                "type": "Row",
+                                                "bounds": [
+                                                  2466,
+                                                  353,
+                                                  2850,
+                                                  397
+                                                ],
+                                                "children": [
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "缓存",
+                                                    "bounds": [
+                                                      2466,
+                                                      361,
+                                                      2570,
+                                                      389
+                                                    ],
+                                                    "children": []
+                                                  },
+                                                  {
+                                                    "type": "Stack",
+                                                    "bounds": [
+                                                      2570,
+                                                      361,
+                                                      2690,
+                                                      389
+                                                    ],
+                                                    "children": [
+                                                      {
+                                                        "type": "Text",
+                                                        "text": "0%",
+                                                        "bounds": [
+                                                          2586,
+                                                          361,
+                                                          2619,
+                                                          389
+                                                        ],
+                                                        "children": []
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "0M/0M",
+                                                    "bounds": [
+                                                      2706,
+                                                      361,
+                                                      2850,
+                                                      389
+                                                    ],
+                                                    "children": []
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Row",
+                                            "bounds": [
+                                              2466,
+                                              397,
+                                              2850,
+                                              437
+                                            ],
+                                            "children": [
+                                              {
+                                                "type": "Text",
+                                                "text": "负载",
+                                                "bounds": [
+                                                  2466,
+                                                  403,
+                                                  2570,
+                                                  431
+                                                ],
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "Text",
+                                                "text": "-",
+                                                "bounds": [
+                                                  2570,
+                                                  403,
+                                                  2850,
+                                                  431
+                                                ],
+                                                "children": []
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Row",
+                                            "bounds": [
+                                              2466,
+                                              437,
+                                              2850,
+                                              477
+                                            ],
+                                            "children": [
+                                              {
+                                                "type": "Text",
+                                                "text": "CPU",
+                                                "bounds": [
+                                                  2466,
+                                                  443,
+                                                  2526,
+                                                  471
+                                                ],
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "Row",
+                                                "bounds": [
+                                                  2526,
+                                                  439,
+                                                  2786,
+                                                  475
+                                                ],
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "Text",
+                                                "text": "0%",
+                                                "bounds": [
+                                                  2786,
+                                                  443,
+                                                  2850,
+                                                  471
+                                                ],
+                                                "children": []
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Row",
+                                            "bounds": [
+                                              2466,
+                                              477,
+                                              2850,
+                                              517
+                                            ],
+                                            "children": [
+                                              {
+                                                "type": "Text",
+                                                "text": "内存",
+                                                "bounds": [
+                                                  2466,
+                                                  483,
+                                                  2526,
+                                                  511
+                                                ],
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "Row",
+                                                "bounds": [
+                                                  2526,
+                                                  479,
+                                                  2786,
+                                                  515
+                                                ],
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "Text",
+                                                "text": "0%",
+                                                "bounds": [
+                                                  2786,
+                                                  483,
+                                                  2850,
+                                                  511
+                                                ],
+                                                "children": []
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Divider",
+                                            "bounds": [
+                                              2466,
+                                              533,
+                                              2850,
+                                              534
+                                            ],
+                                            "children": []
+                                          },
+                                          {
+                                            "type": "Column",
+                                            "bounds": [
+                                              2466,
+                                              550,
+                                              2850,
+                                              674
+                                            ],
+                                            "children": [
+                                              {
+                                                "type": "Row",
+                                                "bounds": [
+                                                  2466,
+                                                  550,
+                                                  2850,
+                                                  578
+                                                ],
+                                                "children": [
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "↑",
+                                                    "bounds": [
+                                                      2466,
+                                                      550,
+                                                      2490,
+                                                      578
+                                                    ],
+                                                    "children": []
+                                                  },
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "0 KB/s",
+                                                    "bounds": [
+                                                      2494,
+                                                      550,
+                                                      2565,
+                                                      578
+                                                    ],
+                                                    "children": []
+                                                  },
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "↓",
+                                                    "bounds": [
+                                                      2581,
+                                                      550,
+                                                      2605,
+                                                      578
+                                                    ],
+                                                    "children": []
+                                                  },
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "0 KB/s",
+                                                    "bounds": [
+                                                      2609,
+                                                      550,
+                                                      2680,
+                                                      578
+                                                    ],
+                                                    "children": []
+                                                  },
+                                                  {
+                                                    "type": "Blank",
+                                                    "bounds": [
+                                                      2680,
+                                                      550,
+                                                      2838,
+                                                      578
+                                                    ],
+                                                    "children": []
+                                                  },
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "-",
+                                                    "bounds": [
+                                                      2838,
+                                                      550,
+                                                      2850,
+                                                      578
+                                                    ],
+                                                    "children": []
+                                                  }
+                                                ]
+                                              },
+                                              {
+                                                "type": "Row",
+                                                "bounds": [
+                                                  2466,
+                                                  578,
+                                                  2850,
+                                                  674
+                                                ],
+                                                "children": []
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Text",
+                                            "text": "本机",
+                                            "bounds": [
+                                              2466,
+                                              690,
+                                              2850,
+                                              718
+                                            ],
+                                            "children": []
+                                          },
+                                          {
+                                            "type": "Column",
+                                            "bounds": [
+                                              2466,
+                                              718,
+                                              2850,
+                                              842
+                                            ],
+                                            "children": [
+                                              {
+                                                "type": "Row",
+                                                "bounds": [
+                                                  2466,
+                                                  718,
+                                                  2850,
+                                                  746
+                                                ],
+                                                "children": [
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "↑",
+                                                    "bounds": [
+                                                      2466,
+                                                      718,
+                                                      2490,
+                                                      746
+                                                    ],
+                                                    "children": []
+                                                  },
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "0 KB/s",
+                                                    "bounds": [
+                                                      2494,
+                                                      718,
+                                                      2565,
+                                                      746
+                                                    ],
+                                                    "children": []
+                                                  },
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "↓",
+                                                    "bounds": [
+                                                      2581,
+                                                      718,
+                                                      2605,
+                                                      746
+                                                    ],
+                                                    "children": []
+                                                  },
+                                                  {
+                                                    "type": "Text",
+                                                    "text": "0 KB/s",
+                                                    "bounds": [
+                                                      2609,
+                                                      718,
+                                                      2680,
+                                                      746
+                                                    ],
+                                                    "children": []
+                                                  },
+                                                  {
+                                                    "type": "Blank",
+                                                    "bounds": [
+                                                      2680,
+                                                      718,
+                                                      2850,
+                                                      746
+                                                    ],
+                                                    "children": []
+                                                  }
+                                                ]
+                                              },
+                                              {
+                                                "type": "Row",
+                                                "bounds": [
+                                                  2466,
+                                                  746,
+                                                  2850,
+                                                  842
+                                                ],
+                                                "children": []
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Divider",
+                                            "bounds": [
+                                              2466,
+                                              858,
+                                              2850,
+                                              859
+                                            ],
+                                            "children": []
+                                          },
+                                          {
+                                            "type": "Row",
+                                            "bounds": [
+                                              2466,
+                                              875,
+                                              2850,
+                                              903
+                                            ],
+                                            "children": [
+                                              {
+                                                "type": "Text",
+                                                "text": "路径",
+                                                "bounds": [
+                                                  2482,
+                                                  875,
+                                                  2728,
+                                                  903
+                                                ],
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "Text",
+                                                "text": "可用/大小",
+                                                "bounds": [
+                                                  2728,
+                                                  875,
+                                                  2834,
+                                                  903
+                                                ],
+                                                "children": []
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Text",
+                                            "text": "未连接",
+                                            "bounds": [
+                                              2466,
+                                              903,
+                                              2850,
+                                              943
+                                            ],
+                                            "children": []
+                                          },
+                                          {
+                                            "type": "Divider",
+                                            "bounds": [
+                                              2466,
+                                              959,
+                                              2850,
+                                              960
+                                            ],
+                                            "children": []
+                                          },
+                                          {
+                                            "type": "Row",
+                                            "bounds": [
+                                              2466,
+                                              976,
+                                              2850,
+                                              1004
+                                            ],
+                                            "children": [
+                                              {
+                                                "type": "Text",
+                                                "text": "进程",
+                                                "bounds": [
+                                                  2482,
+                                                  976,
+                                                  2698,
+                                                  1004
+                                                ],
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "Text",
+                                                "text": "点击行操作",
+                                                "bounds": [
+                                                  2698,
+                                                  976,
+                                                  2818,
+                                                  1004
+                                                ],
+                                                "children": []
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Row",
+                                            "bounds": [
+                                              2466,
+                                              1004,
+                                              2850,
+                                              1036
+                                            ],
+                                            "children": [
+                                              {
+                                                "type": "Text",
+                                                "text": "CPU%",
+                                                "bounds": [
+                                                  2482,
+                                                  1008,
+                                                  2562,
+                                                  1036
+                                                ],
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "Text",
+                                                "text": "MEM%",
+                                                "bounds": [
+                                                  2562,
+                                                  1008,
+                                                  2642,
+                                                  1036
+                                                ],
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "Text",
+                                                "text": "命令",
+                                                "bounds": [
+                                                  2658,
+                                                  1008,
+                                                  2834,
+                                                  1036
+                                                ],
+                                                "children": []
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Text",
+                                            "text": "未连接",
+                                            "bounds": [
+                                              2466,
+                                              1036,
+                                              2850,
+                                              1076
+                                            ],
+                                            "children": []
+                                          },
+                                          {
+                                            "type": "Row",
+                                            "bounds": [
+                                              2466,
+                                              1092,
+                                              2850,
+                                              1128
+                                            ],
+                                            "children": [
+                                              {
+                                                "type": "Text",
+                                                "text": "QuickTerm v2.1.0",
+                                                "bounds": [
+                                                  2543,
+                                                  1096,
+                                                  2728,
+                                                  1124
+                                                ],
+                                                "children": []
+                                              },
+                                              {
+                                                "type": "SymbolGlyph",
+                                                "bounds": [
+                                                  2738,
+                                                  1092,
+                                                  2774,
+                                                  1128
+                                                ],
+                                                "clickable": true,
+                                                "children": []
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]
