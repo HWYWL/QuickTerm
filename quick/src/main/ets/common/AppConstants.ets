@@ -21,3 +21,11 @@ export const RDP_SIDE_W = 112;
  * 关闭 / 右上角 X」都点不动。刷新频率必须只由时间决定。
  */
 export const AI_FLUSH_MS: number = 200;
+
+/**
+ * 终端连接看门狗：ConnectingDialog 对用户承诺「最长等待 20 秒，超时将提示失败」。
+ * 原生层在不可达地址上会受 TCP 重传超时影响，往往 75s 以上才有回执，
+ * 必须由前端按承诺兜底，否则弹窗会长时间转圈。
+ */
+export const CONNECT_TIMEOUT_MS: number = 20000;
+export const CONNECT_TIMEOUT_MSG: string = '连接超时：20 秒内未能建立连接';

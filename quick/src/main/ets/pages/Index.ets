@@ -80,7 +80,8 @@ import { AiClient, AiChatMessage } from '../model/ai/AiClient';
 import { HttpStream } from '../model/cloud/HttpUtil';
 
 // ── 协议类型 / 常量 / 列表数据源（MVVM 整改 P0 从本文件抽出）────────────────
-import { DOMAIN, RDP_SIDE_W, AI_FLUSH_MS } from '../common/AppConstants';
+import { DOMAIN, RDP_SIDE_W, AI_FLUSH_MS,
+  CONNECT_TIMEOUT_MS, CONNECT_TIMEOUT_MSG } from '../common/AppConstants';
 import { SftpEntryDataSource, SFTP_LIST_CACHED, SFTP_MATCH_LIMIT,
   SFTP_IMAGE_EXTS, SFTP_TEXT_EXTS, SFTP_BINARY_EXTS, SFTP_TEXT_BASENAMES,
   SFTP_IMAGE_MAX_BYTES, SFTP_IMAGE_MAX_SIDE,
@@ -416,6 +417,10 @@ struct Index {
   private testResolve: ((msg: string) => void) | null = null;
   private testTimer: number = -1;
 
+  // 终端连接看门狗（按标签 id 存，避免连点多个会话时互相覆盖）。
+  // 与 ConnectingDialog 承诺的 CONNECT_TIMEOUT_MS 一致。
+  private connectTimers: Map<string, number> = new Map<string, number>();
+
   // 全屏沉浸：顶部状态栏避让高度（vp，QuickAbility 启动时写入）
   @StorageProp('topAvoidVp') topAvoidVp: number = 0;
 
@@ -672,6 +677,8 @@ struct Index {
   aboutToDisappear(): void {
     // 页面销毁时释放录制计时器，避免定时器句柄泄漏
     this.stopRecTick();
+    // 连接看门狗同样不能留：销毁后回调里访问组件状态已无意义
+    this.clearConnectWatchdog();
     // 资产统计是 5 秒合并写盘的，退出前强制落一次，避免丢掉最后一小段计数
     AssetStats.flushNow();
   }
@@ -1205,6 +1212,8 @@ struct Index {
       this.connectingName = s.displayName();
       this.showConnecting = true;
       this.showConnectFail = false;
+      // 按弹窗承诺的 20 秒兜底（原生层在不可达地址上可能拖到 75s+ 才回报）
+      this.armConnectWatchdog(tab);
     }
     if (tab.id === this.activeTabId) {
       this.frame = tab.frame;
@@ -1270,6 +1279,56 @@ struct Index {
         this.getUIContext().getPromptAction().showToast({ message: '连接失败: ' + JSON.stringify(e).substring(0, 100) });
         return;
       }
+    }
+  }
+
+  // 连接超时兜底：ConnectingDialog 向用户承诺「最长等待 20 秒，超时将提示失败」，
+  // 但原生层在不可达地址上会受 TCP 重传超时影响（常见 75s+），期间用户只能看着转圈。
+  // 这里按承诺计时，超时则主动断开并翻成失败弹窗。
+  // 按标签 id 存定时器：连点多个会话时各自的看门狗互不干扰。
+  private armConnectWatchdog(tab: TermTab): void {
+    this.clearConnectWatchdog(tab.id);
+    const timer: number = setTimeout((): void => {
+      this.connectTimers.delete(tab.id);
+      if (tab.connected) {
+        return; // 已连接（正常路径下 EVT_CONNECTED 已清掉定时器，这里是防御）
+      }
+      // 主动掐掉在途连接：否则原生侧稍后仍可能回 EVT_CONNECTED，
+      // 与已经翻成「失败」的弹窗状态自相矛盾
+      if (tab.sessionId !== '') {
+        try {
+          testNapi.quickDisconnect(tab.sessionId);
+        } catch (e) {
+          hilog.info(DOMAIN, 'quickcore', 'connect watchdog disconnect err');
+        }
+      }
+      tab.status = '连接失败';
+      if (tab.id === this.activeTabId) {
+        this.status = tab.status;
+      }
+      this.tabs = this.tabs.slice();
+      if (this.showConnecting) {
+        this.showConnecting = false;
+        this.connectFailMsg = CONNECT_TIMEOUT_MSG;
+        this.showConnectFail = true;
+      }
+    }, CONNECT_TIMEOUT_MS);
+    this.connectTimers.set(tab.id, timer);
+  }
+
+  /** 清除指定标签的连接看门狗；不传 tabId 则清除全部 */
+  private clearConnectWatchdog(tabId?: string): void {
+    if (tabId === undefined) {
+      this.connectTimers.forEach((t: number): void => {
+        clearTimeout(t);
+      });
+      this.connectTimers.clear();
+      return;
+    }
+    const t: number | undefined = this.connectTimers.get(tabId);
+    if (t !== undefined) {
+      clearTimeout(t);
+      this.connectTimers.delete(tabId);
     }
   }
 
@@ -1619,6 +1678,7 @@ struct Index {
     if (!tab) {
       return;
     }
+    this.clearConnectWatchdog(id);
     if (tab.connected || tab.sessionId !== '') {
       testNapi.quickDisconnect(tab.sessionId);
     }
@@ -4222,6 +4282,7 @@ struct Index {
       tab.monitorQuerying = false;
       tab.procQuerying = false;
       tab.accelPending = 0;
+      this.clearConnectWatchdog(tab.id);
       this.showConnecting = false;
       this.showConnectFail = false;
       // 设置中开启「连接后自动录制」时，连接成功立即开录
@@ -4281,6 +4342,8 @@ struct Index {
       }
     } else if (type === EVT_ERROR) {
       tab.status = '错误';
+      // 连接期收到错误说明本次连接已终结，撤掉看门狗（已连接后的 SFTP/监控错误无副作用）
+      this.clearConnectWatchdog(tab.id);
       // 系统信息采集失败（lspci/hostname 卡死等）：复位弹窗 loading
       if (this.sysInfo.loading) {
         this.sysInfo.loading = false;
@@ -4314,6 +4377,8 @@ struct Index {
       hilog.info(DOMAIN, 'quickcore', 'disconnected sid=%{public}d', sid);
       tab.connected = false;
       tab.status = '已断开';
+      // 连接期断开 = 本次连接终结，撤掉看门狗
+      this.clearConnectWatchdog(tab.id);
       tab.monitoring = false;
       // 连接中收到断开（服务器拒绝/断开）→ 连接失败弹窗；批量中更新结果
       if (this.showConnecting) {
@@ -12131,6 +12196,7 @@ struct Index {
           failMsg: this.connectFailMsg,
           dialogOpacity: $dialogOpacity,
           onCancelConnect: (): void => {
+            this.clearConnectWatchdog(this.activeTab.id);
             testNapi.quickDisconnect(this.activeTab.sessionId);
             this.showConnecting = false;
             if (this.activeTab.kind === 'terminal') {
