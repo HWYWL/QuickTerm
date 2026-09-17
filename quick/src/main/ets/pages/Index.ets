@@ -1171,8 +1171,6 @@ struct Index {
     }
     // RDP / VNC 走独立弹窗，不占用标签页
     const proto = s.proto || 'ssh';
-    hilog.info(DOMAIN, 'rdpdiag', 'connectSession name=%{public}s proto=[%{public}s]',
-      s.displayName(), proto);
     if (proto === 'rdp' || proto === 'vnc') {
       this.startRdpConnect(s);
       return new TermTab(util.generateRandomUUID(true), 'none', s.displayName());
@@ -1364,8 +1362,6 @@ struct Index {
 
   // 启动远程桌面独立弹窗连接（不占用标签页）：证书预检 → rdpConnect/vncConnect → XComponent+GL 原生渲染
   startRdpConnect(s: Session): void {
-    hilog.info(DOMAIN, 'rdpdiag', 'startRdpConnect ENTER name=%{public}s proto=[%{public}s]',
-      s.displayName(), s.proto);
     // 若已有活动远程会话，先关闭旧的
     if (this.rdpState.sessionId > 0) {
       try {
@@ -1405,9 +1401,6 @@ struct Index {
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'rdpProbeCertificate threw: %{public}s', JSON.stringify(e));
     }
-    hilog.info(DOMAIN, 'rdpdiag', 'startRdpConnect probe=%{public}s fp=[%{public}s] risks=%{public}d',
-      String(probe !== null), probe !== null ? probe.fingerprintSha256 : '',
-      probe !== null ? probe.riskFlags.length : -1);
     if (probe !== null && probe.fingerprintSha256.length > 0) {
       cfg.expectedRdpCertificateFingerprintSha256 = probe.fingerprintSha256;
     }
