@@ -19,6 +19,15 @@
 //   1. 面板底色由 dialogOpacity 经 withAlpha 合成，弹窗透明度偏好因此自动生效
 //      （P2 之前只有一半弹窗接了这个偏好）；需要纯色面板就传 dialogOpacity: 100。
 //   2. 内容超长时的滚动由各弹窗自己在 content 里包 Scroll —— 外壳不猜测内容结构。
+//
+// ⚠️ 手势必须内联创建（2026-09-17 真机排查结论）：
+//   PanGesture 经由方法返回值挂到 .gesture() 后，识别器不会注册进手势仲裁 ——
+//   表现为触摸事件流完整到达节点（onTouch 可见 250vp 位移），但 onActionStart
+//   永不回调；同一节点上内联创建的 TapGesture 却能正常触发。对照组实验：
+//   蒙层内联 Pan 可拖、卡片 / 标题栏经 buildDrag() 方法返回的 Pan 无响应。
+//   9af75c3 把手势从 build() 内联重构进 buildDrag() 方法，正是「弹窗拖不动」的
+//   起点。项目里其他能正常拖的组件（RdpDiagnosticsHud）手势也都是内联的。
+//   改这里时务必保持手势链内联，不要再抽成方法或 Builder。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_STRONG, T_BORDER_SUBTLE, T_BG_ELEVATED,
   FONT_L, SP_S, SP_M, SP_L, DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_ENTER,
   DIALOG_MASK, DIALOG_RADIUS, DIALOG_BLUR, DIALOG_MAX_H, DIALOG_W_RATIO,
@@ -45,9 +54,10 @@ export struct DialogShell {
   // 面板可拖动。P2 之前有 7 个弹窗各自实现了一套 offX/offY + PanGesture，
   // 这里收进外壳：偏移由外壳自己持有，弹窗被条件渲染销毁时随之归零，
   // 调用方既不需要声明状态、也不需要重置。
-  // 手势落点按「有没有标题栏」分流（见 buildDrag / noDrag）：
-  //   有标题栏 → 绑标题栏，拖动只认标题栏，内容区的点击 / 滚动不受影响；
-  //   无标题栏 → 绑卡片根容器，这类弹窗把关闭入口画在内容里、没有标题栏可抓。
+  // 拖动手势统一绑在卡片根容器上（见 build() 末尾），有 / 无标题栏一视同仁，
+  // 抓标题栏或内容区未被滚动容器消费的空白处都能拖。
+  // 内容区的点击由 distance 阈值保住：手指落在色块 / 按钮上的轻微抖动
+  // （小于 distance）仍判为点击；内容区滚动由子滚动容器按子优先级自然接管。
   // 带标题栏的弹窗一律置 true；无标题栏且关闭入口在内容里的弹窗自行按需开启。
   // 注意：不能叫 draggable —— CustomComponent 基类已占用该名字（通用属性）。
   @Prop panelDraggable: boolean = false;
@@ -62,28 +72,6 @@ export struct DialogShell {
   // 本次拖拽起始时的偏移（拖动增量以它为准，避免逐帧累加误差）
   private dragFromX: number = 0;
   private dragFromY: number = 0;
-
-  // 拖动面板：distance(5) 让小位移仍判为点击，避免和关闭 / 刷新按钮抢手势
-  private buildDrag(): PanGestureInterface {
-    return PanGesture({ distance: 5 })
-      .onActionStart((): void => {
-        this.dragFromX = this.offX;
-        this.dragFromY = this.offY;
-      })
-      .onActionUpdate((e: GestureEvent): void => {
-        if (!this.panelDraggable) {
-          return;
-        }
-        this.offX = this.dragFromX + e.offsetX;
-        this.offY = this.dragFromY + e.offsetY;
-      });
-  }
-
-  // 空手势占位（PanDirection.None 永不识别）：不需要拖动的场景挂它，
-  // 免得容器上多出一个 PanGesture 去和内容区的点击 / 滚动抢手势。
-  private noDrag(): PanGestureInterface {
-    return PanGesture({ direction: PanDirection.None });
-  }
 
   // 面板素色，经 withAlpha 按 dialogOpacity 合成
   @Prop panelBase: string = T_BG_ELEVATED;
@@ -159,9 +147,6 @@ export struct DialogShell {
           .alignItems(VerticalAlign.Center)
           .padding({ left: SP_L, right: SP_S, top: SP_M, bottom: SP_S })
           .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
-          // 有标题栏的弹窗：拖动只认标题栏。绑到卡片根容器会和内容区的
-          // 点击 / 滚动抢手势（设置页的壁纸色块会点不动）。
-          .gesture(this.panelDraggable ? this.buildDrag() : this.noDrag())
         }
         this.content()
       }
@@ -184,14 +169,25 @@ export struct DialogShell {
       // 组件 id：供调用方按 id 取组件（截图等），默认值见 panelId 声明
       .id(this.panelId)
       .border({ width: 1, color: T_BORDER_STRONG })
-      // 拖拽偏移（相对居中位置）；draggable 关闭时恒为 0
+      // 拖拽偏移（相对居中位置）；panelDraggable 关闭时恒为 0
       .translate({ x: this.offX, y: this.offY })
-      // 拖动手势的落点按「有没有标题栏」分流（见 buildDrag / noDrag）：
-      //   有标题栏 → 绑标题栏（上面的 header 处），内容区完全不受影响；
-      //   无标题栏 → 绑本卡片根容器，因为关闭入口画在内容里、没有标题栏可抓。
-      // 其余情况用 noDrag 占位：父容器挂 PanGesture 会和子组件的点击 / 滚动
-      // 抢手势，表现为「色块点不动、点了不切换」这类问题。
-      .gesture(this.panelDraggable && this.title === '' ? this.buildDrag() : this.noDrag())
+      // 拖动手势：统一绑在卡片根容器上，标题栏是卡片的一部分，抓标题栏即可拖动。
+      // 手势链必须内联（原因见文件头「⚠️ 手势必须内联创建」），不可抽方法。
+      // distance 取 10（框架默认 5）偏高：内容区（设置页壁纸色块、各类按钮）全是
+      // onClick，阈值太小会把落点抖动判成拖动、点击失效。不需要拖动的弹窗
+      // （未传 panelDraggable）识别后由 onActionUpdate 空转兜住，位移恒为 0。
+      .gesture(PanGesture({ distance: 10 })
+        .onActionStart((): void => {
+          this.dragFromX = this.offX;
+          this.dragFromY = this.offY;
+        })
+        .onActionUpdate((e: GestureEvent): void => {
+          if (!this.panelDraggable) {
+            return;
+          }
+          this.offX = this.dragFromX + e.offsetX;
+          this.offY = this.dragFromY + e.offsetY;
+        }))
       .transition(TransitionEffect.scale({ x: DIALOG_ENTER_SCALE, y: DIALOG_ENTER_SCALE })
         .combine(TransitionEffect.OPACITY)
         .animation({ duration: DUR_PANEL, curve: CURVE_ENTER }))

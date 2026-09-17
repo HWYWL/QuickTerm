@@ -4,6 +4,7 @@
  */
 
 import { SftpEntry } from '../Types';
+import { T_TEXT_SECONDARY } from '../Theme';
 
 /** SFTP 列表懒加载的预取条数（视口外上下各缓存若干行，滚动时不易露白） */
 export const SFTP_LIST_CACHED: number = 6;
@@ -90,6 +91,42 @@ export function imageKindFromHead(headHex: string): string {
     }
   }
   return '';
+}
+
+/**
+ * 按文件类型着色的图标颜色（对齐终端 ls 配色习惯）。
+ * 图片与文本这两类刻意复用 sftpOpenEntry 的同一份判定集合，避免"图标说是一类、
+ * 双击行为却是另一类"的割裂：svg 因按文本打开，这里也不再涂成图片色。
+ */
+export function entryIconColorOf(e: SftpEntry): ResourceColor {
+  if (e.isDir) {
+    return '#e2c08d'; // 文件夹：金黄
+  }
+  const name = e.name.toLowerCase();
+  const ext = sftpExtOf(name);
+  if (SFTP_IMAGE_EXTS.includes(ext)) {
+    return '#d2a8ff'; // 图片：双击进图片查看器
+  }
+  if (['sh', 'bash', 'zsh', 'fish', 'py', 'pl', 'rb', 'lua', 'js', 'ts', 'run'].includes(ext)) {
+    return '#4ade80'; // 脚本：双击进内置编辑器
+  }
+  if (['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'jar', 'war', 'zst'].includes(ext)) {
+    return '#f0883e'; // 压缩包
+  }
+  if (['mp3', 'wav', 'flac', 'ogg', 'mp4', 'mkv', 'avi', 'mov', 'webm'].includes(ext)) {
+    return '#f472b6'; // 音视频
+  }
+  if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].includes(ext)) {
+    return '#79c0ff'; // 办公文档
+  }
+  if (['conf', 'config', 'ini', 'json', 'yaml', 'yml', 'toml', 'xml', 'env', 'service'].includes(ext)) {
+    return '#a5b4fc'; // 配置
+  }
+  if (SFTP_BINARY_EXTS.includes(ext)) {
+    return '#8b949e'; // 其他二进制：双击直接转下载
+  }
+  // 无扩展名以及未列举的扩展名：与双击行为一致——先嗅探头部，按文本或图片打开
+  return T_TEXT_SECONDARY;
 }
 
 /**

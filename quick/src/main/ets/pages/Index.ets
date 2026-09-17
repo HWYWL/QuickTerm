@@ -126,6 +126,8 @@ import { RdpCertBodyView } from '../view/RdpCertBodyView';
 import { SftpHlBody } from '../view/SftpHlBody';
 import { SftpPathToolbar } from '../view/SftpPathToolbar';
 import { SftpTreePanel } from '../view/SftpTreePanel';
+import { MonitorRail, MONITOR_RAIL_W } from '../view/MonitorRail';
+import { SftpFilePanel } from '../view/SftpFilePanel';
 
 // 快捷键弹窗行/分组
 // ShortcutRowData / ShortcutGroup / UIPrefItem 已移至 model/Types.ets（设置弹窗组件共用）
@@ -679,6 +681,10 @@ struct Index {
     this.stopRecTick();
     // 连接看门狗同样不能留：销毁后回调里访问组件状态已无意义
     this.clearConnectWatchdog();
+    if (this.diagDumpTimer !== -1) {
+      clearTimeout(this.diagDumpTimer);
+      this.diagDumpTimer = -1;
+    }
     // 资产统计是 5 秒合并写盘的，退出前强制落一次，避免丢掉最后一小段计数
     AssetStats.flushNow();
   }
@@ -708,8 +714,8 @@ struct Index {
       this.reloadAiSettings();
       // quickterm 后端初始化：配置目录 + 日志目录
       testNapi.quickInit(ctx.filesDir, ctx.filesDir + '/logs');
-      // 【临时诊断】ssh-diag.log 只存在于应用沙盒（hdc 读不到），倒进 hilog 便于导出分析
-      this.startDiagDump(ctx.filesDir + '/logs/ssh-diag.log');
+      // SSH 断线诊断日志的沙盒路径（hdc 读不到，断线时由 dumpDiagLogOnce 转写进 hilog）
+      this.diagLogPath = ctx.filesDir + '/logs/ssh-diag.log';
       // ── quickterm 真机验证：填入真实主机信息后取消注释即可测试 SSH 闭环 ──
       // this.quickTest('192.168.1.10', 22, 'root', 'your-password');
       this.sessions = SessionStore.load(ctx);
@@ -1095,7 +1101,6 @@ struct Index {
 
   loadActive(): void {
     const t = this.activeTab;
-    this.hoveredName = '';
     this.hoveredTree = '';
     this.selStartRow = -1;
     this.selStartCol = -1;
@@ -1712,31 +1717,48 @@ struct Index {
     }
   }
 
-  // ── 【临时诊断】把沙盒里的 ssh-diag.log 新增内容倒进 hilog ──────────────
-  // 该文件记有每次断线/重连的 close reason、transport_lost、exit_status，
-  // 而沙盒路径 hdc 取不到，只能由应用自己转写到 hilog。问题定位后即删。
+  // ── SSH 断线诊断转写（按需触发，非轮询）─────────────────────────────────
+  // Rust 侧把每次断线/重连的 close reason、transport_lost、exit_status 写进沙盒
+  // logs/ssh-diag.log，而沙盒路径 hdc 取不到，只能由应用自己转写到 hilog 导出。
+  //
+  // 原实现挂在 2 秒 setInterval 上，有三个持续代价：常驻定时器、每轮一次主线程
+  // 全量 readTextSync（文件越长越慢）、以及不断以 hilog.info 刷屏把环形缓冲里
+  // 其他日志冲掉（排查别的故障时被它误导过）。现改为「断线 / 连接失败时按需转写
+  // 一次」：正好覆盖它本来要解决的场景，平时零开销、零日志污染。
+  private diagLogPath: string = '';
   private diagLogLength: number = 0;
+  private diagDumpTimer: number = -1;
 
-  private startDiagDump(diagPath: string): void {
-    setInterval((): void => {
-      try {
-        if (!fs.accessSync(diagPath)) {
-          return;
-        }
-        const text = fs.readTextSync(diagPath);
-        if (text.length <= this.diagLogLength) {
-          return;
-        }
-        const fresh = text.substring(this.diagLogLength);
-        this.diagLogLength = text.length;
-        const flat = fresh.replace(/\r?\n/g, ' | ');
-        for (let i = 0; i < flat.length; i += 1200) {
-          hilog.info(DOMAIN, 'diag', '%{public}s', flat.substring(i, i + 1200));
-        }
-      } catch (err) {
-        // 诊断读取失败不影响主流程
+  /** 断线/连接失败后安排一次转写；延后 1.5s 是为了等 Rust 侧把 reconnect 决策写完 */
+  private scheduleDiagDump(): void {
+    if (this.diagLogPath.length === 0 || this.diagDumpTimer !== -1) {
+      return;
+    }
+    this.diagDumpTimer = setTimeout((): void => {
+      this.diagDumpTimer = -1;
+      this.dumpDiagLogOnce();
+    }, 1500);
+  }
+
+  /** 只输出自上次转写以来的新增内容（diagLogLength 为已输出长度游标） */
+  private dumpDiagLogOnce(): void {
+    try {
+      if (!fs.accessSync(this.diagLogPath)) {
+        return;
       }
-    }, 2000);
+      const text = fs.readTextSync(this.diagLogPath);
+      if (text.length <= this.diagLogLength) {
+        return;
+      }
+      const fresh = text.substring(this.diagLogLength);
+      this.diagLogLength = text.length;
+      const flat = fresh.replace(/\r?\n/g, ' | ');
+      for (let i = 0; i < flat.length; i += 1200) {
+        hilog.info(DOMAIN, 'diag', '%{public}s', flat.substring(i, i + 1200));
+      }
+    } catch (err) {
+      // 诊断读取失败不影响主流程
+    }
   }
 
   // ── 会话录制 ───────────────────────────────────────────────────────────
@@ -4344,6 +4366,10 @@ struct Index {
       tab.status = '错误';
       // 连接期收到错误说明本次连接已终结，撤掉看门狗（已连接后的 SFTP/监控错误无副作用）
       this.clearConnectWatchdog(tab.id);
+      if (!tab.connected) {
+        // 连接失败：Rust 侧通常已写下失败原因，按需转写一次诊断日志
+        this.scheduleDiagDump();
+      }
       // 系统信息采集失败（lspci/hostname 卡死等）：复位弹窗 loading
       if (this.sysInfo.loading) {
         this.sysInfo.loading = false;
@@ -4379,6 +4405,9 @@ struct Index {
       tab.status = '已断开';
       // 连接期断开 = 本次连接终结，撤掉看门狗
       this.clearConnectWatchdog(tab.id);
+      // 断线是 ssh-diag.log 的主要产出场景（close reason / transport_lost / 重连决策），
+      // 在这里按需转写一次即可，无需常驻轮询
+      this.scheduleDiagDump();
       tab.monitoring = false;
       // 连接中收到断开（服务器拒绝/断开）→ 连接失败弹窗；批量中更新结果
       if (this.showConnecting) {
@@ -5082,39 +5111,8 @@ struct Index {
     }
   }
 
-  // 按文件类型着色的图标颜色（对齐终端 ls 配色习惯）。
-  // 图片与文本这两类刻意复用 sftpOpenEntry 的同一份判定集合，避免"图标说是一类、
-  // 双击行为却是另一类"的割裂：svg 因按文本打开，这里也不再涂成图片色。
-  entryIconColor(e: SftpEntry): ResourceColor {
-    if (e.isDir) {
-      return '#e2c08d'; // 文件夹：金黄
-    }
-    const name = e.name.toLowerCase();
-    const ext = sftpExtOf(name);
-    if (SFTP_IMAGE_EXTS.includes(ext)) {
-      return '#d2a8ff'; // 图片：双击进图片查看器
-    }
-    if (['sh', 'bash', 'zsh', 'fish', 'py', 'pl', 'rb', 'lua', 'js', 'ts', 'run'].includes(ext)) {
-      return '#4ade80'; // 脚本：双击进内置编辑器
-    }
-    if (['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'jar', 'war', 'zst'].includes(ext)) {
-      return '#f0883e'; // 压缩包
-    }
-    if (['mp3', 'wav', 'flac', 'ogg', 'mp4', 'mkv', 'avi', 'mov', 'webm'].includes(ext)) {
-      return '#f472b6'; // 音视频
-    }
-    if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].includes(ext)) {
-      return '#79c0ff'; // 办公文档
-    }
-    if (['conf', 'config', 'ini', 'json', 'yaml', 'yml', 'toml', 'xml', 'env', 'service'].includes(ext)) {
-      return '#a5b4fc'; // 配置
-    }
-    if (SFTP_BINARY_EXTS.includes(ext)) {
-      return '#8b949e'; // 其他二进制：双击直接转下载
-    }
-    // 无扩展名以及未列举的扩展名：与双击行为一致——先嗅探头部，按文本或图片打开
-    return T_TEXT_SECONDARY;
-  }
+  // 按文件类型着色的图标颜色已下沉为纯函数（MVVM 整改）：
+  //   model/remote/SftpFileTypes.ets  entryIconColorOf(e)
 
   // sftpEntries 的唯一写入口：@State（驱动 if/计数）与 LazyForEach 的数据源必须同时更新。
   setSftpEntries(list: SftpEntry[]): void {
@@ -6425,10 +6423,10 @@ struct Index {
   @State sidebarWidth: number = 236;
   @State sidebarDragHover: boolean = false;
   private sidebarWidthStart: number = 236;
-  // 右侧运行状态栏宽度（左缘可拖动分隔条调整，180~480px，对齐左侧栏交互）
-  @State monitorWidth: number = 228;
-  @State monitorDragHover: boolean = false;
-  private monitorWidthStart: number = 228;
+  // 右侧运行状态栏「已定宽度」（左缘可拖动分隔条调整，180~480px，对齐左侧栏交互）。
+  // 刻意不用 @State：拖动中的瞬时宽度由 MonitorRail 自己持有（每帧只重绘该组件），
+  // 只有拖动结束才回写到这里；这里只需在折叠后重建 MonitorRail 时提供恢复值。
+  private monitorRailWidth: number = MONITOR_RAIL_W;
   // 终端区高度占主区百分比（与 SFTP 区之间水平分隔条可拖，15~90%）；默认命令行区域最大
   @State terminalHeightPct: number = 60;
   @State termVDragHover: boolean = false;
@@ -9517,385 +9515,8 @@ struct Index {
   // 路径工具条 / 目录树面板已抽出（MVVM 整改 P4）：
   //   view/SftpPathToolbar.ets  view/SftpTreePanel.ets
 
-  @Builder
-  filePanel() {
-    Column() {
-      if (this.fileTab === 0) {
-        if (this.uploading) {
-          // 上传进度条：文件名 + 百分比 + 取消
-          Row() {
-            Text('⇪')
-              .fontSize(14)
-              .fontColor(COL_ACCENT)
-              .width(26)
-            Column() {
-              Text(this.uploadName)
-                .fontSize(FONT_XS)
-                .fontColor(COL_FG)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-              Row() {
-                Progress({ value: this.uploadTotal > 0 ? this.uploadDone : 0,
-                  total: this.uploadTotal > 0 ? this.uploadTotal : 100,
-                  type: ProgressType.Linear })
-                  .width('100%')
-                  .layoutWeight(1)
-                  .color(COL_ACCENT)
-                Text(this.uploadTotal > 0
-                  ? Math.floor(this.uploadDone * 100 / this.uploadTotal) + '%'
-                  : this.sftpFmtSize(this.uploadDone))
-                  .fontSize(FONT_XS)
-                  .fontColor(COL_FG_DIM)
-                  .width(44)
-                  .textAlign(TextAlign.End)
-                  .margin({ left: SP_S })
-                }
-              .width('100%')
-              .alignItems(VerticalAlign.Center)
-              }
-            .layoutWeight(1)
-            .alignItems(HorizontalAlign.Start)
-            Button('取消')
-              .height(24)
-              .fontSize(FONT_XS)
-              .backgroundColor(Color.Transparent)
-              .fontColor(COL_RED)
-              .border({ width: 1, color: COL_BORDER })
-              .margin({ left: SP_S })
-              .onClick((): void => {
-                this.cancelUpload();
-              })
-            }
-          .width('100%')
-          .height(44)
-          .padding({ left: SP_S, right: SP_S })
-          .backgroundColor(Color.Transparent) // 融入毛玻璃文件面板
-          .border({ width: { bottom: 1 }, color: COL_BORDER })
-          .alignItems(VerticalAlign.Center)
-          }
-        if (this.downloading) {
-          // 下载进度条：文件名 + 百分比 + 取消
-          Row() {
-            Text('⇣')
-              .fontSize(14)
-              .fontColor(COL_GREEN)
-              .width(26)
-            Column() {
-              Text(this.downloadName)
-                .fontSize(FONT_XS)
-                .fontColor(COL_FG)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-              Row() {
-                Progress({ value: this.downloadTotal > 0 ? this.downloadDone : 0,
-                  total: this.downloadTotal > 0 ? this.downloadTotal : 100,
-                  type: ProgressType.Linear })
-                  .width('100%')
-                  .layoutWeight(1)
-                  .color(COL_GREEN)
-                Text(this.downloadTotal > 0
-                  ? Math.floor(this.downloadDone * 100 / this.downloadTotal) + '%'
-                  : this.sftpFmtSize(this.downloadDone))
-                  .fontSize(FONT_XS)
-                  .fontColor(COL_FG_DIM)
-                  .width(44)
-                  .textAlign(TextAlign.End)
-                  .margin({ left: SP_S })
-                }
-              .width('100%')
-              .alignItems(VerticalAlign.Center)
-              }
-            .layoutWeight(1)
-            .alignItems(HorizontalAlign.Start)
-            Button('取消')
-              .height(24)
-              .fontSize(FONT_XS)
-              .backgroundColor(Color.Transparent)
-              .fontColor(COL_RED)
-              .border({ width: 1, color: COL_BORDER })
-              .margin({ left: SP_S })
-              .onClick((): void => {
-                this.cancelDownload();
-              })
-            }
-          .width('100%')
-          .height(44)
-          .padding({ left: SP_S, right: SP_S })
-          .backgroundColor(Color.Transparent) // 融入毛玻璃文件面板
-          .border({ width: { bottom: 1 }, color: COL_BORDER })
-          .alignItems(VerticalAlign.Center)
-          }
-        Row() {
-          Text(this.selectedNames.length === this.sftpEntries.length && this.sftpEntries.length > 0 ? '☑' : '☐')
-            .fontSize(14)
-            .fontColor(COL_ACCENT)
-            .width(26)
-            .hoverEffect(HoverEffect.None)
-            .onClick((): void => {
-              this.toggleSelectAll();
-            })
-          Text('名称')
-            .fontSize(FONT_XS)
-            .fontColor(COL_FG_DIM)
-            .layoutWeight(1)
-          Text('大小')
-            .fontSize(FONT_XS)
-            .fontColor(COL_FG_DIM)
-            .width(70)
-            .textAlign(TextAlign.End)
-          Text('修改时间')
-            .fontSize(FONT_XS)
-            .fontColor(COL_FG_DIM)
-            .width(130)
-            .textAlign(TextAlign.End)
-          }
-        .width('100%')
-        .height(32)
-        .padding({ left: SP_M, right: SP_M })
-        .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层
-        .alignItems(VerticalAlign.Center)
-        .border({ width: { bottom: 1 }, color: COL_BORDER })
-
-        if (this.sftpEntries.length === 0 && !this.sftpLoading) {
-          Column() {
-            Text(this.isTerminalActive() && this.activeTab.connected ? '目录为空或加载失败' : '连接后自动加载文件')
-              .fontSize(FONT_S)
-              .fontColor(COL_FG_DIM)
-            }
-          .layoutWeight(1)
-          .width('100%')
-          .justifyContent(FlexAlign.Center)
-        } else {
-          List() {
-            // 懒加载：只创建视口（含 cachedCount 缓冲）内的行。
-            // 目录动辄上千条目，ForEach 会在一次渲染里把全部 ListItem 建出来。
-            LazyForEach(this.sftpDs, (e: SftpEntry) => {
-              ListItem() {
-                Row() {
-                  Text(this.isSelected(e.name) ? '☑' : '☐')
-                    .fontSize(14)
-                    .fontColor(COL_ACCENT)
-                    .width(26)
-                  SymbolGlyph(e.isDir ? $r('sys.symbol.folder') : $r('sys.symbol.doc_text'))
-                    .fontSize(FONT_S)
-                    .fontColor([this.entryIconColor(e)])
-                    .margin({ right: SP_S })
-                  Text(e.name)
-                    .fontSize(FONT_S)
-                    .fontColor(this.isSelected(e.name) || this.fileMenuEntry?.name === e.name
-                      ? Color.White
-                      : COL_FG)
-                    .layoutWeight(1)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(e.isDir ? '-' : this.sftpFmtSize(e.size))
-                    .fontSize(FONT_XS)
-                    .fontColor(COL_FG_DIM)
-                    .width(70)
-                    .textAlign(TextAlign.End)
-                  Text(this.fmtFullTime(e.mtime))
-                    .fontSize(FONT_XS)
-                    .fontColor(COL_FG_DIM)
-                    .width(130)
-                    .textAlign(TextAlign.End)
-                  }
-                .width('100%')
-                .height(34)
-                .padding({ left: SP_M, right: SP_M })
-                .backgroundColor(this.isSelected(e.name) || this.fileMenuEntry?.name === e.name
-                  ? '#4a90e22e'
-                  : (this.hoveredName === e.name ? COL_PANEL : Color.Transparent))
-                .hoverEffect(HoverEffect.None)
-                .onHover((isHover: boolean): void => {
-                  this.hoveredName = isHover ? e.name : '';
-                })
-                .onClick((): void => {
-                  // 单击选择 + 400ms 内再次点击同一行 = 双击（进入目录/下载文件）
-                  this.entryTap(e);
-                })
-                .onMouse((e2: MouseEvent): void => {
-                  // 鼠标右键 → 上下文菜单。兼容不同真机的事件序列差异（有的只在 Release
-                  // 上报有效坐标），Press/Release 均处理；重复触发仅重设菜单位置，幂等无害
-                  if (e2.button === MouseButton.Right &&
-                    (e2.action === MouseAction.Press || e2.action === MouseAction.Release)) {
-                    this.openFileMenu(e, e2.windowX, e2.windowY);
-                    }
-                })
-                .gesture(LongPressGesture({ duration: 400 })
-                  .onAction((g: GestureEvent): void => {
-                    // 触屏长按 = 右键等价 → 上下文菜单（400ms，比默认 500ms 更灵敏）
-                    const p = this.gestureWindowPos(g);
-                    this.openFileMenu(e, p[0], p[1]);
-                  }))
-                }
-              // 键值带上行内容：懒加载对「键不变」的条目会直接复用旧节点，
-              // 只用文件名做键时，同名文件在不同目录间切换会显示上一个目录的大小/时间。
-            }, (e: SftpEntry): string =>
-              e.name + '|' + (e.isDir ? '1' : '0') + '|' + e.size.toString() + '|' + e.mtime.toString())
-            }
-          .layoutWeight(1)
-          .width('100%')
-          .scrollBar(BarState.Off)
-          .cachedCount(SFTP_LIST_CACHED)
-          }
-      } else if (this.fileTab === 1) {
-        // 收藏夹面板：点击跳转、右侧移除
-        Column() {
-          Row() {
-            Text('收藏')
-              .fontSize(FONT_S)
-              .fontColor(COL_FG)
-              .fontWeight(FontWeight.Medium)
-              .layoutWeight(1)
-          }
-          .width('100%')
-          .height(38)
-          .padding({ left: SP_M, right: SP_M })
-          .alignItems(VerticalAlign.Center)
-          .border({ width: { bottom: 1 }, color: COL_BORDER })
-
-          if (this.favorites.length === 0) {
-            Column() {
-              Text('暂无收藏')
-                .fontSize(FONT_S)
-                .fontColor(COL_FG_DIM)
-              Text('在文件列表右键选择“添加到收藏夹”')
-                .fontSize(FONT_XS)
-                .fontColor(COL_FG_DIM)
-                .margin({ top: SP_XS })
-            }
-            .layoutWeight(1)
-            .width('100%')
-            .justifyContent(FlexAlign.Center)
-          } else {
-            List() {
-              ForEach(this.favorites, (p: string) => {
-                ListItem() {
-                  Row() {
-                    SymbolGlyph($r('sys.symbol.folder'))
-                      .fontSize(FONT_S)
-                      .fontColor(['#e2c08d'])
-                      .margin({ right: SP_S })
-                    Text(p)
-                      .fontSize(FONT_S)
-                      .fontColor(COL_FG)
-                      .layoutWeight(1)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    SymbolGlyph($r('sys.symbol.xmark'))
-                      .fontSize(14)
-                      .fontColor([COL_FG_DIM])
-                      .width(26)
-                      .height(26)
-                      .onClick((): void => {
-                        this.sftpRemoveFavorite(p);
-                      })
-                  }
-                  .width('100%')
-                  .height(34)
-                  .padding({ left: SP_M, right: SP_S })
-                  .onClick((): void => {
-                    this.sftpOpenFavorite(p);
-                  })
-                }
-              }, (p: string): string => p)
-            }
-            .layoutWeight(1)
-            .width('100%')
-            .scrollBar(BarState.Off)
-          }
-        }
-        .layoutWeight(1)
-        .width('100%')
-      } else {
-        // Tunnels 面板：隧道列表 + 添加/停止
-        Column() {
-          Row() {
-            Text('隧道')
-              .fontSize(FONT_S)
-              .fontColor(COL_FG)
-              .fontWeight(FontWeight.Medium)
-              .layoutWeight(1)
-            Button('添加')
-              .height(26)
-              .fontSize(FONT_XS)
-              .backgroundColor(COL_ACCENT)
-              .fontColor(Color.White)
-              .onClick((): void => {
-                this.openTunnelDialog();
-              })
-            Button('全部停止')
-              .height(26)
-              .fontSize(FONT_XS)
-              .backgroundColor(Color.Transparent)
-              .fontColor(COL_FG_DIM)
-              .border({ width: 1, color: COL_BORDER })
-              .margin({ left: SP_S })
-              .onClick((): void => {
-                this.stopAllTunnels();
-              })
-            }
-          .width('100%')
-          .height(38)
-          .padding({ left: SP_M, right: SP_M })
-          .alignItems(VerticalAlign.Center)
-          .border({ width: { bottom: 1 }, color: COL_BORDER })
-
-          if (this.tunnels.length === 0) {
-            Column() {
-              Text('暂无隧道')
-                .fontSize(FONT_S)
-                .fontColor(COL_FG_DIM)
-              Text('添加本地(-L)/远程(-R)/动态(-D)端口转发')
-                .fontSize(FONT_XS)
-                .fontColor(COL_FG_DIM)
-                .margin({ top: SP_XS })
-              }
-            .layoutWeight(1)
-            .width('100%')
-            .justifyContent(FlexAlign.Center)
-          } else {
-            List() {
-              ForEach(this.tunnels, (tun: TunnelInfo) => {
-                ListItem() {
-                  TunnelRowView({ tun: tun })
-                  }
-              }, (tun: TunnelInfo): string => tun.key)
-              }
-            .layoutWeight(1)
-            .width('100%')
-            .scrollBar(BarState.Off)
-          }
-        }
-        .layoutWeight(1)
-        .width('100%')
-      }
-    }
-    .layoutWeight(1)
-    .height('100%')
-    .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层
-    .onMouse((e2: MouseEvent): void => {
-      // 文件栏空白处右键 → 目录级菜单（条目自身的右键已先设置 fileMenuEntry，此处跳过）
-      // 兼容只上报 Click 的真机：Press/Click 任一动作均处理
-      if (this.fileTab !== 0 || this.fileMenuEntry !== null) {
-        return;
-      }
-      if (e2.button === MouseButton.Right &&
-        (e2.action === MouseAction.Press || e2.action === MouseAction.Release)) {
-        this.openBlankMenu(e2.windowX, e2.windowY);
-      }
-    })
-    .gesture(LongPressGesture({ duration: 400 })
-      .onAction((g: GestureEvent): void => {
-        // 文件栏空白处长按 = 右键等价（条目手势优先，不会误触）
-        if (this.fileTab === 0 && this.fileMenuEntry === null) {
-          const p = this.gestureWindowPos(g);
-          this.openBlankMenu(p[0], p[1]);
-          }
-      }))
-  }
+  // SFTP 文件面板已抽出（MVVM 整改 P4）：view/SftpFilePanel.ets
+  // 行悬停高亮 hoveredName 随之移入组件（原先写页面 @State，鼠标每划过一行都会整页 diff）
 
   // 隧道配色与状态文案已抽出（MVVM 整改 P3）：
   //   model/remote/TunnelProtocol.ets  tunnelKindColorOf / tunnelStateColorOf / tunnelStateTextOf
@@ -10007,7 +9628,60 @@ struct Index {
               .onActionCancel((): void => {
                 cursorControl.restoreDefault();
               }))
-          this.filePanel()
+          SftpFilePanel({
+            fileTab: this.fileTab,
+            sftpLoading: this.sftpLoading,
+            entryCount: this.sftpEntries.length,
+            selectedCount: this.selectedNames.length,
+            menuEntryName: this.fileMenuEntry === null ? '' : this.fileMenuEntry.name,
+            hasFileMenuEntry: this.fileMenuEntry !== null,
+            filesEmptyText: this.isTerminalActive() && this.activeTab.connected
+              ? '目录为空或加载失败' : '连接后自动加载文件',
+            uploading: this.uploading,
+            uploadName: this.uploadName,
+            uploadDone: this.uploadDone,
+            uploadTotal: this.uploadTotal,
+            downloading: this.downloading,
+            downloadName: this.downloadName,
+            downloadDone: this.downloadDone,
+            downloadTotal: this.downloadTotal,
+            favorites: this.favorites,
+            tunnels: this.tunnels,
+            activeTabId: this.activeTabId,
+            currentPath: this.sftpPath,
+            sftpDs: this.sftpDs,
+            isSelected: (name: string): boolean => this.isSelected(name),
+            onEntryTap: (e: SftpEntry): void => {
+              this.entryTap(e);
+            },
+            onOpenFileMenu: (e: SftpEntry, x: number, y: number): void => {
+              this.openFileMenu(e, x, y);
+            },
+            onOpenBlankMenu: (x: number, y: number): void => {
+              this.openBlankMenu(x, y);
+            },
+            onToggleSelectAll: (): void => {
+              this.toggleSelectAll();
+            },
+            onCancelUpload: (): void => {
+              this.cancelUpload();
+            },
+            onCancelDownload: (): void => {
+              this.cancelDownload();
+            },
+            onOpenTunnelDialog: (): void => {
+              this.openTunnelDialog();
+            },
+            onStopAllTunnels: (): void => {
+              this.stopAllTunnels();
+            },
+            onOpenFavorite: (p: string): void => {
+              this.sftpOpenFavorite(p);
+            },
+            onRemoveFavorite: (p: string): void => {
+              this.sftpRemoveFavorite(p);
+            },
+          })
           }
         .width('100%')
         .layoutWeight(1)
@@ -10150,76 +9824,7 @@ struct Index {
   }
 
 
-  // 右栏：运行状态监控（220px；折叠后完全隐藏，恢复入口在标签栏齿轮右侧）
-  @Builder
-  monitorRail() {
-    if (!this.monitorCollapsed) {
-      Row() {
-        // 左缘拖拽手柄（与左侧快速连接栏分隔条同款交互）
-        Row()
-          .width(6)
-          .height('100%')
-          .hoverEffect(HoverEffect.None)
-          .backgroundColor(this.monitorDragHover ? '#4a90e255' : Color.Transparent)
-          .onHover((isHover: boolean): void => {
-            this.monitorDragHover = isHover;
-            if (isHover) {
-              cursorControl.setCursor(pointer.PointerStyle.RESIZE_LEFT_RIGHT);
-            } else {
-              cursorControl.restoreDefault();
-              }
-          })
-          .gesture(PanGesture({ direction: PanDirection.Horizontal, distance: 4 })
-            .onActionStart((_e: GestureEvent): void => {
-              this.monitorWidthStart = this.monitorWidth;
-              cursorControl.setCursor(pointer.PointerStyle.RESIZE_LEFT_RIGHT);
-            })
-            .onActionUpdate((e: GestureEvent): void => {
-              // 右栏向左拖 = 变宽
-              this.monitorWidth = Math.min(480, Math.max(180, this.monitorWidthStart - e.offsetX));
-            })
-            .onActionEnd((_e: GestureEvent): void => {
-              cursorControl.restoreDefault();
-            })
-            .onActionCancel((): void => {
-              cursorControl.restoreDefault();
-            }))
-        Column() {
-          MonitorPanel({
-            tab: this.activeTab,
-            showAccel: this.accelCardsVisible(),
-            showDocker: this.dockerSectionVisible(),
-            // 右栏看板上点进程行 → 弹操作菜单（终止 / 降优先级 / 查端口）。
-            // 这里原先漏传回调，所以点了没反应（弹窗那条路径有，右栏这条没有）。
-            onProcTap: (p: ProcRow): void => {
-              this.openProcAction(p);
-            },
-            onCollapse: (): void => {
-              this.monitorCollapsed = true;
-            },
-            onSysInfo: (): void => {
-              this.openSysInfo();
-            },
-            onAbout: (): void => {
-              this.showAbout = true;
-            },
-            onDocker: (): void => {
-              this.openDocker();
-            },
-          })
-          }
-        .layoutWeight(1)
-        .height('100%')
-        .padding(2)
-      }
-      .width(this.monitorWidth)
-      .height('100%')
-      // 显隐转场：向右滑出 / 从右滑入
-      .transition(TransitionEffect.translate({ x: this.monitorWidth })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: DUR_PANEL, curve: CURVE_SCROLL }))
-    }
-  }
+  // 右栏「运行状态」监控栏已抽出（MVVM 整改 P4）：view/MonitorRail.ets
 
   // ── 左侧功能栏（Activity Bar）切换 ────────────────────────────────────────
   // 点其它功能 = 切页并确保侧栏展开（折叠态下点图标视为「我要看这页」）；
@@ -11769,7 +11374,35 @@ struct Index {
         .backgroundColor(Color.Transparent) // SFTP 主区：壁纸模式下透出蒙层
 
         // ── 右：运行状态 ───────────────────────────────────────────────────
-        this.monitorRail()
+        if (!this.monitorCollapsed) {
+          MonitorRail({
+            collapsed: $monitorCollapsed,
+            tab: this.activeTab,
+            showAccel: this.accelCardsVisible(),
+            showDocker: this.dockerSectionVisible(),
+            initialWidth: this.monitorRailWidth,
+            onWidthSettled: (w: number): void => {
+              this.monitorRailWidth = w;
+            },
+            // 右栏看板上点进程行 → 弹操作菜单（终止 / 降优先级 / 查端口）。
+            // 这里原先漏传回调，所以点了没反应（弹窗那条路径有，右栏这条没有）。
+            onProcTap: (p: ProcRow): void => {
+              this.openProcAction(p);
+            },
+            onCollapse: (): void => {
+              this.monitorCollapsed = true;
+            },
+            onSysInfo: (): void => {
+              this.openSysInfo();
+            },
+            onAbout: (): void => {
+              this.showAbout = true;
+            },
+            onDocker: (): void => {
+              this.openDocker();
+            },
+          })
+        }
       }
       .width('100%')
       .height('100%')
