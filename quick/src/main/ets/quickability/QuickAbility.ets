@@ -1,8 +1,8 @@
-import { AbilityConstant, ConfigurationConstant, UIAbility, Want, errorManager } from '@kit.AbilityKit';
+import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
-
-const DOMAIN = 0x0000;
+import { DOMAIN } from '../common/AppConstants';
+import { installGlobalObservability } from '../common/Observability';
 
 export default class QuickAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -11,20 +11,9 @@ export default class QuickAbility extends UIAbility {
     } catch (err) {
       hilog.error(DOMAIN, 'testTag', 'Failed to set colorMode. Cause: %{public}s', JSON.stringify(err));
     }
-    // 全局未捕获异常监听：把 JS 崩溃堆栈打进 hilog（系统 jscrash 文件无权限直接读取）
-    try {
-      const observer: errorManager.ErrorObserver = {
-        onUnhandledException(errMsg: string): void {
-          // errMsg 已包含异常信息与完整堆栈，逐行输出保证 hilog 不截断
-          errMsg.split('\n').forEach((line: string, i: number): void => {
-            hilog.error(DOMAIN, 'quickcore', 'JSERR%{public}d: %{public}s', i, line);
-          });
-        }
-      };
-      errorManager.on('error', observer);
-    } catch (err) {
-      hilog.error(DOMAIN, 'quickcore', 'errorManager setup failed: %{public}s', JSON.stringify(err));
-    }
+    // 全局静默失败可观测性：未捕获异常 / Promise rejection / 主线程卡顿 / 冻屏 /
+    // 原生崩溃统一写入 hilog。必须在业务逻辑之前挂上，否则启动阶段的失败会漏采。
+    installGlobalObservability();
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
   }
 
