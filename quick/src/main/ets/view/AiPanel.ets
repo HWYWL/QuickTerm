@@ -48,6 +48,10 @@ export struct AiPanel {
   @State systemPrompt: string = '';
   @State ctxLinesText: string = '200';
   @State timeoutText: string = '60';
+  // 命令执行（工具调用）相关
+  @State execToolEnabled: boolean = true;
+  @State execConfirm: boolean = true;
+  @State screenContext: boolean = false;
   @State busy: boolean = false;
   @State message: string = '';
   @State messageOk: boolean = true;
@@ -78,6 +82,9 @@ export struct AiPanel {
     this.systemPrompt = this.settings.systemPrompt;
     this.ctxLinesText = String(this.settings.contextLineLimit);
     this.timeoutText = String(Math.round(this.settings.timeoutMs / 1000));
+    this.execToolEnabled = this.settings.execToolEnabled;
+    this.execConfirm = this.settings.execConfirm;
+    this.screenContext = this.settings.screenContext;
     this.history = AiStore.loadHistory(ctx);
     this.ensureSelection();
   }
@@ -114,6 +121,9 @@ export struct AiPanel {
     this.settings.profiles = this.profiles;
     this.settings.models = this.models;
     this.settings.actions = this.actions;
+    this.settings.execToolEnabled = this.execToolEnabled;
+    this.settings.execConfirm = this.execConfirm;
+    this.settings.screenContext = this.screenContext;
     this.save();
   }
 
@@ -711,6 +721,32 @@ export struct AiPanel {
     .alignItems(HorizontalAlign.Start)
   }
 
+  // 命令执行（工具调用）：总开关、执行前确认、屏幕上下文
+  @Builder
+  execSection() {
+    Column({ space: SP_M }) {
+      this.sectionTitle('命令执行',
+        '连接 SSH 后，AI 可调用工具在远端执行命令获取真实信息（如系统版本、磁盘占用），命令走独立通道、不会出现在终端里。')
+      this.switchRow('允许 AI 执行命令', '关闭后 AI 只能回答，无法操作远端主机',
+        this.execToolEnabled, (on: boolean): void => {
+          this.execToolEnabled = on;
+          this.sync();
+        })
+      this.switchRow('执行前需确认', '每条命令先弹窗确认；关闭后 AI 将不经询问直接执行',
+        this.execConfirm, (on: boolean): void => {
+          this.execConfirm = on;
+          this.sync();
+        })
+      this.switchRow('附带终端当前屏幕', '提问时自动把终端屏幕内容作为上下文发给模型（更耗 token）',
+        this.screenContext, (on: boolean): void => {
+          this.screenContext = on;
+          this.sync();
+        })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
   @Builder
   paramSection() {
     Column({ space: SP_M }) {
@@ -897,6 +933,8 @@ export struct AiPanel {
           this.modelSection()
           Divider().color(COL_BORDER)
           this.actionSection()
+          Divider().color(COL_BORDER)
+          this.execSection()
           Divider().color(COL_BORDER)
           this.paramSection()
           Divider().color(COL_BORDER)

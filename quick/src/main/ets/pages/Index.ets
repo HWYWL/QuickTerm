@@ -297,6 +297,10 @@ struct Index {
   private aiToolRounds: number = 0;
   // 正在等待 quick-exec 回执的 AI 调用（单在途：工具循环内命令串行执行）
   private aiExecWaiter: ((r: QuickExecResult) => void) | null = null;
+  // AI 命令执行确认弹窗（execConfirm 开启时每条命令先经用户放行）
+  @State showAiExecConfirm: boolean = false;
+  @State aiExecConfirmCmd: string = '';
+  private aiExecConfirmResolver: ((ok: boolean) => void) | null = null;
   @State cursorPickerOpen: boolean = false; // 光标颜色选择面板
 
   // ── 布局状态 ───────────────────────────────────────────────────────────
@@ -1038,6 +1042,7 @@ struct Index {
   private hasTextInputLayer(): boolean {
     // 侧栏 AI 对话页也是输入层：连上 SSH 后定时器会把 AI 输入框的焦点每 2s 抢走
     return this.activityTab === ACT_AI && !this.sidebarCollapsed
+      || this.showAiExecConfirm
       || this.showSessionDialog || this.showMonitor
       || this.showSftpTextEditor || this.showTextInput || this.showSearchBar
       || this.showSnippets || this.showTransferManager || this.showUIPrefs
@@ -2924,9 +2929,56 @@ struct Index {
     return true;
   }
 
-  // RDP 剪贴板粘贴：读取系统剪贴板文本，经剪贴板重定向推送到远端剪贴板
-  private rdpPasteClipboard(): void {
+  // RDP 文件剪贴板：把本地文件「报价」到远端剪贴板（cliprdr 文件流通道，原生桥已备）。
+  // 之后在远程电脑的资源管理器里直接 Ctrl+V，服务端通过 FileContentsRequest 拉取文件内容。
+  private rdpSendFiles(): void {
     const sid = this.rdpState.sessionId;
+    if (!this.isRdpActive() || sid <= 0) {
+      this.getUIContext().getPromptAction().showToast({ message: 'RDP 未连接' });
+      return;
+    }
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const docPicker = new picker.DocumentViewPicker(ctx);
+      docPicker.select({ maxSelectNumber: 5 }).then((uris: string[]): void => {
+        if (uris.length === 0) {
+          return;
+        }
+        // picker 返回的是 file://media/... uri，原生桥只认真实绝对路径：先拷到沙盒缓存
+        const paths: string[] = [];
+        for (const uri of uris) {
+          try {
+            const src = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+            const tmp = ctx.cacheDir + '/clip_' + Date.now() + '_' + src.name;
+            const dst = fs.openSync(tmp, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+            fs.copyFileSync(src.fd, dst.fd);
+            fs.closeSync(src.fd);
+            fs.closeSync(dst.fd);
+            paths.push(tmp);
+          } catch (e) {
+            hilog.error(DOMAIN, 'quickcore', 'rdp file clip copy err: %{public}s', JSON.stringify(e));
+          }
+        }
+        if (paths.length === 0) {
+          this.getUIContext().getPromptAction().showToast({ message: '文件读取失败' });
+          return;
+        }
+        const okFlag = testNapi.rdpSetClipboardFiles(sid, paths);
+        hilog.info(DOMAIN, 'quickcore', 'rdpSetClipboardFiles ok=%{public}s n=%{public}d',
+          String(okFlag), paths.length);
+        this.getUIContext().getPromptAction().showToast({ message: okFlag
+          ? '已放入远端剪贴板，到远程电脑上粘贴即可'
+          : '发送失败（远端不支持文件剪贴板或通道未就绪）' });
+      }).catch((e: BusinessError): void => {
+        hilog.info(DOMAIN, 'quickcore', 'rdp file picker err %{public}d', e.code);
+      });
+    } catch (e) {
+      this.getUIContext().getPromptAction().showToast({ message: '文件选择器不可用' });
+    }
+  }
+
+  // RDP 剪贴板粘贴：读取系统剪贴板文本，经剪贴板重定向推送到远端剪贴板
+  private rdpPasteClipboard(): void {    const sid = this.rdpState.sessionId;
     pasteboard.getSystemPasteboard().getData().then((data: pasteboard.PasteData): void => {
       let text = data.getPrimaryText() ?? '';
       if (text.length === 0 && this.lastCopied.length > 0) {
@@ -6562,6 +6614,17 @@ struct Index {
     this.sftpList();
   }
 
+  // AI 答案里的路径点击：切到文件（SFTP）页并定位到该路径
+  private aiOpenSftpPath(p: string): void {
+    if (!this.activeTab.connected) {
+      this.getUIContext().getPromptAction().showToast({ message: '当前未连接，无法打开 SFTP' });
+      return;
+    }
+    this.sidebarCollapsed = false;
+    this.activityTab = ACT_FILES;
+    this.sftpOpenFavorite(p);
+  }
+
   // 移动到：rename 到目标目录下（保持原名）
   sftpMoveEntry(e: SftpEntry, targetDir: string): void {
     const dest = this.normalizeRemote(targetDir);
@@ -7741,8 +7804,15 @@ struct Index {
       this.aiStream.cancel();
       this.aiStream = null;
     }
-    // 工具循环被中断：丢弃在途的命令回执等待器（其超时兜底会自行结算 Promise）
+    // 工具循环被中断：丢弃在途的命令回执等待器（其超时兜底会自行结算 Promise），
+    // 若确认框还挂着也一并收掉（选择结果回传给已作废的轮次，无副作用）
     this.aiExecWaiter = null;
+    if (this.aiExecConfirmResolver !== null) {
+      const r = this.aiExecConfirmResolver;
+      this.aiExecConfirmResolver = null;
+      this.showAiExecConfirm = false;
+      r(false);
+    }
     if (clearBusy) {
       // 只有真正打断了一个进行中的请求才算「半截回答」；正常运行结束不置位
       if (this.aiBusy) {
@@ -7813,7 +7883,8 @@ struct Index {
     return messages;
   }
 
-  // 系统提示词：启用工具时追加当前主机环境说明，引导模型「先取真实信息再回答」
+  // 系统提示词：启用工具时追加当前主机环境说明，引导模型「先取真实信息再回答」；
+  // screenContext 开启时附带终端当前屏幕内容（读屏比读滚动缓冲干净，正对「它说的报错是什么」这类问题）
   private aiSystemPrompt(): string {
     let sys = this.aiSettings.systemPrompt;
     if (this.aiToolActive()) {
@@ -7824,12 +7895,27 @@ struct Index {
         '凡是涉及「当前系统 / 主机是什么」这类事实性问题，必须先调用工具获取输出，再依据输出回答，不要凭空猜测。' +
         '命令在独立通道执行、不会出现在用户终端里。优先使用只读命令，禁止执行删除、格式化等破坏性操作。';
     }
+    if (this.aiSettings.screenContext) {
+      const screen = this.aiScreenText();
+      if (screen.length > 0) {
+        sys += '\n\n[终端当前屏幕内容]\n' + screen;
+      }
+    }
     return sys;
   }
 
-  // 工具是否可用：仅当当前标签已建立 SSH 会话时提供 exec_command
+  // 终端当前屏幕文本：去掉空行，按上下文行数上限截尾（报错多出现在末尾）
+  private aiScreenText(): string {
+    const lines = this.frame.lines.filter((l: string): boolean => l.trim().length > 0);
+    const limit = Math.max(1, this.aiSettings.contextLineLimit);
+    const tail = lines.length > limit ? lines.slice(lines.length - limit) : lines;
+    return tail.join('\n');
+  }
+
+  // 工具是否可用：当前标签已建立 SSH 会话，且用户未关闭命令执行开关
   private aiToolActive(): boolean {
-    return this.aiSettings.enabled && this.activeTab.connected && this.activeTab.sessionId.length > 0;
+    return this.aiSettings.enabled && this.aiSettings.execToolEnabled
+      && this.activeTab.connected && this.activeTab.sessionId.length > 0;
   }
 
   // 流式请求入口：驱动「回答 → 工具调用 → 回执 → 继续回答」循环。
@@ -7965,9 +8051,39 @@ struct Index {
   }
 
   // AI 工具调用：在当前标签会话上执行一条命令，等待 quick-exec 回执。
-  // 命令走 Rust 侧独立 exec 通道（quick_exec_command），不污染交互式终端；
-  // 与进程操作等既有调用方共用同一事件，这里按会话 + AI 在途状态认领回执。
+  // execConfirm 开启时先弹确认框，用户放行后才真正下发。
   private aiRunCommand(cmd: string): Promise<string> {
+    const tab = this.activeTab;
+    if (!tab.connected || tab.sessionId.length === 0) {
+      return Promise.resolve('错误：当前没有已连接的 SSH 会话，无法执行命令。');
+    }
+    if (!this.aiSettings.execToolEnabled) {
+      return Promise.resolve('错误：AI 命令执行功能已被用户关闭。');
+    }
+    if (this.aiSettings.execConfirm) {
+      return new Promise<string>((resolve: (v: string) => void) => {
+        // 单在途：工具循环串行执行，后一条确认到来时前一条必然已结算
+        this.aiExecConfirmResolver = (ok: boolean): void => {
+          this.aiExecConfirmResolver = null;
+          this.showAiExecConfirm = false;
+          if (ok) {
+            this.aiRunCommandNow(cmd).then((v: string): void => {
+              resolve(v);
+            });
+          } else {
+            resolve('用户取消了本条命令的执行。');
+          }
+        };
+        this.aiExecConfirmCmd = cmd;
+        this.showAiExecConfirm = true;
+      });
+    }
+    return this.aiRunCommandNow(cmd);
+  }
+
+  // 确认放行后的实际执行（走 Rust 侧独立 exec 通道 quick_exec_command，
+  // 不污染交互式终端；与进程操作等既有调用方共用同一事件，按会话 + AI 在途状态认领回执）
+  private aiRunCommandNow(cmd: string): Promise<string> {
     const tab = this.activeTab;
     if (!tab.connected || tab.sessionId.length === 0) {
       return Promise.resolve('错误：当前没有已连接的 SSH 会话，无法执行命令。');
@@ -8015,6 +8131,73 @@ struct Index {
       text = text.substring(0, 4000) + '\n…（输出过长已截断）';
     }
     return text;
+  }
+
+  // AI 命令执行确认弹窗（设置 → AI 助手 →「执行前需确认」开启时）
+  @Builder
+  aiExecConfirmDialog() {
+    DialogShell({
+      title: 'AI 请求执行命令',
+      panelWidth: 440,
+      widthRatio: '90%',
+      dialogOpacity: this.dialogOpacity,
+      maskClosable: false,
+      showClose: false,
+      content: (): void => {
+        this.aiExecConfirmBody();
+      },
+    })
+  }
+
+  @Builder
+  aiExecConfirmBody() {
+    Column({ space: SP_M }) {
+      Text('AI 想在当前 SSH 主机上执行以下命令，是否允许？')
+        .fontSize(FONT_S)
+        .fontColor(T_TEXT_PRIMARY)
+      Text(this.aiExecConfirmCmd)
+        .fontSize(FONT_XS)
+        .fontColor(T_ACCENT)
+        .fontFamily('monospace')
+        .width('100%')
+        .padding(SP_M)
+        .borderRadius(RAD_XS)
+        .backgroundColor(T_INPUT_BG)
+        .border({ width: 1, color: T_BORDER_STRONG })
+      Row({ space: SP_S }) {
+        Text('取消')
+          .fontSize(FONT_S)
+          .fontColor(T_TEXT_MUTED)
+          .height(36)
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .borderRadius(RAD_XS)
+          .backgroundColor(T_BG_ELEVATED)
+          .border({ width: 1, color: T_BORDER_STRONG })
+          .onClick((): void => {
+            if (this.aiExecConfirmResolver !== null) {
+              this.aiExecConfirmResolver(false);
+            }
+          })
+        Text('执行')
+          .fontSize(FONT_S)
+          .fontColor(Color.White)
+          .height(36)
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .borderRadius(RAD_XS)
+          .backgroundColor(T_ACCENT)
+          .onClick((): void => {
+            if (this.aiExecConfirmResolver !== null) {
+              this.aiExecConfirmResolver(true);
+            }
+          })
+      }
+      .width('100%')
+      .margin({ top: SP_S })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 
   // 重发当前轮。上下文由 buildAiMessages 重建，已完成的轮次原样保留，
@@ -9252,6 +9435,21 @@ struct Index {
             .width('100%')
           }
         }
+
+        // 发送文件到远程：本地文件经 cliprdr 文件剪贴板推给远端（远端直接粘贴）
+        Text('发送文件')
+          .fontSize(FONT_XS)
+          .fontColor(T_TEXT_PRIMARY)
+          .width('100%')
+          .height(32)
+          .textAlign(TextAlign.Center)
+          .backgroundColor('#26FFFFFF')
+          .borderRadius(RAD_XS)
+          .border({ width: 1, color: T_BORDER_STRONG })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+          .onClick((): void => {
+            this.rdpSendFiles();
+          })
 
         // 性能监视悬浮面板开关
         Text('性能监视')
@@ -11331,6 +11529,9 @@ struct Index {
                 onAsk: (q: string): void => {
                   this.askAi(q);
                 },
+                onOpenPath: (p: string): void => {
+                  this.aiOpenSftpPath(p);
+                },
                 onStop: (): void => {
                   this.cancelAiRequest(true);
                 },
@@ -11711,6 +11912,9 @@ struct Index {
       }
       if (this.fileMenuEntry !== null || this.blankMenuOpen) {
         this.fileCtxMenu()
+      }
+      if (this.showAiExecConfirm) {
+        this.aiExecConfirmDialog()
       }
       if (this.showMonitor) {
         MonitorDialog({

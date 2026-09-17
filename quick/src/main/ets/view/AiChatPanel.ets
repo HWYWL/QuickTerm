@@ -70,6 +70,8 @@ export struct AiChatPanel {
   onRegenerate: () => void = (): void => {};
   onClear: () => void = (): void => {};
   onSettings: () => void = (): void => {};
+  // 回答中识别出的绝对路径被点击：由父组件切到 SFTP 页定位
+  onOpenPath: (p: string) => void = (_p: string): void => {};
 
   // 输入框内容（$$ 双向绑定），回车或点发送提交
   @State draft: string = '';
@@ -134,6 +136,48 @@ export struct AiChatPanel {
           a.tap();
         }
       })
+  }
+
+  // 从回答里提取绝对路径（去重、最多 5 个），逐个渲染成可点的路径 chip
+  private extractPaths(text: string): string[] {
+    const out: string[] = [];
+    // 路径特征：以 / 开头，后接常见路径字符；前面必须是分隔或行首，避免吃进 URL 路径部分
+    const re = /(?:^|[\s(`"'<>[])(\/[A-Za-z0-9._\-\/+@]{2,})/g;
+    let m: RegExpExecArray | null = re.exec(text);
+    while (m !== null && out.length < 5) {
+      let p = m[1].replace(/[.,;:)\]]+$/, '');
+      // 去掉尾部被误吞的行内代码标记
+      p = p.replace(/`+$/, '');
+      if (p.length >= 4 && out.indexOf(p) < 0) {
+        out.push(p);
+      }
+      m = re.exec(text);
+    }
+    return out;
+  }
+
+  @Builder
+  pathChips(answer: string) {
+    ForEach(this.extractPaths(answer), (p: string) => {
+      Row({ space: SP_XS }) {
+        Text('📁')
+          .fontSize(FONT_XS)
+        Text(p)
+          .fontSize(FONT_XS)
+          .fontColor(COL_ACCENT)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ left: SP_S, right: SP_S, top: 4, bottom: 4 })
+      .borderRadius(RAD_XS)
+      .backgroundColor(COL_PANEL)
+      .border({ width: 1, color: T_BORDER_SUBTLE })
+      .onClick((): void => {
+        this.onOpenPath(p);
+      })
+    }, (p: string): string => p)
   }
 
   // 一个问答块：提问 + 思考过程（折叠）+ 错误 + 回答
@@ -212,6 +256,10 @@ export struct AiChatPanel {
           // 流式期间关掉长按选择：开启后 Text 要为整段正文维护选区模型，
           // 每次增量刷新重建一次，代价随文本长度增长。生成结束后再打开。
           .copyOption(p.busy ? CopyOptions.None : CopyOptions.LocalDevice)
+        // 回答里出现的绝对路径：点一下切到 SFTP 页定位（生成结束后才展示，避免流式抖动）
+        if (!p.busy) {
+          this.pathChips(p.answer)
+        }
       }
 
       if (p.incomplete && !p.busy) {

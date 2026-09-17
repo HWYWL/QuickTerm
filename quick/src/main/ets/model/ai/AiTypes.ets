@@ -143,6 +143,12 @@ export class AiSettings {
   contextLineLimit: number = 200;
   timeoutMs: number = 60000;
   systemPrompt: string = DEFAULT_SYSTEM_PROMPT;
+  // 允许 AI 调用 exec_command 在当前 SSH 会话上执行命令（连接后自动启用工具）
+  execToolEnabled: boolean = true;
+  // AI 每次执行命令前先弹窗确认（安全默认；关闭后命令自动执行）
+  execConfirm: boolean = true;
+  // 提问时自动附带终端当前屏幕内容作为上下文（更耗 token，默认关）
+  screenContext: boolean = false;
   profiles: AiProviderProfile[] = defaultAiProfiles();
   models: AiModelItem[] = defaultAiModels();
   actions: AiCustomAction[] = defaultAiActions();
@@ -156,6 +162,9 @@ export class AiSettings {
     s.contextLineLimit = (o['contextLineLimit'] as number) ?? 200;
     s.timeoutMs = (o['timeoutMs'] as number) ?? 60000;
     s.systemPrompt = (o['systemPrompt'] as string) ?? DEFAULT_SYSTEM_PROMPT;
+    s.execToolEnabled = (o['execToolEnabled'] as boolean) ?? true;
+    s.execConfirm = (o['execConfirm'] as boolean) ?? true;
+    s.screenContext = (o['screenContext'] as boolean) ?? false;
     s.profiles = mergeProfiles(o['profiles']);
     s.models = mergeModels(o['models']);
     s.actions = mergeActions(o['actions']);
