@@ -9,7 +9,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import testNapi from 'libquick.so';
 import { T_BG_PANEL, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DANGER,
-  FONT_XS, FONT_S, FONT_M, RAD_XS, SP_XS, SP_S, SP_L, SP_M } from '../model/Theme';
+  FONT_XS, FONT_S, RAD_XS, SP_XS, SP_S, SP_L, SP_M } from '../model/Theme';
 import { KeyManagerDialog, SshTarget } from './KeyManagerDialog';
 import { DialogShell } from './DialogShell';
 
@@ -1182,7 +1182,9 @@ export struct SessionDialogView {
             .borderRadius(RAD_XS)
             .backgroundColor(Color.Transparent)
             .border({ width: 1, color: T_BORDER_SUBTLE })
-          }, (t: TunnelRule, i: number): string => i + '|' + t.kind)
+          }, (t: TunnelRule, i: number): string =>
+            i + '|' + t.kind + '|' + t.name + '|' + t.localHost + '|' + t.listenPort +
+            '|' + t.targetHost + '|' + t.targetPort)
           Row() {
             Blank()
             Button('添加')

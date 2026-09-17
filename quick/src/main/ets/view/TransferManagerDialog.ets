@@ -2,7 +2,7 @@
 // 进度数据由父组件传入（普通属性，打开期间由事件驱动刷新），动作走回调；
 // 标题栏拖拽由 DialogShell 承担，组件内不再持有偏移状态。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_SUBTLE,
-  T_ACCENT, T_SUCCESS, T_DANGER, T_BTN_SECONDARY, FONT_XS, RAD_XS,
+  T_ACCENT, T_SUCCESS, T_DANGER, T_BTN_SECONDARY, FONT_XS,
   T_BG_ELEVATED, SP_M, SP_S, SP_XS, SP_L } from '../model/Theme';
 import { TransferItem } from '../model/Types';
 import { FormatUtil } from '../model/FormatUtil';
@@ -200,7 +200,8 @@ export struct TransferManagerDialog {
         ListItem() {
           TransferRow({ item: t })
         }
-      }, (t: TransferItem, i: number): string => i + ':' + t.name + ':' + t.time + ':' + t.status)
+      }, (t: TransferItem): string =>
+        t.name + ':' + t.time + ':' + t.status + ':' + t.dir + ':' + t.path)
     }
     .width('100%')
     .layoutWeight(1)

@@ -17,7 +17,9 @@ const HL_COLOR_TYPE: string = '#79c0ff';           // 类型/类名
 const HL_COLOR_FUNC: string = '#58a6ff';           // 函数名
 const HL_COLOR_PLAIN: string = T_TEXT_PRIMARY;     // 普通文本
 
-const HL_KEYWORDS: string[] = ['if', 'else', 'elif', 'fi', 'then', 'for', 'while', 'do', 'done',
+// 关键字 / 类型用 Set 存放：scan 里每个标识符都要判定一次，
+// 数组 indexOf 是 O(词表长度)，一段几千 token 的文本会放大成几十万次比较。
+const HL_KEYWORD_SET: Set<string> = new Set<string>(['if', 'else', 'elif', 'fi', 'then', 'for', 'while', 'do', 'done',
   'switch', 'case', 'default', 'break', 'continue', 'return', 'function', 'func', 'fn', 'def',
   'class', 'struct', 'enum', 'interface', 'impl', 'trait', 'type', 'let', 'var', 'const', 'final',
   'static', 'public', 'private', 'protected', 'import', 'from', 'export', 'as', 'module',
@@ -25,13 +27,13 @@ const HL_KEYWORDS: string[] = ['if', 'else', 'elif', 'fi', 'then', 'for', 'while
   'try', 'catch', 'finally', 'async', 'await', 'yield', 'lambda', 'and', 'or', 'not', 'in', 'of',
   'true', 'false', 'null', 'nil', 'none', 'undefined', 'void', 'goto', 'include', 'define',
   'require', 'use', 'match', 'where', 'loop', 'each', 'local', 'global', 'echo', 'exit',
-  'readonly', 'pub', 'mut'];
+  'readonly', 'pub', 'mut']);
 
-const HL_TYPES: string[] = ['int', 'float', 'double', 'long', 'short', 'byte', 'char', 'bool',
+const HL_TYPE_SET: Set<string> = new Set<string>(['int', 'float', 'double', 'long', 'short', 'byte', 'char', 'bool',
   'boolean', 'string', 'str', 'void', 'auto', 'unsigned', 'signed', 'size_t', 'int8', 'int16',
   'int32', 'int64', 'uint', 'uint8', 'uint16', 'uint32', 'uint64', 'f32', 'f64', 'usize',
   'isize', 'object', 'array', 'list', 'dict', 'map', 'set', 'tuple', 'number', 'bigint', 'any',
-  'unknown', 'never', 'symbol', 'vector'];
+  'unknown', 'never', 'symbol', 'vector']);
 
 // 注释风格：1=# 2=// 与 /* */ 3=-- 4=<!-- -->
 const STYLE_HASH: number = 1;
@@ -196,9 +198,9 @@ export class SyntaxHighlighter {
         }
         const word: string = text.substring(i, j);
         let color: string = HL_COLOR_PLAIN;
-        if (HL_KEYWORDS.indexOf(word) >= 0) {
+        if (HL_KEYWORD_SET.has(word)) {
           color = HL_COLOR_KEYWORD;
-        } else if (HL_TYPES.indexOf(word) >= 0) {
+        } else if (HL_TYPE_SET.has(word)) {
           color = HL_COLOR_TYPE;
         } else {
           // 函数名：标识符后紧跟 (

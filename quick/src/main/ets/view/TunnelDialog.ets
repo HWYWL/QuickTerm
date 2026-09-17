@@ -1,7 +1,7 @@
 // 隧道添加对话框（从 Index.ets 抽出）
 // 表单字段经 @Link 双向绑定回父组件，启动/关闭走回调。
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_BTN_SECONDARY,
-  T_BORDER_STRONG, T_BG_ELEVATED, FONT_XS, FONT_S, RAD_XS, SP_L, SP_M, SP_S, SP_XS } from '../model/Theme';
+  T_BORDER_STRONG, T_BG_ELEVATED, FONT_XS, RAD_XS, SP_L, SP_M, SP_S, SP_XS } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 
 const COL_FG: string = T_TEXT_PRIMARY;

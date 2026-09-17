@@ -1,7 +1,7 @@
 // 高亮规则编辑弹窗（从 Index.ets 抽出）
 // 表单字段（name/pattern/color/ignoreCase）经 @Link 写回父组件；保存/关闭走回调。
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
-  T_BORDER_SUBTLE, T_BORDER_STRONG, T_BG_ELEVATED, FONT_XS, FONT_S, RAD_XS,
+  T_BORDER_STRONG, T_BG_ELEVATED, FONT_XS, RAD_XS,
   SP_L, SP_M, SP_XS, SP_S } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 

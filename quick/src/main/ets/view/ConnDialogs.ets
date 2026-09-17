@@ -2,7 +2,7 @@
 // 这类弹窗由原生事件驱动，数据由父组件传入、动作走回调。
 import { T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
   T_BG_ELEVATED, FONT_XS, FONT_S, RAD_XS, T_DANGER, SP_S, SP_XL, SP_L } from '../model/Theme';
-import { QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpPrompt, QuickOtpItem } from '../model/Types';
+import { QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpPrompt } from '../model/Types';
 import { DialogShell } from './DialogShell';
 
 const COL_FG: string = '#c9d1d9';

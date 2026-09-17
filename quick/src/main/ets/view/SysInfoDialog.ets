@@ -8,7 +8,7 @@
 // 原实现的两处问题随之修掉：
 //   1. 蒙层 Column 没有设 backgroundColor，背后终端完全不压暗，视觉上不像模态；
 //   2. 标题栏关闭按钮是裸 SymbolGlyph(24×24)，没有热区与点击反馈（与 P1 基线不符）。
-import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, T_BORDER_SUBTLE,
+import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_SUBTLE,
   T_ACCENT, T_SUCCESS, FONT_XS, RAD_XS, T_BG_ELEVATED, withAlpha, SP_M, SP_S } from '../model/Theme';
 import { SysInfoState } from '../model/SysInfoState';
 import { SysCpuUsage, SysMemRow, SysSwapRow, SysNetRow, SysFsRow } from '../model/TermTab';

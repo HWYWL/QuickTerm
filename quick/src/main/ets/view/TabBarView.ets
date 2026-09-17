@@ -6,7 +6,7 @@
 //       标签项与关闭按钮补 clickEffect。热区扩展量受「不重叠、不越界」约束：
 //       图标间距 32vp、标签栏高 36vp、标签行高 28vp，故取 padX=2 / padY=4。
 import { TermTab } from '../model/TermTab';
-import { T_BG_PANEL_ALT, T_TAB_ACTIVE_BG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
+import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, RAD_XS, DUR_BASE, CURVE_STD, SP_S, SP_XS, SP_M } from '../model/Theme';
 import { PressableIcon, hitRegion } from './Pressable';
 

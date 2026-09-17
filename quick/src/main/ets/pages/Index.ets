@@ -1,17 +1,16 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
-import { KeyCode } from '@kit.InputKit';
+import { KeyCode, pointer } from '@kit.InputKit';
 import { inputMethod } from '@kit.IMEKit';
 import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
-import { promptAction, componentUtils, display, window } from '@kit.ArkUI';
+import { promptAction, display, window } from '@kit.ArkUI';
 import { abilityAccessCtrl, common, PermissionRequestResult } from '@kit.AbilityKit';
 import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { systemShare } from '@kit.ShareKit';
-import dataPreferences from '@ohos.data.preferences';
-import notificationManager from '@ohos.notificationManager';
-import pointer from '@ohos.multimodalInput.pointer';
-import statistics from '@ohos.net.statistics';
+import { preferences as dataPreferences } from '@kit.ArkData';
+import { notificationManager } from '@kit.NotificationKit';
+import { statistics } from '@kit.NetworkKit';
 import testNapi from 'libquick.so';
 
 import { RdpDiagnosticsHud, RdpRenderStats, EMPTY_RDP_RENDER_STATS } from '../view/RdpDiagnosticsHud';
@@ -23,11 +22,11 @@ import { AssetStats, CmdLineTracker, AssetStatCounts, rangeToDays,
 import { CloudSyncStore } from '../model/cloud/CloudSyncStore';
 import { CloudSyncEngine, SyncPayload } from '../model/cloud/CloudSyncEngine';
 import { CloudCrypto } from '../model/cloud/CloudCrypto';
-import { TermTab, RdpState, SysCpuUsage, SysMemRow, SysSwapRow, SysNetRow, SysFsRow, ProcRow, TunnelInfo,
+import { TermTab, RdpState, SysNetRow, SysFsRow, ProcRow, TunnelInfo,
   GpuOverview, NpuOverview, DockerOverview, DockerResources, DockerContainerDetails,
-  CausalityReport, CausalityNode, CausalityWarning } from '../model/TermTab';
+  CausalityReport } from '../model/TermTab';
 import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCounter, idxToColor,
-  setTermThemeByKey, termFgColor, TERM_THEMES, TermTheme, HighlightRule, HlSpan,
+  setTermThemeByKey, termFgColor, HighlightRule, HlSpan,
   defaultHighlightRules, computeHighlights,
   ShortcutRowData, ShortcutGroup, UIPrefItem,
   QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpItem, QuickOtpPrompt, TransferItem, Snippet } from '../model/Types';
@@ -35,7 +34,7 @@ import { VtTerminal } from '../model/VtTerminal';
 import { SyntaxHighlighter, HlToken } from '../model/SyntaxHighlighter';
 import { FormatUtil } from '../model/FormatUtil';
 import { KeyEncoder } from '../model/KeyEncoder';
-import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED,
+import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL_ALT, T_BG_ELEVATED,
   T_BORDER_SUBTLE, T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
   T_BTN_SECONDARY, T_INPUT_BG, T_BTN_NEUTRAL, DIALOG_W_S, DIALOG_MASK, withAlpha,
@@ -50,14 +49,14 @@ import { KeyManagerDialog, SshTarget } from '../view/KeyManagerDialog';
 import { TextInputDialog } from '../view/TextInputDialog';
 import { TabBarView } from '../view/TabBarView';
 import { MonitorPanel } from '../view/MonitorPanel';
-import { AboutDialog, AboutContent } from '../view/AboutDialog';
+import { AboutDialog } from '../view/AboutDialog';
 import { UIPrefsDialog } from '../view/UIPrefsDialog';
 import { FilePropsDialog } from '../view/FilePropsDialog';
 import { SysInfoDialog } from '../view/SysInfoDialog';
 import { SysInfoState } from '../model/SysInfoState';
 import { TermCtxMenu, TabCtxMenu } from '../view/CtxMenus';
 import { QuickHostKeyDialog, QuickAuthDialog, QuickOtpDialog, MfaDialog, ConnectingDialog } from '../view/ConnDialogs';
-import { TransferHistoryBody, TransferRow } from '../view/TransferHistory';
+import { TransferHistoryBody } from '../view/TransferHistory';
 import { TransferManagerDialog } from '../view/TransferManagerDialog';
 import { PasteConfirmDialog } from '../view/PasteConfirmDialog';
 import { MonitorDialog } from '../view/MonitorDialog';
@@ -80,6 +79,46 @@ import { AiCustomAction, AiHistoryEntry, AiSettings, AiTurn, AI_MAX_CTX_TURNS,
   enabledAiActions, findAiAction } from '../model/ai/AiTypes';
 import { AiClient, AiChatMessage } from '../model/ai/AiClient';
 import { HttpStream } from '../model/cloud/HttpUtil';
+
+// SFTP 目录列表的数据源（配合 List + LazyForEach 懒加载）。
+// 用 ForEach 时 List 会在一次渲染里把「整个目录」的 ListItem 全部建出来，
+// 遇到几千条目的目录会明显卡顿；LazyForEach 只创建视口（含 cachedCount 缓冲）内的节点。
+// 列表始终是整体替换（列目录 / 切标签 / 断开），所以只需要 reload + onDataReloaded。
+class SftpEntryDataSource implements IDataSource {
+  private listeners: DataChangeListener[] = [];
+  private items: SftpEntry[] = [];
+
+  totalCount(): number {
+    return this.items.length;
+  }
+
+  getData(index: number): SftpEntry {
+    return this.items[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) {
+      this.listeners.push(listener);
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const pos = this.listeners.indexOf(listener);
+    if (pos >= 0) {
+      this.listeners.splice(pos, 1);
+    }
+  }
+
+  reload(items: SftpEntry[]): void {
+    this.items = items;
+    for (const listener of this.listeners) {
+      listener.onDataReloaded();
+    }
+  }
+}
+
+// SFTP 列表懒加载的预取条数（视口外上下各缓存若干行，滚动时不易露白）
+const SFTP_LIST_CACHED: number = 6;
 
 const DOMAIN = 0x0000;
 // RDP 右侧工具条（滑出面板）宽度（vp）
@@ -615,10 +654,15 @@ struct Index {
   // 活动标签镜像（@State 触发渲染；切换标签时与 TermTab 双向同步）
   @State status: string = '未连接';
   @State sftpEntries: SftpEntry[] = [];
+  // sftpEntries 的懒加载数据源副本：写入一律走 setSftpEntries()，保证两者不分叉
+  private sftpDs: SftpEntryDataSource = new SftpEntryDataSource();
   @State tunnels: TunnelInfo[] = [];
   @State sftpPath: string = '/';
   @State sftpTreeNodes: SftpTreeNode[] = [];
-  @State selectedNames: string[] = [];
+  // @Watch 同步维护 selectedSet：列表项在 build 里要按名字判断选中态，
+  // 数组 indexOf 是 O(n)，上千条目的目录 × 每行一次查找会退化成 O(n²)。
+  @State @Watch('onSelectedNamesChanged') selectedNames: string[] = [];
+  private selectedSet: Set<string> = new Set<string>();
   private sftpLoading: boolean = false;
   // 非活动标签在后台收到的 cwd（终端 cd 跟随）：文件面板是全局单例，此刻不能切它，
   // 只能记下 tab.sftpPath；切回该标签时补一次列目录，否则会出现「路径已变、
@@ -1564,7 +1608,7 @@ struct Index {
     }
     this.status = t.status;
     this.sftpPath = t.sftpPath;
-    this.sftpEntries = t.sftpEntries;
+    this.setSftpEntries(t.sftpEntries);
     this.selectedNames = t.selectedNames;
     this.tunnels = t.tunnels;
     this.frame = t.frame;
@@ -1602,7 +1646,7 @@ struct Index {
       this.selEndCol = -1;
       this.frame = new ScreenFrame();
       this.status = '未连接';
-      this.sftpEntries = [];
+      this.setSftpEntries([]);
       this.selectedNames = [];
       this.tunnels = [];
       this.sftpTreeNodes = [];
@@ -2761,7 +2805,7 @@ struct Index {
         this.tabs = this.tabs.slice();
         if (tab.id === this.activeTabId) {
           this.status = tab.status;
-          this.sftpEntries = [];
+          this.setSftpEntries([]);
           this.selectedNames = [];
           this.tunnels = [];
           this.sftpTreeNodes = [];
@@ -4203,7 +4247,7 @@ struct Index {
         hilog.info(DOMAIN, 'quickcore', 'sftp list err: %{public}s', String(p['error'] ?? ''));
         tab.sftpEntries = [];
         if (tab.id === this.activeTabId) {
-          this.sftpEntries = [];
+          this.setSftpEntries([]);
         }
         return;
       }
@@ -4256,7 +4300,7 @@ struct Index {
         }
       }
       if (tab.id === this.activeTabId) {
-        this.sftpEntries = list;
+        this.setSftpEntries(list);
         this.rebuildTree();
       }
     } catch (e) {
@@ -4814,7 +4858,7 @@ struct Index {
       this.tabs = this.tabs.slice();
       if (isActive) {
         this.status = tab.status;
-        this.sftpEntries = [];
+        this.setSftpEntries([]);
         this.selectedNames = [];
         this.tunnels = [];
         this.sftpTreeNodes = [];
@@ -5749,14 +5793,14 @@ struct Index {
           }
       }
       if (tab.id === this.activeTabId) {
-        this.sftpEntries = list;
+        this.setSftpEntries(list);
         this.rebuildTree();
       }
     } catch (e) {
       hilog.info(DOMAIN, 'quickcore', 'parseSftpList err: %{public}s', txt.substring(0, 100));
       tab.sftpEntries = [];
       if (tab.id === this.activeTabId) {
-        this.sftpEntries = [];
+        this.setSftpEntries([]);
       }
     }
   }
@@ -5793,6 +5837,12 @@ struct Index {
     }
     // 无扩展名以及未列举的扩展名：与双击行为一致——先嗅探头部，按文本或图片打开
     return T_TEXT_SECONDARY;
+  }
+
+  // sftpEntries 的唯一写入口：@State（驱动 if/计数）与 LazyForEach 的数据源必须同时更新。
+  setSftpEntries(list: SftpEntry[]): void {
+    this.sftpEntries = list;
+    this.sftpDs.reload(list);
   }
 
   rebuildTree(): void {
@@ -5989,7 +6039,7 @@ struct Index {
     if (this.lastTapEntry === e.name && now - this.lastTapAt < 400) {
       // 双击：先抵消两次单击造成的选中态，再执行打开/下载
       this.lastTapEntry = '';
-      if (this.selectedNames.indexOf(e.name) >= 0) {
+      if (this.isSelected(e.name)) {
         this.selectedNames = this.selectedNames.filter((n: string): boolean => n !== e.name);
       }
       this.sftpOpenEntry(e);
@@ -7627,38 +7677,54 @@ struct Index {
     return SyntaxHighlighter.preserveSpaces(s);
   }
 
-  // 高亮 token（实现与缓存均在 SyntaxHighlighter）
-  sftpHlTokens(): HlToken[] {
-    return this.highlighter.tokens(this.sftpTextContent, this.sftpTextPath);
-  }
-
   // 重算高亮行：加载文件、编辑输入后都必须调用（见 hlLines 注释——
   // @Builder 内通过方法读 @State 不会被追踪，故结果必须显式存进 @State）
   refreshHlLines(): void {
     this.hlLines = this.highlighter.lines(this.sftpTextContent, this.sftpTextPath);
   }
 
-  // 高亮按行拆分（实现与缓存均在 SyntaxHighlighter）
-  sftpHlLines(): HlToken[][] {
-    return this.highlighter.lines(this.sftpTextContent, this.sftpTextPath);
+  // 高亮行 / token 的 ForEach 键值。必须把内容拼进键里：键值不变时 ForEach 会
+  // 直接复用旧节点，只按行号做键在「行数不变、内容变了」时会停留在旧文本上。
+  // 行号仍要保留——相邻的重复行（空格行、空行）内容相同，只靠内容无法保证键唯一。
+  private hlLineKey(line: HlToken[], li: number): string {
+    let text: string = '';
+    for (let k = 0; k < line.length; k++) {
+      text += line[k].text;
+    }
+    return li.toString() + '|' + text;
+  }
+
+  private hlTokenKey(tok: HlToken, ti: number): string {
+    return ti.toString() + '|' + tok.color + '|' + tok.text;
   }
 
   // 内容区最大高度（vp）：弹窗最高 88% 屏高，减去标题栏/状态栏/边框/边距。
   // 具体高度交给框架按实际内容自适应（constraintSize），不按行数估算——
   // 长行自动换行会占多行，估算值偏小会导致内容溢出弹窗。
+  // 屏高只取一次：本方法会在 build 中随每次输入被调用，而这里取的是「屏幕」高度
+  // （非窗口高度），拖拽/缩放窗口不会让它失效。
+  private screenHeightPx: number = -1;
+
   sftpContentMaxH(): number {
-    try {
-      const d = display.getDefaultDisplaySync();
-      return Math.max(Math.floor(d.height * 0.88) - 120, 120);
-    } catch (e) {
+    if (this.screenHeightPx < 0) {
+      try {
+        this.screenHeightPx = display.getDefaultDisplaySync().height;
+      } catch (e) {
+        this.screenHeightPx = 0;
+      }
+    }
+    if (this.screenHeightPx <= 0) {
       return 480;
     }
+    return Math.max(Math.floor(this.screenHeightPx * 0.88) - 120, 120);
   }
 
   // 编辑区 TextArea 的高度（vp）：必须显式给出受限高度，TextArea 才会产生
-  // 可滚动区域、拖动才会被解释为滚动。按逻辑行数估算（不含自动换行，通常偏小）
+  // 可滚动区域、拖动才会被解释为滚动。按逻辑行数估算（不含自动换行，通常偏小）。
+  // 行数直接取自 @State hlLines：build 每次重绘都会调用本方法，
+  // 再走一遍 highlighter.lines() 会以「全文」为缓存键做一次 O(文件大小) 的拼接。
   sftpEditorH(): number {
-    const lines = this.sftpHlLines().length;
+    const lines = this.hlLines.length;
     const est = (lines > 0 ? lines : 1) * 20 + 16;
     return Math.min(est, this.sftpContentMaxH());
   }
@@ -7681,9 +7747,18 @@ struct Index {
   }
 
   // ── 布局交互（选择 / 剪贴板）────────────────────────────────────────────
+  // selectedNames 的 @Watch 回调：所有对选中集合的写入口都是整体赋值，
+  // 因此在这里重建 Set 就能覆盖全部变动，无需在每个写入口手动同步。
+  onSelectedNamesChanged(): void {
+    this.selectedSet = new Set<string>(this.selectedNames);
+  }
+
+  isSelected(name: string): boolean {
+    return this.selectedSet.has(name);
+  }
+
   toggleSelect(name: string): void {
-    const idx = this.selectedNames.indexOf(name);
-    if (idx >= 0) {
+    if (this.isSelected(name)) {
       this.selectedNames = this.selectedNames.filter((n: string): boolean => n !== name);
     } else {
       this.selectedNames = this.selectedNames.concat(name);
@@ -9828,8 +9903,7 @@ struct Index {
                 .onClick((): void => {
                   this.selectVncRegion(s.x, s.y, s.width, s.height);
                 })
-            }, (s: VncScreenItem, index: number): string =>
-              'vnc_screen_' + s.id.toString() + '_' + index.toString())
+            }, (s: VncScreenItem): string => 'vnc_screen_' + s.id.toString())
 
             Text('全部桌面')
               .fontSize(FONT_XS)
@@ -10787,10 +10861,12 @@ struct Index {
           .justifyContent(FlexAlign.Center)
         } else {
           List() {
-            ForEach(this.sftpEntries, (e: SftpEntry) => {
+            // 懒加载：只创建视口（含 cachedCount 缓冲）内的行。
+            // 目录动辄上千条目，ForEach 会在一次渲染里把全部 ListItem 建出来。
+            LazyForEach(this.sftpDs, (e: SftpEntry) => {
               ListItem() {
                 Row() {
-                  Text(this.selectedNames.indexOf(e.name) >= 0 ? '☑' : '☐')
+                  Text(this.isSelected(e.name) ? '☑' : '☐')
                     .fontSize(14)
                     .fontColor(COL_ACCENT)
                     .width(26)
@@ -10800,7 +10876,7 @@ struct Index {
                     .margin({ right: SP_S })
                   Text(e.name)
                     .fontSize(FONT_S)
-                    .fontColor(this.selectedNames.indexOf(e.name) >= 0 || this.fileMenuEntry?.name === e.name
+                    .fontColor(this.isSelected(e.name) || this.fileMenuEntry?.name === e.name
                       ? Color.White
                       : COL_FG)
                     .layoutWeight(1)
@@ -10820,7 +10896,7 @@ struct Index {
                 .width('100%')
                 .height(34)
                 .padding({ left: SP_M, right: SP_M })
-                .backgroundColor(this.selectedNames.indexOf(e.name) >= 0 || this.fileMenuEntry?.name === e.name
+                .backgroundColor(this.isSelected(e.name) || this.fileMenuEntry?.name === e.name
                   ? '#4a90e22e'
                   : (this.hoveredName === e.name ? COL_PANEL : Color.Transparent))
                 .hoverEffect(HoverEffect.None)
@@ -10846,11 +10922,15 @@ struct Index {
                     this.openFileMenu(e, p[0], p[1]);
                   }))
                 }
-            }, (e: SftpEntry): string => e.name)
+              // 键值带上行内容：懒加载对「键不变」的条目会直接复用旧节点，
+              // 只用文件名做键时，同名文件在不同目录间切换会显示上一个目录的大小/时间。
+            }, (e: SftpEntry): string =>
+              e.name + '|' + (e.isDir ? '1' : '0') + '|' + e.size.toString() + '|' + e.mtime.toString())
             }
           .layoutWeight(1)
           .width('100%')
           .scrollBar(BarState.Off)
+          .cachedCount(SFTP_LIST_CACHED)
           }
       } else if (this.fileTab === 1) {
         // 收藏夹面板：点击跳转、右侧移除
@@ -12191,7 +12271,7 @@ struct Index {
             ForEach(line, (tok: HlToken, ti: number) => {
               Span(tok.text)
                 .fontColor(tok.color)
-            }, (tok: HlToken, ti: number) => ti.toString())
+            }, (tok: HlToken, ti: number): string => this.hlTokenKey(tok, ti))
           }
           .width('100%')
           .textAlign(TextAlign.Start)
@@ -12199,7 +12279,7 @@ struct Index {
           .fontFamily('monospace')
           .lineHeight(20)
           .constraintSize({ minHeight: 20 })
-        }, (line: HlToken[], li: number) => li.toString())
+        }, (line: HlToken[], li: number): string => this.hlLineKey(line, li))
       }
     }
     .width('100%')

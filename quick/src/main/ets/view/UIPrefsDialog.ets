@@ -1,9 +1,9 @@
 // 界面设置弹窗（从 Index.ets 抽出）
 // 弹窗私有状态（分类选中、拖拽偏移、颜色面板）留在组件内；
 // 与终端/壁纸/全局外观共享的设置项由父组件以 @Link 传入，动作走回调。
-import { T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED, T_BORDER_SUBTLE,
+import { T_BG_ROOT, T_BG_PANEL_ALT, T_BG_ELEVATED, T_BORDER_SUBTLE,
   T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
+  T_ACCENT, T_SUCCESS, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
   T_TERM_BG, SP_M, SP_XS, SP_S, SP_L, SP_XL } from '../model/Theme';
 import { HighlightRule, TERM_THEMES, TermTheme, ShortcutGroup, ShortcutRowData, UIPrefItem,
   setTermThemeByKey } from '../model/Types';
@@ -149,6 +149,13 @@ export struct UIPrefsDialog {
     this.onSaveTermPrefs();
     this.onSyncWallpaperTint();
     this.onDraw();
+  }
+
+  // 高亮规则卡片的 ForEach 键值：除 id 外还要带上会展示/影响渲染的字段。
+  // 只写 id+enabled 时，改颜色或改正则后键值不变，ForEach 会复用旧卡片、界面不更新。
+  private hlRuleKey(r: HighlightRule): string {
+    return r.id + '|' + r.name + '|' + r.pattern + '|' + r.color +
+      '|' + r.ignoreCase.toString() + '|' + r.enabled.toString();
   }
 
   private uiPrefItems: UIPrefItem[] = [
@@ -1353,7 +1360,7 @@ export struct UIPrefsDialog {
                   ForEach(this.highlightRules.filter((r: HighlightRule): boolean => r.builtin),
                     (r: HighlightRule): void => {
                       this.hlRuleCardBuilder(r)
-                    }, (r: HighlightRule): string => r.id + r.enabled.toString())
+                    }, (r: HighlightRule): string => this.hlRuleKey(r))
                   }
                 .width('100%')
 
@@ -1400,7 +1407,7 @@ export struct UIPrefsDialog {
                   ForEach(this.highlightRules.filter((r: HighlightRule): boolean => !r.builtin),
                     (r: HighlightRule): void => {
                       this.hlRuleCardBuilder(r)
-                    }, (r: HighlightRule): string => r.id + r.enabled.toString())
+                    }, (r: HighlightRule): string => this.hlRuleKey(r))
                   }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)

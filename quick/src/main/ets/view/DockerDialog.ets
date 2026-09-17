@@ -270,7 +270,7 @@ export struct DockerDialog {
         .onClick((): void => {
           this.switchTab(i);
         })
-      }, (label: string, i: number): string => label + i)
+      }, (label: string): string => label)
     }
     .width('100%')
     .padding({ left: SP_S, right: SP_S })

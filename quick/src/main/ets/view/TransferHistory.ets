@@ -89,7 +89,8 @@ export struct TransferHistoryBody {
             ListItem() {
               TransferRow({ item: t })
             }
-          }, (t: TransferItem, i: number): string => i + ':' + t.name + ':' + t.time + ':' + t.status)
+          }, (t: TransferItem): string =>
+            t.name + ':' + t.time + ':' + t.status + ':' + t.dir + ':' + t.path)
         }
         .width('100%')
         .layoutWeight(1)

@@ -220,7 +220,7 @@ export struct DockerPanel {
         .onClick((): void => {
           this.switchTab(i);
         })
-      }, (label: string, i: number): string => label + i)
+      }, (label: string): string => label)
     }
     .width('100%')
   }

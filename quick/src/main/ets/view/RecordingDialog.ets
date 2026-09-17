@@ -2,9 +2,9 @@
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { T_BG_PANEL_ALT, T_BG_ELEVATED, T_BORDER_STRONG, T_BORDER_SUBTLE,
+import { T_BG_PANEL_ALT, T_BG_ELEVATED, T_BORDER_SUBTLE,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DANGER,
-  FONT_XS, FONT_S, RAD_XS, SP_L, SP_M, SP_S } from '../model/Theme';
+  FONT_XS, RAD_XS, SP_L, SP_M, SP_S } from '../model/Theme';
 import { RecFileEntry } from '../model/RecConfig';
 import { DialogShell } from './DialogShell';
 

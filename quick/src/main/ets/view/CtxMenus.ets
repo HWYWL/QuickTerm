@@ -2,7 +2,7 @@
 // 菜单在打开瞬间位置/目标即已确定，故位置与面板底色由父组件计算后传入普通属性；
 // 所有动作走回调，实现留在父组件。
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_BORDER_STRONG, T_BORDER_SUBTLE, T_ACCENT,
-  T_DANGER, T_BG_PANEL, FONT_XS, FONT_S, RAD_XS, RAD_S, SP_M, SP_S } from '../model/Theme';
+  T_DANGER, T_BG_PANEL, FONT_XS, FONT_S, RAD_XS, SP_M, SP_S } from '../model/Theme';
 import { AiCustomAction } from '../model/ai/AiTypes';
 
 const COL_FG: string = T_TEXT_PRIMARY;

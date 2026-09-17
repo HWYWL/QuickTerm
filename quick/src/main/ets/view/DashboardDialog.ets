@@ -840,7 +840,7 @@ export struct DashboardDialog {
                 .fontColor(COL_FG)
             }
             .alignItems(VerticalAlign.Center)
-          }, (it: DistItem, i: number): string => it.name + '#' + i.toString())
+          }, (it: DistItem): string => it.name)
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
@@ -904,7 +904,7 @@ export struct DashboardDialog {
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
-        }, (b: BarItem, i: number): string => b.name + '#' + i.toString())
+        }, (b: BarItem): string => b.name)
       }
       .width('100%')
       .layoutWeight(1)

@@ -6,7 +6,7 @@
 import { pasteboard } from '@kit.BasicServicesKit';
 import { DiskInfo } from '../model/Types';
 import { TermTab, ProcRow, GpuRow, NpuRow } from '../model/TermTab';
-import { T_BG_ROOT, T_BG_PANEL, T_BORDER_SUBTLE,
+import { T_BG_ROOT, T_BORDER_SUBTLE,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S, SP_XS, SP_S, SP_M } from '../model/Theme';
 

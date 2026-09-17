@@ -284,7 +284,7 @@ export struct ProcActionDialog {
           .margin({ top: SP_XS })
         ForEach(this.chainWarnings(), (w: CausalityWarning): void => {
           this.chainWarnRow(w)
-        }, (w: CausalityWarning, idx: number): string => 'warn-' + idx)
+        }, (w: CausalityWarning, idx: number): string => 'warn-' + idx + '|' + w.level + '|' + w.text)
       }
 
       if (this.chainLoaded() && this.chainCwd().length > 0) {
