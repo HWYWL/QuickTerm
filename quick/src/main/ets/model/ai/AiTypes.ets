@@ -61,6 +61,34 @@ export const AI_MAX_CTX_TURNS: number = 8;
 export const DEFAULT_SYSTEM_PROMPT: string =
   '你是终端运维助手。回答简洁直接，可执行的命令请放在代码块中，并说明风险。';
 
+// ── AI 工具调用（function calling）──────────────────────────────────────
+// 工具名：在用户当前 SSH 会话上执行命令（独立 exec 通道，不污染交互终端）
+export const AI_EXEC_TOOL_NAME: string = 'exec_command';
+// 工具循环轮数上限：一次提问最多自动执行 N 条命令，防止模型无限自我调用
+export const AI_TOOL_MAX_ROUNDS: number = 4;
+
+// exec_command 的 OpenAI tools 描述。链式对象整体 JSON.stringify 后进请求体，
+// 服务端据此决定何时发起工具调用。
+export function aiExecToolDefs(): Object[] {
+  const commandProp: Record<string, Object> = {
+    'type': 'string',
+    'description': '要执行的 shell 命令。必须是单条非交互命令（避免 vim/top 等需要交互的程序），例如 uname -a、df -h、cat /etc/os-release。'
+  };
+  const properties: Record<string, Object> = { 'command': commandProp };
+  const parameters: Record<string, Object> = {
+    'type': 'object',
+    'properties': properties,
+    'required': ['command'],
+  };
+  const fn: Record<string, Object> = {
+    'name': AI_EXEC_TOOL_NAME,
+    'description': '在用户当前 SSH 连接的远程主机上执行一条 shell 命令并返回输出。当需要获知主机的真实状态（系统版本、内核、硬件资源、磁盘、进程、文件内容等）时调用本工具，基于真实输出回答，不要凭空猜测。',
+    'parameters': parameters,
+  };
+  const tool: Record<string, Object> = { 'type': 'function', 'function': fn };
+  return [tool];
+}
+
 export function defaultAiProfiles(): AiProviderProfile[] {
   return [
     { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', enabled: true },

@@ -75,8 +75,8 @@ import { AiResultDialog } from '../view/AiResultDialog';
 import { AiChatPanel } from '../view/AiChatPanel';
 import { AiStore } from '../model/ai/AiStore';
 import { AiCustomAction, AiHistoryEntry, AiSettings, AiTurn, AI_MAX_CTX_TURNS,
-  enabledAiActions, findAiAction } from '../model/ai/AiTypes';
-import { AiClient, AiChatMessage } from '../model/ai/AiClient';
+  AI_TOOL_MAX_ROUNDS, aiExecToolDefs, enabledAiActions, findAiAction } from '../model/ai/AiTypes';
+import { AiClient, AiChatMessage, AiToolCall } from '../model/ai/AiClient';
 import { HttpStream } from '../model/cloud/HttpUtil';
 
 // ── 协议类型 / 常量 / 列表数据源（MVVM 整改 P0 从本文件抽出）────────────────
@@ -289,6 +289,14 @@ struct Index {
   private aiPending: string = '';               // 待刷入界面的正文增量
   private aiReasoningPending: string = '';      // 待刷入界面的思考增量
   private aiFlushTimer: number = -1;            // 刷新节流定时器
+  // ── AI 工具调用（exec_command：AI 在当前 SSH 会话执行命令）──────────────
+  // 工具循环中追加的 assistant(tool_calls) / tool 结果消息：每轮请求附在
+  // buildAiMessages() 产物之后。提问入口处清空，工具循环内逐轮追加。
+  private aiExtraMessages: AiChatMessage[] = [];
+  // 本次提问已进行的工具轮数（防模型无限自我调用，上限 AI_TOOL_MAX_ROUNDS）
+  private aiToolRounds: number = 0;
+  // 正在等待 quick-exec 回执的 AI 调用（单在途：工具循环内命令串行执行）
+  private aiExecWaiter: ((r: QuickExecResult) => void) | null = null;
   @State cursorPickerOpen: boolean = false; // 光标颜色选择面板
 
   // ── 布局状态 ───────────────────────────────────────────────────────────
@@ -1028,7 +1036,9 @@ struct Index {
   // 否则用户打字途中每 2s 掉一次焦点（中文拼音组合输入时表现为直接断字）。
   // 新增带输入框的弹窗时，务必把它的显隐状态补进这里。
   private hasTextInputLayer(): boolean {
-    return this.showSessionDialog || this.showMonitor
+    // 侧栏 AI 对话页也是输入层：连上 SSH 后定时器会把 AI 输入框的焦点每 2s 抢走
+    return this.activityTab === ACT_AI && !this.sidebarCollapsed
+      || this.showSessionDialog || this.showMonitor
       || this.showSftpTextEditor || this.showTextInput || this.showSearchBar
       || this.showSnippets || this.showTransferManager || this.showUIPrefs
       || this.showAiResult || this.showHlDialog || this.showTunnelDialog
@@ -3430,6 +3440,13 @@ struct Index {
     const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === r.session_id);
     if (!tab) {
       return;
+    }
+    // AI 工具调用正在等待本会话的执行回执：优先交给 AI 链路认领（AI 在途且
+    // 命令发往当前标签会话时才认领，避免误抢进程操作等其他调用方的回执）。
+    if (this.aiExecWaiter !== null && this.aiBusy && r.session_id === this.activeTab.sessionId) {
+      const w = this.aiExecWaiter;
+      this.aiExecWaiter = null;
+      w(r);
     }
     tab.execBusy = false;
     tab.execOk = r.ok;
@@ -7724,6 +7741,8 @@ struct Index {
       this.aiStream.cancel();
       this.aiStream = null;
     }
+    // 工具循环被中断：丢弃在途的命令回执等待器（其超时兜底会自行结算 Promise）
+    this.aiExecWaiter = null;
     if (clearBusy) {
       // 只有真正打断了一个进行中的请求才算「半截回答」；正常运行结束不置位
       if (this.aiBusy) {
@@ -7773,7 +7792,7 @@ struct Index {
   private buildAiMessages(): AiChatMessage[] {
     const messages: AiChatMessage[] = [];
     if (this.aiSettings.systemPrompt.length > 0) {
-      messages.push({ role: 'system', content: this.aiSettings.systemPrompt });
+      messages.push({ role: 'system', content: this.aiSystemPrompt() });
     }
     const turns = this.aiTurns;
     const from = turns.length > AI_MAX_CTX_TURNS ? turns.length - AI_MAX_CTX_TURNS : 0;
@@ -7787,12 +7806,50 @@ struct Index {
       messages.push({ role: 'assistant', content: t.answer });
     }
     messages.push({ role: 'user', content: this.aiCurPrompt });
+    // 工具循环的中间消息（assistant 发起的调用 + tool 回执）按序附在最后
+    for (const m of this.aiExtraMessages) {
+      messages.push(m);
+    }
     return messages;
   }
 
-  // 流式请求：增量文本节流后刷到 aiAnswer，界面边收边显示。
-  // seq 用于丢弃过期回调——用户点「重新生成」或关闭面板后，旧请求的结果不再回写。
+  // 系统提示词：启用工具时追加当前主机环境说明，引导模型「先取真实信息再回答」
+  private aiSystemPrompt(): string {
+    let sys = this.aiSettings.systemPrompt;
+    if (this.aiToolActive()) {
+      const s = this.activeTab.session;
+      const host = s !== null ? s.displayHost() : '';
+      sys += `\n\n[当前环境] 用户已通过 SSH 连接主机${host.length > 0 ? '「' + host + '」' : ''}。` +
+        '你可以调用 exec_command 工具在该主机上执行命令来获取真实信息（系统版本、内核、资源占用等）。' +
+        '凡是涉及「当前系统 / 主机是什么」这类事实性问题，必须先调用工具获取输出，再依据输出回答，不要凭空猜测。' +
+        '命令在独立通道执行、不会出现在用户终端里。优先使用只读命令，禁止执行删除、格式化等破坏性操作。';
+    }
+    return sys;
+  }
+
+  // 工具是否可用：仅当当前标签已建立 SSH 会话时提供 exec_command
+  private aiToolActive(): boolean {
+    return this.aiSettings.enabled && this.activeTab.connected && this.activeTab.sessionId.length > 0;
+  }
+
+  // 流式请求入口：驱动「回答 → 工具调用 → 回执 → 继续回答」循环。
+  // 模型发起 exec_command 时自动执行并把输出回传，最多 AI_TOOL_MAX_ROUNDS 轮。
   private async requestAi(): Promise<void> {
+    this.aiToolRounds = 0;
+    this.aiExtraMessages = [];
+    for (let i = 0; i <= AI_TOOL_MAX_ROUNDS; i++) {
+      const again = await this.requestAiOnce();
+      if (!again) {
+        break;
+      }
+    }
+  }
+
+  // 单轮流式请求。返回 true = 模型发起了工具调用且命令已执行完毕，
+  // 需要带着工具结果再请求一轮；false = 本轮已最终完成（或已作废）。
+  private async requestAiOnce(): Promise<boolean> {
+    // 标记本轮是否为工具中间轮：中间轮不打断 busy 状态、不写历史
+    let toolRound = false;
     // stream / seq 提到 try 外面，好让 finally 判断「这一轮还是不是我」
     const stream = new HttpStream();
     let seq: number = 0;
@@ -7802,6 +7859,8 @@ struct Index {
       this.aiStream = stream;
       seq = ++this.aiReqSeq;
       const messages: AiChatMessage[] = this.buildAiMessages();
+      // 当前标签已连接 SSH 时提供 exec_command 工具
+      const tools = this.aiToolActive() ? aiExecToolDefs() : undefined;
 
       const onDelta = (delta: string): void => {
         if (seq !== this.aiReqSeq) {
@@ -7822,18 +7881,44 @@ struct Index {
         this.scheduleAiFlush(seq);
       };
 
-      const r = await AiClient.chatStream(this.aiSettings, messages, onDelta, stream, onReasoning);
+      const r = await AiClient.chatStream(this.aiSettings, messages, onDelta, stream, onReasoning, tools);
       if (seq !== this.aiReqSeq) {
-        return;
+        return false;
       }
       this.flushAiPending(seq);
       if (this.aiStream === stream) {
         this.aiStream = null;
       }
-      hilog.info(DOMAIN, 'quickcore', '[AIQ] req done seq=%{public}d reqSeq=%{public}d textLen=%{public}d errLen=%{public}d',
-        seq, this.aiReqSeq, r.text.length, r.error.length);
+      hilog.info(DOMAIN, 'quickcore', '[AIQ] req done seq=%{public}d reqSeq=%{public}d textLen=%{public}d errLen=%{public}d tools=%{public}d',
+        seq, this.aiReqSeq, r.text.length, r.error.length,
+        r.toolCalls === undefined ? 0 : r.toolCalls.length);
+      const calls: AiToolCall[] = r.toolCalls === undefined ? [] : r.toolCalls;
+      // 工具中间轮：模型发起 exec_command（调用前可能先输出一段说明，已随流式
+      // 刷进 aiAnswer）。逐条执行命令、把输出回传给模型，继续下一轮请求。
+      if (calls.length > 0 && this.aiToolRounds < AI_TOOL_MAX_ROUNDS) {
+        toolRound = true;
+        this.aiToolRounds++;
+        this.aiExtraMessages.push({ role: 'assistant', content: r.text, tool_calls: calls });
+        for (const tc of calls) {
+          const cmd = this.parseAiExecArgs(tc.function.arguments);
+          this.aiAnswer += (this.aiAnswer.length > 0 ? '\n\n' : '') + '⚙️ 执行命令：`' + cmd + '`';
+          const out = await this.aiRunCommand(cmd);
+          this.aiAnswer += '\n\n```text\n' + out + '\n```';
+          this.aiExtraMessages.push({ role: 'tool', tool_call_id: tc.id, content: out });
+          if (seq !== this.aiReqSeq) {
+            // 等待命令期间被「停止生成」或新提问接管：这一轮就地作废
+            return false;
+          }
+        }
+        return true;
+      }
+      if (calls.length > 0) {
+        // 超出轮数上限：不再自动执行，按普通回答收尾
+        this.aiAnswer += '\n\n（已自动执行 ' + AI_TOOL_MAX_ROUNDS + ' 条命令，停止自动执行，可继续追问。）';
+      }
       this.aiBusy = false;
-      if (r.text.length > 0) {
+      // 工具轮的回答是「追加」而非覆盖：aiAnswer 里已有命令执行轨迹 + 本轮流式正文
+      if (r.text.length > 0 && this.aiToolRounds === 0) {
         this.aiAnswer = r.text;
       }
       this.aiError = r.error;
@@ -7849,17 +7934,87 @@ struct Index {
         };
         AiStore.appendHistory(ctx, entry);
       }
+      return false;
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', '[AIQ] req exception');
+      return false;
     } finally {
       // 兜底：无论正常结束、异常还是被取消，都要把 busy 收回去。
       // 漏掉任何一条路径，界面上「仍在生成…」就会一直转圈。
       // 只有本轮仍是归属方（没被新请求接管、也没被取消）时才清，
       // 否则会把正在跑的新请求的 busy 误清掉。
-      if (seq !== 0 && (seq === this.aiReqSeq || this.aiStream === stream)) {
+      // 工具中间轮例外：循环还在继续，busy 保持到最终轮。
+      if (!toolRound && seq !== 0 && (seq === this.aiReqSeq || this.aiStream === stream)) {
         this.aiBusy = false;
       }
     }
+  }
+
+  // 解析工具调用参数里的命令（arguments 是 JSON 字符串，容错处理非法 JSON）
+  private parseAiExecArgs(args: string): string {
+    try {
+      const o = JSON.parse(args.trim()) as Record<string, string>;
+      const c = o['command'];
+      if (typeof c === 'string' && c.trim().length > 0) {
+        return c.trim();
+      }
+    } catch (e) {
+      // 非 JSON：按原文当命令用
+    }
+    return args.trim();
+  }
+
+  // AI 工具调用：在当前标签会话上执行一条命令，等待 quick-exec 回执。
+  // 命令走 Rust 侧独立 exec 通道（quick_exec_command），不污染交互式终端；
+  // 与进程操作等既有调用方共用同一事件，这里按会话 + AI 在途状态认领回执。
+  private aiRunCommand(cmd: string): Promise<string> {
+    const tab = this.activeTab;
+    if (!tab.connected || tab.sessionId.length === 0) {
+      return Promise.resolve('错误：当前没有已连接的 SSH 会话，无法执行命令。');
+    }
+    return new Promise<string>((resolve: (v: string) => void) => {
+      let settled = false;
+      // 等待器按引用比对后再摘除：超时/回执到达时若等待器已被新请求换掉，不能误清新等待器
+      const waiter = (r: QuickExecResult): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (this.aiExecWaiter === waiter) {
+          this.aiExecWaiter = null;
+        }
+        resolve(this.formatAiExecResult(r));
+      };
+      this.aiExecWaiter = waiter;
+      // Rust 侧 quick_exec_command 自带 10s 超时，这里 15s 兜底保证 Promise 必定结算
+      setTimeout((): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (this.aiExecWaiter === waiter) {
+          this.aiExecWaiter = null;
+        }
+        resolve('错误：命令执行超时（15 秒未返回）。');
+      }, 15000);
+      testNapi.quickExecCommand(tab.sessionId, cmd);
+    });
+  }
+
+  // 把 exec 回执格式化成给模型看的文本（控制体积，避免撑爆上下文）
+  private formatAiExecResult(r: QuickExecResult): string {
+    if (!r.ok) {
+      const code = r.exit_status === null || r.exit_status === undefined ? '未知' : String(r.exit_status);
+      const err = r.stderr === null || r.stderr === undefined ? '' : r.stderr.trim();
+      return '命令执行失败（退出码 ' + code + '）' + (err.length > 0 ? '：' + err : '');
+    }
+    const out = r.stdout === null || r.stdout === undefined ? '' : r.stdout.trim();
+    const err = r.stderr === null || r.stderr === undefined ? '' : r.stderr.trim();
+    let text = out.length > 0 ? out : (err.length > 0 ? err : '（命令执行成功，无输出）');
+    if (text.length > 4000) {
+      text = text.substring(0, 4000) + '\n…（输出过长已截断）';
+    }
+    return text;
   }
 
   // 重发当前轮。上下文由 buildAiMessages 重建，已完成的轮次原样保留，

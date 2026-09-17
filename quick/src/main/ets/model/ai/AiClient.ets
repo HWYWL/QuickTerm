@@ -6,8 +6,24 @@ import { HttpUtil, HttpStream } from '../cloud/HttpUtil';
 import { AiSettings, AiResolvedTarget, resolveAiTarget } from './AiTypes';
 
 export interface AiChatMessage {
-  role: string;      // system | user | assistant
+  role: string;      // system | user | assistant | tool
   content: string;
+  // assistant 消息携带的工具调用（工具循环中需原样回传给服务端）
+  tool_calls?: AiToolCall[];
+  // tool 角色消息：本次结果对应的调用 id
+  tool_call_id?: string;
+}
+
+// ── 工具调用（function calling）────────────────────────────────────────
+export interface AiToolFunction {
+  name: string;
+  arguments: string;   // JSON 字符串，流式时按分片拼接
+}
+
+export interface AiToolCall {
+  id: string;
+  type: string;        // 固定 'function'
+  function: AiToolFunction;
 }
 
 export interface AiChatResult {
@@ -15,12 +31,16 @@ export interface AiChatResult {
   text: string;
   error: string;
   model: string;
+  // 本轮模型发起的工具调用（空数组 = 普通回答）
+  toolCalls?: AiToolCall[];
 }
 
 interface ChatRequestBody {
   model: string;
   messages: AiChatMessage[];
   stream: boolean;
+  tools?: Object[];
+  tool_choice?: string;
 }
 
 interface ChatRespMessage {
@@ -41,11 +61,24 @@ interface ChatResponse {
 }
 
 // ── 流式（SSE）响应结构 ────────────────────────────────────────────────
+// tool_calls 的流式分片：arguments 会被拆成多段下发，按 index 拼接
+interface AiToolFnFrag {
+  name?: string;
+  arguments?: string;
+}
+
+interface AiToolCallFrag {
+  index?: number;
+  id?: string;
+  function?: AiToolFnFrag;
+}
+
 interface ChatStreamDelta {
   content?: string;
   // 推理模型（deepseek-reasoner / Qwen3 / GLM-Z1 等）把思考过程单独放在这个字段，
   // 只取 content 会导致思考阶段一个字节都显示不出来。
   reasoning_content?: string;
+  tool_calls?: AiToolCallFrag[];
 }
 
 interface ChatStreamChoice {
@@ -155,6 +188,7 @@ export class AiClient {
     onDelta: (delta: string) => void,
     stream: HttpStream,
     onReasoning?: (delta: string) => void,
+    tools?: Object[],
   ): Promise<AiChatResult> {
     const emitReasoning = (delta: string): void => {
       if (delta.length > 0 && onReasoning !== undefined) {
@@ -178,6 +212,10 @@ export class AiClient {
       messages: messages,
       stream: true,
     };
+    if (tools !== undefined && tools.length > 0) {
+      body.tools = tools;
+      body.tool_choice = 'auto';
+    }
     const parser = new SseParser();
     let full = '';
     // 静默看门狗：SSE 没有「流结束」这种事件，服务端也常常既不下发 [DONE]、
@@ -236,13 +274,15 @@ export class AiClient {
           // 收到 [DONE] / finish_reason 就告诉 HttpUtil 可以断流了，别等服务端关连接
           return !parser.isDone();
         }, settings.timeoutMs, stream);
+      // 流结束后取走拼装完整的工具调用（模型决定调用 exec_command 时 content 为空）
+      const toolCalls = parser.takeToolCalls();
       if (stream.isCancelled()) {
         // 一个字节都没拿到就被看门狗收尾：属于等待超时，别伪装成「正常结束」，
         // 否则界面会显示一片空白且没有任何提示。
         if (full.length === 0) {
           return { ok: false, text: '', model: t.model.name, error: '等待模型响应超时，请重试' };
         }
-        return { ok: true, text: full, error: '', model: t.model.name };
+        return { ok: true, text: full, error: '', model: t.model.name, toolCalls: toolCalls };
       }
       if (resp.status < 200 || resp.status >= 300) {
         return {
@@ -255,6 +295,10 @@ export class AiClient {
         if (serverErr.length > 0) {
           return { ok: false, text: '', model: t.model.name, error: '服务端错误：' + serverErr };
         }
+        // 工具调用轮：正文为空是正常的，调用列表才是本轮的有效产出
+        if (toolCalls.length > 0) {
+          return { ok: true, text: '', error: '', model: t.model.name, toolCalls: toolCalls };
+        }
         // 服务端忽略了 stream=true，返回的是整包 JSON，这里兜底解析一次
         const plain = parseChatContent(resp.body);
         if (plain.length > 0) {
@@ -263,7 +307,7 @@ export class AiClient {
         }
         return { ok: false, text: '', model: t.model.name, error: '响应内容为空' };
       }
-      return { ok: true, text: full, error: '', model: t.model.name };
+      return { ok: true, text: full, error: '', model: t.model.name, toolCalls: toolCalls };
     } catch (e) {
       const err = e as Error;
       if (stream.isCancelled()) {
@@ -295,6 +339,8 @@ class SseParser {
   private reasoningBuf: string = '';
   private done: boolean = false;
   private err: string = '';
+  // 工具调用分片累积：arguments 常被拆成十几段下发，按 index 归位拼接
+  private toolCalls: AiToolCall[] = [];
 
   push(chunk: string): void {
     if (this.done) {
@@ -393,6 +439,13 @@ class SseParser {
     return s;
   }
 
+  // 取走拼装完整的工具调用列表（流结束后调用一次）
+  takeToolCalls(): AiToolCall[] {
+    const t = this.toolCalls;
+    this.toolCalls = [];
+    return t;
+  }
+
   // 服务端已发 [DONE]：调用方据此主动断流
   isDone(): boolean {
     return this.done;
@@ -418,6 +471,27 @@ class SseParser {
         const d = c.delta.content;
         if (d !== undefined && d !== null) {
           this.contentBuf += d as string;
+        }
+        const tcs = c.delta.tool_calls;
+        if (tcs !== undefined && tcs !== null) {
+          for (const f of tcs) {
+            const idx = f.index === undefined || f.index === null ? 0 : f.index;
+            while (this.toolCalls.length <= idx) {
+              this.toolCalls.push({ id: '', type: 'function', function: { name: '', arguments: '' } });
+            }
+            const t = this.toolCalls[idx];
+            if (f.id !== undefined && f.id !== null && f.id.length > 0) {
+              t.id = f.id;
+            }
+            if (f.function !== undefined && f.function !== null) {
+              if (f.function.name !== undefined && f.function.name !== null && f.function.name.length > 0) {
+                t.function.name = f.function.name;
+              }
+              if (f.function.arguments !== undefined && f.function.arguments !== null) {
+                t.function.arguments += f.function.arguments;
+              }
+            }
+          }
         }
       } else if (c.message !== undefined && c.message !== null) {
         // 个别服务端最后一片用 message 而非 delta
