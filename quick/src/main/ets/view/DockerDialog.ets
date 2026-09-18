@@ -5,7 +5,7 @@
 // 拉取策略：容器列表随监控轮询自动刷新，镜像/卷/网络/Compose 只在首次切到对应页时拉取
 // （docker ps -a 带 Size 列，比资源列表慢一个量级）。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_SUBTLE,
-  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, RAD_XS,
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS,
   T_BG_ELEVATED, SP_M, SP_S, SP_XS, SP_L } from '../model/Theme';
 import { TermTab, DockerContainerRow, DockerImageRow, DockerVolumeRow,
   DockerNetworkRow, DockerComposeProjectRow, DockerMountRow,
@@ -37,6 +37,40 @@ function stateColor(state: string): string {
     return T_WARNING;
   }
   return T_TEXT_MUTED;
+}
+
+// 卡片上的内联动作
+interface DockerCardAction {
+  key: string;
+  label: string;
+  danger: boolean;
+}
+
+// 按容器状态裁剪可执行的动作：给一个已停止的容器列「暂停」只会让人白点一次。
+// key 的语义与 DockerActionDialog 完全一致，两者共用 Index.onContainerActionKey 的分发。
+function cardActions(state: string): DockerCardAction[] {
+  if (state === 'running') {
+    return [
+      { key: 'stop', label: '停止', danger: false },
+      { key: 'restart', label: '重启', danger: false },
+      { key: 'logs', label: '日志', danger: false },
+      { key: 'shell', label: '进入', danger: false },
+      { key: 'rm', label: '删除', danger: true },
+    ];
+  }
+  if (state === 'paused') {
+    return [
+      { key: 'unpause', label: '恢复', danger: false },
+      { key: 'stop', label: '停止', danger: false },
+      { key: 'logs', label: '日志', danger: false },
+      { key: 'rm', label: '删除', danger: true },
+    ];
+  }
+  return [
+    { key: 'start', label: '启动', danger: false },
+    { key: 'logs', label: '日志', danger: false },
+    { key: 'rm', label: '删除', danger: true },
+  ];
 }
 
 // 详情未到达时的占位值：避免在 @Builder 里对可能为 null 的对象做深层属性访问
@@ -71,6 +105,13 @@ export struct DockerDialog {
   onLoadResources: () => void = (): void => {};
   // 拉取单个容器详情；containerId 为空表示退出详情视图（不发请求）
   onInspect: (containerId: string) => void = (containerId: string): void => {};
+  // 打开容器动作面板（启动/停止/重启/暂停/删除/日志/进入 shell）
+  onContainerAction: (c: DockerContainerRow) => void = (c: DockerContainerRow): void => {};
+  // 卡片内联动作：直接点某个按钮就下发（key 语义与 DockerActionDialog 一致）
+  onContainerActionKey: (c: DockerContainerRow, key: string) => void =
+    (c: DockerContainerRow, key: string): void => {};
+  // 正在执行写操作的容器 id（'' = 空闲）
+  @Prop busyId: string = '';
 
   // ── 数据视图（未采集时返回空数组，避免 undefined 参与渲染）────────────
   private docker(): boolean {
@@ -195,8 +236,12 @@ export struct DockerDialog {
 
   @Builder
   body() {
-    this.TabBar()
-    Divider().color(COL_BORDER)
+    // 进详情时整条页签栏收起：详情是「从某一页钻进去」的临时视图，页签留在上面
+    // 既误导（点一下就会离开详情）又占掉本该留给详情的纵向空间。左三角返回后重新出现。
+    if (!this.inspecting()) {
+      this.TabBar()
+      Divider().color(COL_BORDER)
+    }
 
     Scroll() {
       Column() {
@@ -319,6 +364,33 @@ export struct DockerDialog {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
               .margin({ top: 2 })
+
+            // 内联动作行：常用操作直接铺在卡片上，不必先点开菜单。
+            // 按钮的 onClick 不会冒泡到卡片，所以点操作不会误触「进详情」。
+            if (this.busyId === c.id) {
+              Text('正在执行…')
+                .fontSize(FONT_XS)
+                .fontColor(T_ACCENT)
+                .width('100%')
+                .margin({ top: SP_S })
+            } else {
+              Row({ space: SP_S }) {
+                ForEach(cardActions(c.state), (a: DockerCardAction) => {
+                  Text(a.label)
+                    .fontSize(FONT_XS)
+                    .fontColor(a.danger ? T_DANGER : COL_FG)
+                    .padding({ left: SP_M, right: SP_M, top: SP_XS, bottom: SP_XS })
+                    .borderRadius(RAD_XS)
+                    .border({ width: 1, color: a.danger ? T_DANGER : COL_BORDER })
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                    .onClick((): void => {
+                      this.onContainerActionKey(c, a.key);
+                    })
+                }, (a: DockerCardAction): string => c.id + '#' + a.key)
+              }
+              .width('100%')
+              .margin({ top: SP_S })
+            }
           }
           .width('100%')
           .padding(SP_M)

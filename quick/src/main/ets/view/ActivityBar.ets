@@ -9,10 +9,13 @@
 //      悬停高亮 + 名称气泡。
 // 图标：优先取系统符号库中本项目已在使用的名字（见各文件 sys.symbol.*），
 //      不引入未被验证过的资源名，避免运行期图标缺失 / 构建期资源找不到。
-//      例外：AI 与容器两项的系统符号里没有语义合适的 —— AI 用 textformat 会变成
-//      「字体」的意思（UIPrefsDialog 已在用），容器的 square_grid_2x2 只是个方格，
-//      看不出是 Docker。故各自绘单色 SVG（app.media.ic_ai_sparkle / ic_docker），
-//      走 Image + fillColor，颜色仍随选中态走。
+//      例外：语义对不上的几项改用 app.media 里的单色 SVG，走 Image + fillColor，
+//      颜色仍随选中态走（见 ActivityItem.svg 标记）。当前为：
+//        会话 = ic_connect（symbol.pc 是台显示器，与「快速连接」无关）
+//        监控 = ic_monitor（symbol.eye 只是只眼睛，表达不了「运行状态」）
+//        AI  = ic_ai_sparkle（textformat 会变成「字体」的意思，UIPrefsDialog 已在用）
+//      注：这些 SVG 来自 iconfont 导出，内部不含 fill 属性，故 fillColor 能整体接管；
+//      若日后替换成自带 fill 的图，必须先删掉 fill，否则会与主题色打架。
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BG_PANEL, T_BG_ELEVATED,
   T_BORDER_SUBTLE, T_ACCENT, RAD_M, RAD_FULL, SP_S, SP_XS, SP_XL,
   DUR_BASE, CURVE_STD, withAlpha } from '../model/Theme';
@@ -50,14 +53,12 @@ export struct ActivityBar {
   @StorageProp('dockOpacity') dockOpacity: number = 65;
 
   // 功能项：数组顺序即栏内自上而下的顺序
-  // 容器页从「监控」里拆出来单列：它原先只是监控栏底部一行 20px 的摘要（还要求
-  // docker 可用才渲染），不看监控栏的人根本发现不了；单列成一级入口后，未装 Docker
-  // 也有引导页，不再依赖监控栏的显隐。
+  // 容器（Docker）已移到标题栏工具栏、资产图标右侧：它是低频的「按需查看」，
+  // 占着左侧常驻的一级入口不划算，而工具栏本来就是这类短时操作的归处。
   private items: ActivityItem[] = [
-    { key: ACT_SESSION, icon: $r('sys.symbol.pc'), label: '会话' },
+    { key: ACT_SESSION, icon: $r('app.media.ic_connect'), label: '会话', svg: true },
     { key: ACT_FILES, icon: $r('sys.symbol.folder'), label: '文件' },
-    { key: ACT_MONITOR, icon: $r('sys.symbol.eye'), label: '监控' },
-    { key: ACT_DOCKER, icon: $r('app.media.ic_docker'), label: '容器', svg: true },
+    { key: ACT_MONITOR, icon: $r('app.media.ic_monitor'), label: '监控', svg: true },
     { key: ACT_AI, icon: $r('app.media.ic_ai_sparkle'), label: 'AI 对话', svg: true },
   ];
 

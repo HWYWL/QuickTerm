@@ -8,7 +8,7 @@
 import { TermTab } from '../model/TermTab';
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, RAD_XS, DUR_BASE, CURVE_STD, SP_S, SP_XS, SP_M } from '../model/Theme';
-import { PressableIcon, hitRegion } from './Pressable';
+import { PressableIcon, PressableImageIcon, hitRegion } from './Pressable';
 
 @Component
 export struct TabBarView {
@@ -22,6 +22,8 @@ export struct TabBarView {
   onSnippets: () => void = () => {};
   onKeys: () => void = () => {};
   onDashboard: () => void = () => {};
+  // 容器管理（原先挂在最左侧功能栏，现移到工具栏资产图标右侧）
+  onDocker: () => void = () => {};
   onBatchExec: () => void = () => {};
   onContextMenu: (id: string, x: number, y: number) => void =
     (_id: string, _x: number, _y: number) => {};
@@ -191,10 +193,21 @@ export struct TabBarView {
       .edgeEffect(EdgeEffect.Spring)
 
       // 服务器监控大盘按钮（聚合所有会话的在线状态与监控指标）
-      PressableIcon({
-        icon: $r('sys.symbol.pc'),
+      // 用自绘 SVG（app.media.ic_asset）而非系统符号：symbol.pc 只是一台显示器，
+      // 表达不了「资产」这层业务含义。走 PressableImageIcon 以共用同一套尺寸约定。
+      PressableImageIcon({
+        icon: $r('app.media.ic_asset'),
         onTap: (): void => {
           this.onDashboard();
+        },
+      })
+
+      // 容器管理（Docker）：从最左侧功能栏挪来的 —— 它是低频的「按需查看」，
+      // 占着左侧常驻的一级入口不划算，放在资产右侧的手动操作区更合适。
+      PressableImageIcon({
+        icon: $r('app.media.ic_docker'),
+        onTap: (): void => {
+          this.onDocker();
         },
       })
 

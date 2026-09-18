@@ -54,6 +54,49 @@ export struct PressableIcon {
 }
 
 /**
+ * 位图 / 自绘 SVG 版的 PressableIcon。
+ *
+ * 系统符号库里没有能表达「容器」「资产」这类业务概念的图标，只能走 app.media 自绘，
+ * 而 PressableIcon 只吃 SymbolGlyph，于是这些格子曾经是手写的 Image —— 盒尺寸、右间距、
+ * 热区扩展量散落在各调用点，改一处忘一处就会出现「这个图标比旁边挤」的间距不一致。
+ *
+ * 这里把同一套尺寸约定收拢成组件，与 PressableIcon 的默认值保持一致：
+ * 盒 box、右间距 marginRight、热区扩展 padX/padY 三者对齐，网格才均匀。
+ *
+ * 与 PressableIcon 的唯一差异是绘制方式：SymbolGlyph 是字形居中在 box 里（自带留白），
+ * 而 Image 的宽高就是绘制尺寸，必须靠 inset 主动内缩，否则墨迹会贴满盒子显得偏大。
+ */
+@Component
+export struct PressableImageIcon {
+  @Prop icon: Resource = $r('app.media.ic_asset');
+  @Prop box: number = 28;                              // 视觉盒尺寸
+  @Prop inset: number = 5;                             // 盒内留白：28 - 2*5 = 18vp 墨迹
+  @Prop tint: string = T_TEXT_SECONDARY;               // 覆盖 SVG 单色填充
+  @Prop level: ClickEffectLevel = ClickEffectLevel.LIGHT;
+  @Prop padX: number = 2;
+  @Prop padY: number = 4;
+  @Prop marginRight: number = 4;
+  @Prop iconId: string = '';
+  onTap: () => void = (): void => {};
+
+  build() {
+    Image(this.icon)
+      .width(this.box)
+      .height(this.box)
+      .padding(this.inset)
+      .fillColor(this.tint)
+      .borderRadius(RAD_S)
+      .margin({ right: this.marginRight })
+      .id(this.iconId)
+      .responseRegion(hitRegion(this.box, this.padX, this.padY))
+      .clickEffect({ level: this.level })
+      .onClick((): void => {
+        this.onTap();
+      })
+  }
+}
+
+/**
  * 单行接入的按压反馈修饰器。
  *
  * PressableIcon 只适合「裸 SymbolGlyph」这一类；存量里大量可点击元素是

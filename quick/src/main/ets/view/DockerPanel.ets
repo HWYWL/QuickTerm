@@ -67,6 +67,13 @@ export struct DockerPanel {
   onOpenFull: () => void = (): void => {};
   // 打开单个容器详情（弹窗内展开）
   onInspect: (containerId: string) => void = (id: string): void => {};
+  // 打开容器动作面板（启动/停止/重启/暂停/删除/日志/进入 shell）
+  onContainerAction: (c: DockerContainerRow) => void = (c: DockerContainerRow): void => {};
+  // 正在执行写操作的容器 id（'' = 空闲）：该行置灰并显示「执行中」
+  @Prop busyId: string = '';
+  // 删除镜像 / 卷 / 网络（kind: 'image' | 'volume' | 'network'），确认与执行都在 Index
+  onRemoveRes: (kind: string, id: string, label: string) => void =
+    (kind: string, id: string, label: string): void => {};
 
   // ── 数据视图（未采集时返回空数组，避免 undefined 参与渲染）────────────
   private runtimeReady(): boolean {
@@ -365,6 +372,18 @@ export struct DockerPanel {
     .alignItems(HorizontalAlign.Center)
   }
 
+  // 资源卡片上的删除入口（镜像 / 卷 / 网络共用）。
+  // 只产出意图，确认弹窗与命令下发都在 Index —— 组件手里不拼命令串。
+  @Builder
+  RemoveBtn(onTap: () => void) {
+    Text('✕')
+      .fontSize(FONT_XS)
+      .fontColor(COL_FG_DIM)
+      .padding({ left: SP_S, right: SP_S, top: 2, bottom: 2 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
+      .onClick(onTap)
+  }
+
   // ── 各页签内容（卡片样式对齐 DockerDialog，但收窄留白以适配侧栏宽度）────────
 
   @Builder
@@ -380,10 +399,25 @@ export struct DockerPanel {
                 .fill(stateColor(c.state))
               Text(c.name)
                 .fontSize(FONT_XS)
-                .fontColor(COL_FG)
+                .fontColor(this.busyId === c.id ? COL_FG_DIM : COL_FG)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
+              // 动作入口：卡片本身点击是「进详情」，这个按钮单独开动作面板
+              // （子元素的 onClick 不会冒泡到卡片）；执行中改显进度文案并吞掉点击
+              if (this.busyId === c.id) {
+                Text('执行中')
+                  .fontSize(FONT_XS)
+                  .fontColor(T_ACCENT)
+              } else {
+                Text('⋯')
+                  .fontSize(FONT_S)
+                  .fontColor(COL_FG_DIM)
+                  .padding({ left: SP_S, right: SP_S })
+                  .onClick((): void => {
+                    this.onContainerAction(c);
+                  })
+              }
             }
             .width('100%')
             .alignItems(VerticalAlign.Center)
@@ -449,6 +483,9 @@ export struct DockerPanel {
               Text(m.size)
                 .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
+              this.RemoveBtn((): void => {
+                this.onRemoveRes('image', m.id, m.repository + (m.tag === '' ? '' : ':' + m.tag));
+              })
             }
             .width('100%')
             .alignItems(VerticalAlign.Center)
@@ -492,6 +529,9 @@ export struct DockerPanel {
             Text(v.driver)
               .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
+            this.RemoveBtn((): void => {
+              this.onRemoveRes('volume', v.name, v.name);
+            })
           }
           .width('100%')
           .padding(SP_S)
@@ -525,6 +565,9 @@ export struct DockerPanel {
             Text(n.driver)
               .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
+            this.RemoveBtn((): void => {
+              this.onRemoveRes('network', n.id, n.name);
+            })
           }
           .width('100%')
           .padding(SP_S)

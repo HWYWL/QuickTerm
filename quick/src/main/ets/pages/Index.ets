@@ -23,7 +23,7 @@ import { CloudSyncEngine, SyncPayload } from '../model/cloud/CloudSyncEngine';
 import { CloudCrypto } from '../model/cloud/CloudCrypto';
 import { TermTab, RdpState, SysNetRow, SysFsRow, ProcRow, TunnelInfo,
   GpuOverview, NpuOverview, DockerOverview, DockerResources, DockerContainerDetails,
-  CausalityReport } from '../model/TermTab';
+  DockerContainerRow, CausalityReport } from '../model/TermTab';
 import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCounter, idxToColor,
   setTermThemeByKey, termFgColor, HighlightRule, HlSpan,
   defaultHighlightRules, computeHighlights,
@@ -65,6 +65,8 @@ import { BatchExecDialog, BatchResult, BatchServerItem } from '../view/BatchExec
 import { DashboardDialog, DistItem, BarItem, protoLabel, protoColor,
   SHARE_BTN_ID } from '../view/DashboardDialog';
 import { DockerDialog, DockerTab } from '../view/DockerDialog';
+import { DockerActionDialog } from '../view/DockerActionDialog';
+import { DockerLogsDialog } from '../view/DockerLogsDialog';
 import { DockerPanel } from '../view/DockerPanel';
 import { HlRuleDialog } from '../view/HlRuleDialog';
 import { SnippetsDialog } from '../view/SnippetsDialog';
@@ -297,6 +299,12 @@ struct Index {
   private aiToolRounds: number = 0;
   // 正在等待 quick-exec 回执的 AI 调用（单在途：工具循环内命令串行执行）
   private aiExecWaiter: ((r: QuickExecResult) => void) | null = null;
+  // 正在等待 quick-exec 回执的 Docker 写操作（单在途：用户动作天然串行）。
+  // quick-exec 负载里没有 requestId，只能靠「同时只有一条命令在途」保证归属正确，
+  // 所以这里与 aiExecWaiter 用同一套约定，互斥条件见 onQuickExec 的认领顺序。
+  private dockerExecWaiter: ((r: QuickExecResult) => void) | null = null;
+  // 正在执行写操作的 Docker 对象 id（'' = 空闲）：供列表按行显示「执行中」
+  @State dockerBusyId: string = '';
   // AI 命令执行确认弹窗（execConfirm 开启时每条命令先经用户放行）
   @State showAiExecConfirm: boolean = false;
   @State aiExecConfirmCmd: string = '';
@@ -310,6 +318,12 @@ struct Index {
   // Docker 容器管理弹窗（由监控面板或右键菜单打开）
   @State showDocker: boolean = false;
   @State dockerTab: number = DockerTab.CONTAINERS;
+  // 容器动作面板的目标（null = 未打开）
+  @State dockerActionTarget: DockerContainerRow | null = null;
+  // 容器日志弹窗：目标 + 正文 + 加载态
+  @State dockerLogsTarget: DockerContainerRow | null = null;
+  @State dockerLogsText: string = '';
+  @State dockerLogsLoading: boolean = false;
   // 隧道（端口转发）添加对话框表单
   @State showTunnelDialog: boolean = false;
   @State tunnelKind: string = 'L';
@@ -615,6 +629,11 @@ struct Index {
       this.sidebarCollapsed = this.uiPrefs.getBool('sidebarCollapsed', false);
       // 左侧功能栏停留页（默认「会话」）
       this.activityTab = this.uiPrefs.getString('activityTab', ACT_SESSION);
+      // 迁移：容器页已从左侧功能栏移到工具栏（见 TabBarView.onDocker）。历史偏好里
+      // 可能还存着 'docker'，不回退的话侧栏会落进没有匹配分支的空白态。
+      if (this.activityTab === ACT_DOCKER) {
+        this.activityTab = ACT_SESSION;
+      }
       this.monitorCollapsed = this.uiPrefs.getBool('monitorCollapsed', false);
       // 加速卡 / 容器监控开关（默认关：要用的用户在设置里自行打开，打开后首轮自动探测）
       this.accelMonitorEnabled = this.uiPrefs.getBool('accelMonitor', false);
@@ -3500,6 +3519,14 @@ struct Index {
       this.aiExecWaiter = null;
       w(r);
     }
+    // Docker 写操作在途：交还给它的 Promise 后直接返回。Docker 命令的结果由发起方
+    // 自己提示（toast）并刷新列表，不参与下面「进程操作」那套 execOut / 摘除进程行的回写。
+    if (this.dockerExecWaiter !== null) {
+      const dw = this.dockerExecWaiter;
+      this.dockerExecWaiter = null;
+      dw(r);
+      return;
+    }
     tab.execBusy = false;
     tab.execOk = r.ok;
     const out = r.stdout === null || r.stdout === undefined ? '' : r.stdout.trim();
@@ -3526,6 +3553,200 @@ struct Index {
     }
     tab.execPid = '';
     this.tabs = this.tabs.slice();
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // Docker 写操作通道
+  //
+  // 远端 Docker 的读写能力不对称：读走专用采集通道（quickDockerQuery /
+  // quickDockerResourcesQuery / quickDockerInspectQuery），写则统一经通用的一次性
+  // 命令通道 quickExecCommand 下发 —— 启停/删除/日志/pull 都是普通 shell 命令，
+  // 不必为它们再在 native 层开接口。回执同样走 quick-exec 事件，由 onQuickExec
+  // 按「单在途」约定交还到这里的 Promise。
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * 在当前会话上执行一条 Docker 命令并等待 quick-exec 回执。
+   *
+   * 单在途：同一时刻只允许一条 Docker 写命令在途。串行是刻意的 —— quick-exec
+   * 负载里没有 requestId，只能靠「同时只有一条在途」保证回执归属正确；顺带也让
+   * 「执行中」的 UI 状态简单可靠（一个 dockerBusyId 就够）。
+   */
+  private dockerExec(cmd: string, timeoutMs: number = 20000): Promise<QuickExecResult> {
+    return new Promise<QuickExecResult>((resolve: (r: QuickExecResult) => void): void => {
+      const tab = this.activeTab;
+      if (!tab.connected || tab.sessionId.length === 0) {
+        resolve({ session_id: '', ok: false, exit_status: null, stdout: '', stderr: '当前会话未连接' });
+        return;
+      }
+      const done = (r: QuickExecResult): void => {
+        if (this.dockerExecWaiter === done) {
+          this.dockerExecWaiter = null;
+        }
+        resolve(r);
+      };
+      this.dockerExecWaiter = done;
+      // 兜底解锁：远端掉线 / 命令卡住时收不到 quick-exec，别让界面永远停在「执行中」
+      setTimeout((): void => {
+        if (this.dockerExecWaiter === done) {
+          this.dockerExecWaiter = null;
+          resolve({
+            session_id: tab.sessionId, ok: false, exit_status: null, stdout: '',
+            stderr: '命令执行超时（' + Math.round(timeoutMs / 1000) + ' 秒无回执）',
+          });
+        }
+      }, timeoutMs);
+      testNapi.quickExecCommand(tab.sessionId, cmd);
+    });
+  }
+
+  /** 回执里的失败原因：优先 stderr，其次退出码 */
+  private execFailText(r: QuickExecResult): string {
+    if (r.stderr.trim().length > 0) {
+      // 远端报错可能很长，只取首行够用
+      const first = r.stderr.trim().split('\n')[0];
+      return first.length > 120 ? first.substring(0, 120) + '…' : first;
+    }
+    return r.exit_status === null ? '未知错误' : ('退出码 ' + String(r.exit_status));
+  }
+
+  /**
+   * 执行一条针对某个 Docker 对象的写命令：置忙 → 执行 → 提示 → 回拉列表。
+   *
+   * 成功后立刻重拉一次容器列表：等下一轮 10s 轮询会让用户以为操作没生效
+   * （与进程操作里 kill 后立即回拉列表是同一个理由）。
+   * useSessionId 供调用方锁定发起时的那条会话，避免 await 期间用户切了标签。
+   */
+  private async runDockerAction(cmd: string, busyId: string, okText: string,
+    refresh: () => void): Promise<void> {
+    this.dockerBusyId = busyId;
+    const r = await this.dockerExec(cmd);
+    this.dockerBusyId = '';
+    if (r.ok) {
+      this.getUIContext().getPromptAction().showToast({ message: okText, duration: 1500 });
+      refresh();
+    } else {
+      this.getUIContext().getPromptAction().showToast({
+        message: '操作失败：' + this.execFailText(r), duration: 3000,
+      });
+    }
+  }
+
+  /** 容器生命周期：start / stop / restart / pause / unpause / rm */
+  runContainerAction(op: string, containerId: string, verb: string): void {
+    // rm 需要额外 -f：容器仍在运行时直接删会失败，而用户点「删除」就是要它走
+    const cmd = op === 'rm'
+      ? ('docker rm -f ' + containerId)
+      : ('docker ' + op + ' ' + containerId);
+    this.runDockerAction(cmd, containerId, '已' + verb,
+      (): void => {
+        this.probeDockerOnce();
+      });
+  }
+
+  /** 打开容器动作面板（卡片上的「⋯」入口） */
+  openContainerAction(c: DockerContainerRow): void {
+    this.dockerActionTarget = c;
+  }
+
+  /** 动作面板回调：按 key 分发。所有命令都在 Index 拼装，面板本身不接触命令串 */
+  onContainerActionKey(key: string): void {
+    const c = this.dockerActionTarget;
+    if (c === null) {
+      return;
+    }
+    this.dockerActionTarget = null;
+    if (key === 'logs') {
+      this.openDockerLogs(c);
+      return;
+    }
+    if (key === 'shell') {
+      // 进入容器会新开一个终端标签：容器弹窗留在前台只会挡住刚打开的那个会话，
+      // 所以这里直接收起弹窗（并清掉详情选中态，与外壳的 onClose 保持一致）。
+      this.showDocker = false;
+      this.activeTab.dockerInspectId = '';
+      this.openContainerShell(c);
+      return;
+    }
+    const verb: string = key === 'rm' ? '删除' : key === 'unpause' ? '恢复'
+      : key === 'stop' ? '停止' : key === 'restart' ? '重启'
+        : key === 'pause' ? '暂停' : '启动';
+    this.runContainerAction(key, c.id, verb);
+  }
+
+  /**
+   * 进入容器 shell：以当前会话为模板开一个新标签，连上后自动执行 docker exec。
+   *
+   * 走「复用交互式 shell + pendingCmd」而不是 SSH 的 exec channel：前者天然有 TTY
+   * （docker exec -it 需要），退出容器后还会回到原来的 shell，不会把标签一起关掉。
+   * 新标签用的是会话副本（新 id，不落库），所以不会污染用户的会话列表。
+   */
+  openContainerShell(c: DockerContainerRow): void {
+    const base = this.activeTab;
+    const s = base.session;
+    if (!s || !base.connected || base.sessionId.length === 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '当前会话未连接' });
+      return;
+    }
+    const copy = s.copy();
+    copy.name = s.name + ' · ' + c.name;
+    this.connectSession(copy, 'docker exec -it ' + c.id + ' sh');
+    this.getUIContext().getPromptAction().showToast({ message: '正在打开容器 shell：' + c.name });
+  }
+
+  /**
+   * 查看容器日志：拉最近 200 行塞进弹窗。
+   * `2>&1` 是刻意的 —— 容器可能已退出（docker logs 会往 stderr 写报错），
+   * 合并后用户至少能在同一个框里看到原因，而不是面对一个空白面板。
+   */
+  async openDockerLogs(c: DockerContainerRow): Promise<void> {
+    this.dockerLogsTarget = c;
+    this.dockerLogsText = '';
+    this.dockerLogsLoading = true;
+    const r = await this.dockerExec('docker logs --tail 200 ' + c.id + ' 2>&1');
+    this.dockerLogsLoading = false;
+    if (r.ok || r.stdout.trim().length > 0) {
+      this.dockerLogsText = r.stdout.trim().length > 0 ? r.stdout : '（该容器暂无日志输出）';
+    } else {
+      this.dockerLogsText = '读取日志失败：' + this.execFailText(r);
+    }
+  }
+
+  // ── Docker 资源写操作（镜像 / 卷 / 网络）──────────────────────────────
+
+  /**
+   * 删除镜像 / 卷 / 网络：先二次确认再执行。
+   *
+   * 三种资源的删除代价差别很大（镜像删了要重新拉、卷删了数据就没了），所以确认
+   * 文案必须点名删的是什么，不能笼统问「确定删除？」—— 那是这类工具最常见的误操作来源。
+   */
+  confirmRemoveDockerRes(kind: string, id: string, label: string): void {
+    const what: string = kind === 'image' ? '镜像' : kind === 'volume' ? '数据卷' : '网络';
+    const risk: string = kind === 'volume' ? '卷里的数据会一并丢失，' : '';
+    this.getUIContext().getPromptAction().showDialog({
+      title: '删除' + what,
+      message: risk + '确定删除「' + label + '」？此操作不可恢复。',
+      buttons: [
+        { text: '取消', color: T_TEXT_SECONDARY },
+        { text: '删除', color: T_DANGER },
+      ],
+    }).then((res: promptAction.ShowDialogSuccessResponse): void => {
+      if (res.index === 1) {
+        this.runDockerResAction(kind, id, '已删除' + what);
+      }
+    }).catch((): void => {
+      // 用户取消：部分版本上 showDialog 以 reject 结束，静默即可
+    });
+  }
+
+  /** 资源删除：拼命令 → 执行 → 回拉资源列表 */
+  private runDockerResAction(kind: string, id: string, okText: string): void {
+    const cmd: string = kind === 'image' ? ('docker rmi -f ' + id)
+      : kind === 'volume' ? ('docker volume rm ' + id)
+        : ('docker network rm ' + id);
+    this.runDockerAction(cmd, id, okText, (): void => {
+      this.requestDockerResources();
+    });
   }
 
   // quick-causality 回执：进程因果链（溯源）结果。
@@ -3733,7 +3954,9 @@ struct Index {
   private openDocker(keepTab: boolean = false): void {
     const tab = this.activeTab;
     if (tab.sessionId === '') {
-      this.getUIContext().getPromptAction().showToast({ message: '当前会话未连接' });
+      // Docker 全部数据都取自远端会话，没有连接就无从取数 ——
+      // 提示里带上「Docker」以区别于其他入口的「当前会话未连接」
+      this.getUIContext().getPromptAction().showToast({ message: '当前会话未连接，无法使用 Docker' });
       return;
     }
     if (!keepTab) {
@@ -11485,33 +11708,6 @@ struct Index {
                   this.openDocker();
                 },
               })
-            } else if (this.activityTab === ACT_DOCKER) {
-              // 容器一级入口：无论远端有没有 docker 都在（没有则显示引导页），
-              // 不再像原先那样挂在监控栏的显隐判定里、没装 docker 就连入口都没有
-              DockerPanel({
-                tab: this.activeTab,
-                monitorEnabled: this.containerMonitorEnabled,
-                pageIndex: $dockerTab,
-                onEnable: (): void => {
-                  this.setContainerMonitor(true);
-                },
-                onRedetect: (): void => {
-                  this.redetectContainer();
-                },
-                onRefresh: (): void => {
-                  // 手点刷新同样走按需取数：关掉容器监控时这是这一页唯一的刷新途径
-                  this.probeDockerOnce();
-                },
-                onLoadResources: (): void => {
-                  this.requestDockerResources();
-                },
-                onOpenFull: (): void => {
-                  this.openDocker(true);
-                },
-                onInspect: (containerId: string): void => {
-                  this.openDockerInspect(containerId);
-                },
-              })
             } else if (this.activityTab === ACT_AI) {
               // 侧栏内直接对话（与终端右键「AI 问答」共用同一份会话状态）
               AiChatPanel({
@@ -11685,7 +11881,11 @@ struct Index {
               AssetStats.flushNow();
               this.assetRefresh();
               this.showDashboard = true;
-            },
+              },
+              // 容器管理：从最左侧功能栏挪到工具栏、资产图标右侧
+              onDocker: (): void => {
+              this.openDocker();
+              },
             onBatchExec: (): void => {
               // 打开弹窗时主动重探测一次，确保离线标红状态最新
               if (this.sessions.length > 0) {
@@ -11982,6 +12182,46 @@ struct Index {
               return;
             }
             this.requestDockerInspect(containerId);
+          },
+          onContainerAction: (c: DockerContainerRow): void => {
+            this.openContainerAction(c);
+          },
+          // 卡片上的内联动作：复用动作面板那套分发，只是省掉了「先点 ⋯」这一步
+          onContainerActionKey: (c: DockerContainerRow, key: string): void => {
+            this.dockerActionTarget = c;
+            this.onContainerActionKey(key);
+          },
+          busyId: this.dockerBusyId,
+        })
+      }
+      // 容器动作面板：卡片上的「⋯」打开，命令分发见 onContainerActionKey
+      if (this.dockerActionTarget !== null) {
+        DockerActionDialog({
+          container: this.dockerActionTarget,
+          dialogOpacity: this.dialogOpacity,
+          busyId: this.dockerBusyId,
+          onAction: (key: string): void => {
+            this.onContainerActionKey(key);
+          },
+          onClose: (): void => {
+            this.dockerActionTarget = null;
+          },
+        })
+      }
+      // 容器日志：只读 + 手动刷新（follow 会让 Text 频繁重排整段文本，长日志会掉帧）
+      if (this.dockerLogsTarget !== null) {
+        DockerLogsDialog({
+          container: this.dockerLogsTarget,
+          text: this.dockerLogsText,
+          loading: this.dockerLogsLoading,
+          dialogOpacity: this.dialogOpacity,
+          onRefresh: (): void => {
+            if (this.dockerLogsTarget !== null) {
+              this.openDockerLogs(this.dockerLogsTarget);
+            }
+          },
+          onClose: (): void => {
+            this.dockerLogsTarget = null;
           },
         })
       }
