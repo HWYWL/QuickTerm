@@ -86,6 +86,24 @@ export struct SftpFilePanel {
     return [0, 0];
   }
 
+  /** 鼠标右键判定。button 必须兼容枚举与裸值 2：实测鼠标右键运行时上报 2，
+   *  只比 MouseButton.Right 会整个不响应（WelcomeView / TabBarView 里是同样写法）。
+   *  action 兼容 Press / Release：有的真机只在 Release 上报有效坐标。 */
+  private isRightClick(e: MouseEvent): boolean {
+    const isRight: boolean = e.button === MouseButton.Right || e.button === 2;
+    return isRight && (e.action === MouseAction.Press || e.action === MouseAction.Release);
+  }
+
+  /** 条目右键已开菜单的时刻。用普通成员而非 @Prop：@Prop 要等父组件下一帧才同步，
+   *  同一次右键冒泡到空白区处理器时读到的还是旧值，靠 hasFileMenuEntry 会让
+   *  条目菜单被空白菜单顶掉。 */
+  private rowMenuAt: number = 0;
+
+  /** 距上次条目菜单是否仍在「刚开」窗口内（用于让空白区处理器让位） */
+  private justOpenedRowMenu(): boolean {
+    return Date.now() - this.rowMenuAt < 200;
+  }
+
   build() {
     Column() {
       if (this.fileTab === 0) {
@@ -284,10 +302,9 @@ export struct SftpFilePanel {
                   this.onEntryTap(e);
                 })
                 .onMouse((e2: MouseEvent): void => {
-                  // 鼠标右键 → 上下文菜单。兼容不同真机的事件序列差异（有的只在 Release
-                  // 上报有效坐标），Press/Release 均处理；重复触发仅重设菜单位置，幂等无害
-                  if (e2.button === MouseButton.Right &&
-                    (e2.action === MouseAction.Press || e2.action === MouseAction.Release)) {
+                  // 鼠标右键 → 上下文菜单；重复触发仅重设菜单位置，幂等无害
+                  if (this.isRightClick(e2)) {
+                    this.rowMenuAt = Date.now();
                     this.onOpenFileMenu(e, e2.windowX, e2.windowY);
                     }
                 })
@@ -295,6 +312,7 @@ export struct SftpFilePanel {
                   .onAction((g: GestureEvent): void => {
                     // 触屏长按 = 右键等价 → 上下文菜单（400ms，比默认 500ms 更灵敏）
                     const p = this.gestureWindowPos(g);
+                    this.rowMenuAt = Date.now();
                     this.onOpenFileMenu(e, p[0], p[1]);
                   }))
                 }
@@ -445,20 +463,19 @@ export struct SftpFilePanel {
     .height('100%')
     .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层
     .onMouse((e2: MouseEvent): void => {
-      // 文件栏空白处右键 → 目录级菜单（条目自身的右键已先设置 fileMenuEntry，此处跳过）
-      // 兼容只上报 Click 的真机：Press/Click 任一动作均处理
-      if (this.fileTab !== 0 || this.hasFileMenuEntry) {
+      // 文件栏空白处右键 → 目录级菜单。条目自身的右键在同一轮事件冒泡里已经开过菜单，
+      // 这里靠 justOpenedRowMenu() 让位：hasFileMenuEntry 是 @Prop，此刻还没同步过来。
+      if (this.fileTab !== 0 || this.hasFileMenuEntry || this.justOpenedRowMenu()) {
         return;
       }
-      if (e2.button === MouseButton.Right &&
-        (e2.action === MouseAction.Press || e2.action === MouseAction.Release)) {
+      if (this.isRightClick(e2)) {
         this.onOpenBlankMenu(e2.windowX, e2.windowY);
       }
     })
     .gesture(LongPressGesture({ duration: 400 })
       .onAction((g: GestureEvent): void => {
         // 文件栏空白处长按 = 右键等价（条目手势优先，不会误触）
-        if (this.fileTab === 0 && !this.hasFileMenuEntry) {
+        if (this.fileTab === 0 && !this.hasFileMenuEntry && !this.justOpenedRowMenu()) {
           const p = this.gestureWindowPos(g);
           this.onOpenBlankMenu(p[0], p[1]);
           }

@@ -7,6 +7,11 @@
 //      （AppStorage: dockOpacity，默认 65%），与弹窗透明度互不影响。
 // 交互：单击切换左侧栏当前功能页；再次单击当前项 = 折叠侧栏（对齐 VS Code 活动栏）；
 //      悬停高亮 + 名称气泡。
+//      悬停气泡必须走 bindTips（API 19 起的原生提示，SDK 里 bindTooltip 已移除），
+//      不能像早先那样用悬停驱动的 bindPopup：bindPopup 默认 autoCancel，气泡弹出期间
+//      落在气泡外的点击会被它消费用于关闭气泡，于是鼠标「悬停→单击」只会放动画不动
+//      onClick（触屏无 hover、气泡不弹，故一切正常）。
+//      注：TipsOptions 没有 placement 字段，气泡位置由框架自适应，不要自己补 Placement。
 // 图标：优先取系统符号库中本项目已在使用的名字（见各文件 sys.symbol.*），
 //      不引入未被验证过的资源名，避免运行期图标缺失 / 构建期资源找不到。
 //      例外：语义对不上的几项改用 app.media 里的单色 SVG，走 Image + fillColor，
@@ -98,10 +103,7 @@ export struct ActivityBar {
     .onClick((): void => {
       this.onSelect(it.key);
     })
-    .bindPopup(this.hoverKey === it.key, {
-      message: it.label,
-      placement: Placement.Right,
-    })
+    .bindTips(it.label)
   }
 
   @Builder
@@ -125,10 +127,7 @@ export struct ActivityBar {
     .onClick((): void => {
       this.onToggleSidebar();
     })
-    .bindPopup(this.hoverKey === 'collapse', {
-      message: this.collapsed ? '展开侧栏' : '收起侧栏',
-      placement: Placement.Right,
-    })
+    .bindTips(this.collapsed ? '展开侧栏' : '收起侧栏')
   }
 
   build() {
