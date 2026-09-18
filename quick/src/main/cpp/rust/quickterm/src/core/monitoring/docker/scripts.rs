@@ -6,6 +6,18 @@
 /// 只有 Docker 面板打开时才取完整数据。
 pub fn docker_overview_script(docker: &str, with_size: bool) -> String {
     let size_col = if with_size { "\t{{.Size}}" } else { "" };
+    // 实时占用段：与 --size 同一档，只在「完整采集」（Docker 面板 / 左侧容器页打开）时附带。
+    // `docker stats --no-stream` 至少要两次采样才能算出 CPU 百分比，本身也是一处明显耗时
+    // 的步骤；两段合用同一条 SSH 通道（一次 exec），不额外增加通道开关次数 ——
+    // dropbear ≤2024.85 会在通道开/关交替时断言 abort，通道数是这条链路上的硬约束。
+    let stats_block = if with_size {
+        format!(
+            "\n{docker} stats --no-stream --no-trunc --format \"CONTAINER_STATS\\t{{{{.ID}}}}\\t{{{{.CPUPerc}}}}\\t{{{{.MemUsage}}}}\\t{{{{.MemPerc}}}}\\t{{{{.NetIO}}}}\\t{{{{.BlockIO}}}}\\t{{{{.PIDs}}}}\" 2>/dev/null\n",
+            docker = docker
+        )
+    } else {
+        String::new()
+    };
     format!(
         r#"sh -c '
 info_error=$({docker} info 2>&1 >/dev/null)
@@ -30,12 +42,14 @@ printf "DOCKER_VERSION\t%s\n" "$version"
 
 {docker} ps -a --no-trunc --format "CONTAINER\t{{{{.ID}}}}\t{{{{.Names}}}}\t{{{{.Image}}}}\t{{{{.Status}}}}\t{{{{.State}}}}\t{{{{.Ports}}}}\t{{{{.CreatedAt}}}}\t{{{{.Size}}}}" 2>/dev/null
 
+{stats}
 if {docker} compose version >/dev/null 2>&1; then
   printf "COMPOSE_AVAILABLE\t1\n"
 else
   printf "COMPOSE_AVAILABLE\t0\n"
 fi
-'"#
+'"#,
+        stats = stats_block,
     )
 }
 
@@ -121,6 +135,31 @@ pub fn docker_container_details_script(docker: &str, container_id: &str) -> Stri
         inspect_end = DOCKER_CONTAINER_DETAILS_INSPECT_END,
         stats_begin = DOCKER_CONTAINER_DETAILS_STATS_BEGIN,
         stats_end = DOCKER_CONTAINER_DETAILS_STATS_END,
+    )
+}
+
+/// 容器日志流式跟随（`docker logs -f`，由 remote_exec 的常驻通道承载）。
+///
+/// 与一次性取日志（`--tail N`）不同，这条命令不会自己结束：
+/// - 不做 `--tail all`：先补最近 tail 行再跟着长，首屏才有内容可看；
+///   弱机上几十 MB 历史会把首帧拖成长时间白屏。
+/// - 用 `exec` 让 docker 顶替掉 shell：停跟时客户端关通道，信号能直达 docker，
+///   不留一个孤儿 shell 继续拉日志。
+/// - `2>&1`：docker 把「容器已退出」这类信息写在 stderr，跟随时一并显示才连贯。
+pub fn docker_logs_follow_script(
+    docker: &str,
+    container_id: &str,
+    tail: usize,
+    timestamps: bool,
+) -> String {
+    let stamps = if timestamps { " --timestamps" } else { "" };
+    format!(
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
+         exec {docker} logs --tail {tail}{stamps} -f {container_id} 2>&1",
+        docker = docker,
+        tail = tail,
+        stamps = stamps,
+        container_id = sh_quote_local(container_id),
     )
 }
 

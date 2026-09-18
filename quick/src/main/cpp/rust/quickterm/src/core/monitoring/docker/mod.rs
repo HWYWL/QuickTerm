@@ -14,7 +14,8 @@ pub use parse::{
 };
 pub use scripts::{
     docker_compose_projects_script, docker_compose_services_script, docker_container_details_script,
-    docker_images_script, docker_networks_script, docker_overview_script, docker_volumes_script,
+    docker_images_script, docker_logs_follow_script, docker_networks_script,
+    docker_overview_script, docker_volumes_script,
 };
 pub use types::{
     DockerComposeProject, DockerComposeService, DockerContainerDetails, DockerContainerStats,
@@ -46,6 +47,50 @@ mod tests {
         assert!(overview.volumes.is_empty());
         assert!(overview.networks.is_empty());
         assert!(overview.compose_projects.is_empty());
+    }
+
+    #[test]
+    fn attaches_container_stats_by_id() {
+        let raw = concat!(
+            "DOCKER_AVAILABLE\t1\n",
+            "CONTAINER\tabc123\tweb\tnginx:latest\tUp 2 minutes\trunning\t\t2026-01-01 00:00:00 +0000 UTC\t0B\n",
+            "CONTAINER\tdef456\tjob\tbusybox\tExited (0)\texited\t\t2026-01-01 00:00:00 +0000 UTC\t0B\n",
+            "CONTAINER_STATS\tabc123\t1.25%\t10MiB / 1GiB\t0.98%\t1kB / 2kB\t0B / 0B\t3\n",
+            "COMPOSE_AVAILABLE\t0\n",
+        );
+
+        let overview = parse_docker_overview_output(raw);
+
+        // 运行中的容器按 ID 拿到占用；已退出的容器在 stats 段里没有行，保持 None
+        let running = overview
+            .containers
+            .iter()
+            .find(|c| c.id == "abc123")
+            .expect("running container");
+        let exited = overview
+            .containers
+            .iter()
+            .find(|c| c.id == "def456")
+            .expect("exited container");
+        let stats = running.stats.as_ref().expect("stats attached");
+        assert_eq!(stats.cpu_percent, 1.25);
+        assert_eq!(stats.memory_usage, "10MiB / 1GiB");
+        assert_eq!(stats.memory_percent, 0.98);
+        assert_eq!(stats.pids, "3");
+        assert!(exited.stats.is_none());
+    }
+
+    #[test]
+    fn overview_script_appends_stats_only_for_full_collection() {
+        let light = docker_overview_script("docker", false);
+        let full = docker_overview_script("docker", true);
+
+        // 轻量采集（监控栏轮询）不带实时占用，省掉两次采样的开销
+        assert!(!light.contains("CONTAINER_STATS"));
+        assert!(full.contains("CONTAINER_STATS"));
+        // 完整采集把 stats 并进同一条 sh -c：不额外开通道
+        assert_eq!(full.matches("sh -c").count(), 1);
+        assert_eq!(full.matches("docker stats --no-stream").count(), 1);
     }
 
     #[test]

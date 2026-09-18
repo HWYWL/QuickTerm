@@ -109,6 +109,10 @@ extern "C" {
     int32_t quick_docker_inspect_query(const char* session_id, const char* container_id);
     int32_t quick_docker_compose_services_query(const char* session_id, const char* project,
                                                 const char* config_files);
+    // 容器日志流式跟随（长连接；分片经 quick-docker-logs、结束时经 quick-docker-logs-end 返回）
+    int32_t quick_docker_logs_follow_start(const char* session_id, const char* container_id,
+                                            int32_t tail, int32_t timestamps);
+    int32_t quick_docker_logs_follow_stop(const char* session_id);
 }
 
 // ── 事件上行：TSFN ─────────────────────────────────────────────────────────
@@ -788,6 +792,36 @@ static napi_value QuickDockerComposeServicesQuery(napi_env env, napi_callback_in
         env, quick_docker_compose_services_query(sid.c_str(), project.c_str(), files.c_str()));
 }
 
+// ArkTS: quickDockerLogsFollowStart(sessionId, containerId, tail, timestamps): number
+// —— 开始流式跟随容器日志（docker logs -f）。增量输出经 quick-docker-logs 事件分片上行，
+// 流结束时补一条 quick-docker-logs-end。这是长连接接口，start 之后必须成对调用
+// quickDockerLogsFollowStop，否则通道会一直挂在服务端。
+// tail 为首次回补的行数（<=0 时按 200 兜底）；timestamps 对应 docker logs -t。
+static napi_value QuickDockerLogsFollowStart(napi_env env, napi_callback_info info) {
+    size_t argc = 4;
+    napi_value args[4] = {nullptr, nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    std::string cid = QuickGetStr(env, args[1]);
+    int32_t tail = 200;
+    if (argc >= 3 && args[2] != nullptr) {
+        napi_get_value_int32(env, args[2], &tail);
+    }
+    bool timestamps = false;
+    if (argc >= 4 && args[3] != nullptr) {
+        napi_get_value_bool(env, args[3], &timestamps);
+    }
+    return QuickMakeInt(
+        env,
+        quick_docker_logs_follow_start(sid.c_str(), cid.c_str(), tail, timestamps ? 1 : 0));
+}
+
+// ArkTS: quickDockerLogsFollowStop(sessionId): number —— 停止流式跟随容器日志
+// 返回 0 表示确实停掉了一条在跑的流，-1 表示本来就没在跟（调用方可据此忽略）。
+static napi_value QuickDockerLogsFollowStop(napi_env env, napi_callback_info info) {
+    return QuickSessionQueryOneArg(env, info, quick_docker_logs_follow_stop);
+}
+
 // ArkTS: mfaResponse(sessionId, response): number —— 应答 keyboard-interactive 的 MFA 提示
 static napi_value MfaResponse(napi_env env, napi_callback_info info) {
     size_t argc = 2;
@@ -1033,7 +1067,9 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickAccelQuery", nullptr, QuickAccelQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickDockerResourcesQuery", nullptr, QuickDockerResourcesQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickDockerInspectQuery", nullptr, QuickDockerInspectQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
-    { "quickDockerComposeServicesQuery", nullptr, QuickDockerComposeServicesQuery, nullptr, nullptr, nullptr, napi_default, nullptr }
+    { "quickDockerComposeServicesQuery", nullptr, QuickDockerComposeServicesQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickDockerLogsFollowStart", nullptr, QuickDockerLogsFollowStart, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickDockerLogsFollowStop", nullptr, QuickDockerLogsFollowStop, nullptr, nullptr, nullptr, napi_default, nullptr }
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
 

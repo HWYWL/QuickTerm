@@ -22,7 +22,8 @@ use crate::core::causality::{causality_script, parse_causality_output};
 use crate::core::monitoring::ascend_npu::{ASCEND_NPU_OVERVIEW_SCRIPT, parse_npu_overview_output};
 use crate::core::monitoring::docker::{
     docker_compose_projects_script, docker_compose_services_script, docker_container_details_script,
-    docker_images_script, docker_networks_script, docker_overview_script, docker_volumes_script,
+    docker_images_script, docker_logs_follow_script, docker_networks_script,
+    docker_overview_script, docker_volumes_script,
     parse_compose_projects, parse_compose_services_output, parse_docker_container_details_output,
     parse_docker_images_output, parse_docker_networks_output, parse_docker_overview_output,
     parse_docker_volumes_output, split_compose_services_output,
@@ -30,7 +31,9 @@ use crate::core::monitoring::docker::{
 use crate::core::monitoring::gpu::{GPU_OVERVIEW_SCRIPT, parse_gpu_overview_output};
 use crate::core::monitoring::stats::{RemoteStatsSampler, build_stats_script, parse_stats_output};
 use crate::core::rdp::{RdpConnectConfig, RdpInputEvent, RdpSessionManager};
-use crate::core::remote_exec::exec_ssh_session_command;
+use crate::core::remote_exec::{
+    RemoteStreamEnd, exec_ssh_session_command, stop_remote_stream, stream_ssh_session_command,
+};
 use crate::core::sftp::{
     RemoteBinaryFile, cancel_transfer, create_remote_dir, delete_remote_file,
     download_remote_directory, download_remote_file, get_home_dir, list_remote_dir, pause_transfer,
@@ -1822,6 +1825,95 @@ pub extern "C" fn quick_docker_inspect_query(
         emit_str("quick-docker-inspect", &payload.to_string());
     });
     0
+}
+
+/// 容器日志跟随的流 key：按会话粒度即可 —— 一个会话同时只可能开一个日志弹窗，
+/// 用会话 id 当 key，省得前端再维护一个流 id。
+fn docker_logs_stream_key(session_id: &str) -> String {
+    format!("docker-logs:{session_id}")
+}
+
+/// 开始跟随容器日志：`docker logs -f` 走常驻通道，输出分片经 `quick-docker-logs` 事件上行，
+/// 结束（远端自己断开或用户停止）时补一条 `quick-docker-logs-end`。
+///
+/// 与其它采集接口不同，本函数返回后通道仍然开着，因此必须成对调用
+/// `quick_docker_logs_follow_stop`；同会话重复 start 会自动把上一条流停掉，
+/// 不会留下没人管的幽灵通道。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_docker_logs_follow_start(
+    session_id: *const c_char,
+    container_id: *const c_char,
+    tail: i32,
+    timestamps: i32,
+) -> i32 {
+    let session_id = cstr(session_id);
+    let container_id = cstr(container_id);
+    if session_id.is_empty() || container_id.is_empty() {
+        return -1;
+    }
+    // tail 兜底：0 或负数会让 `--tail` 变成非法参数，命令直接失败
+    let tail = if tail > 0 { tail as usize } else { 200 };
+    let timestamps = timestamps != 0;
+    let manager = manager();
+    let key = docker_logs_stream_key(&session_id);
+
+    crate::runtime::spawn(async move {
+        let script = docker_logs_follow_script(DOCKER_BIN, &container_id, tail, timestamps);
+        let chunk_session = session_id.clone();
+        let chunk_container = container_id.clone();
+        let result = stream_ssh_session_command(
+            &manager,
+            &session_id,
+            &key,
+            script.as_bytes(),
+            move |chunk: &str| {
+                let payload = json!({
+                    "session_id": chunk_session,
+                    "container_id": chunk_container,
+                    "chunk": chunk,
+                });
+                emit_str("quick-docker-logs", &payload.to_string());
+            },
+        )
+        .await;
+
+        // 结束事件让前端能区分「远端流自己断了」和「用户点了停止」：
+        // 前者要把「跟随中」熄掉，否则界面会一直停在跟随状态。
+        // `cancelled` 就是给这个判断用的 —— 主动取消与远端结束都是成功返回，
+        // 只看 ok / error 前端没法区分；重开同一条流时旧流的结束事件也必须靠它忽略。
+        let payload = match result {
+            Ok(end) => json!({
+                "session_id": session_id,
+                "container_id": container_id,
+                "ok": true,
+                "cancelled": end == RemoteStreamEnd::Cancelled,
+            }),
+            Err(error) => json!({
+                "session_id": session_id,
+                "container_id": container_id,
+                "ok": false,
+                "cancelled": false,
+                "error": error.to_string(),
+            }),
+        };
+        emit_str("quick-docker-logs-end", &payload.to_string());
+    });
+
+    0
+}
+
+/// 停止容器日志跟随。返回 0 表示确实停掉了一条在跑的流，-1 表示本来就没在跟。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_docker_logs_follow_stop(session_id: *const c_char) -> i32 {
+    let session_id = cstr(session_id);
+    if session_id.is_empty() {
+        return -1;
+    }
+    if stop_remote_stream(&docker_logs_stream_key(&session_id)) {
+        0
+    } else {
+        -1
+    }
 }
 
 // ── RDP（IronRDP 远程桌面）────────────────────────────────────────────────

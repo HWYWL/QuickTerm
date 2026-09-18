@@ -1,9 +1,9 @@
-// 容器日志弹窗：展示 docker logs --tail <N> 的结果，支持时间戳、跟随与关键字过滤。
+// 容器日志弹窗：展示 docker logs 的结果，支持时间戳、跟随（流式）与关键字过滤。
 //
-// 关于「跟随」：这里刻意用**定时重取**（默认 2.5s）而不是 `docker logs -f` 流式追加。
-// 流式方案要持续往 ArkUI 的 Text 里推数据，每推一次都要重排整段文本，长日志下肉眼可见掉帧；
-// 而且 -f 是一次长连接，会和「单条在途」的命令通道互相占位。定时重取把重排频率压到 2.5s 一次，
-// 对持续观察足够用，需要逐帧盯日志时仍建议「进入容器」走 ttyd/终端 —— 那条渲染路径扛得住。
+// 关于「跟随」：走 `docker logs -f` 长连接 —— native 侧按 200ms / 16KB 攒批，经
+// `quick-docker-logs` 事件把增量分片推上来，这里只负责显示。攒批是把「重排整段文本」
+// 的频率与远端写入速度解耦（远端逐行小包写，不攒就等于让远端决定渲染节奏）；
+// 正文的追加与长度封顶都在父组件完成，本弹窗不做任何拼接。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_SUBTLE, T_ACCENT,
   T_DANGER, FONT_XS, RAD_XS, SP_XS, SP_S, SP_M } from '../model/Theme';
 import { DockerContainerRow } from '../model/TermTab';
@@ -21,7 +21,7 @@ export struct DockerLogsDialog {
   @Prop dialogOpacity: number = 30;
   // 是否在每行前带时间戳（等价 docker logs -t）。改动会触发父组件重新取一次日志。
   @Prop timestamps: boolean = false;
-  // 是否跟随（定时重取）。由父组件持有定时器，弹窗只负责显示与切换。
+  // 是否跟随（docker logs -f 流式追加）。流的启停由父组件负责，弹窗只负责显示与切换。
   @Prop following: boolean = false;
   onRefresh: () => void = (): void => {};
   onClose: () => void = (): void => {};
@@ -52,7 +52,12 @@ export struct DockerLogsDialog {
     }
     const q = this.filter.trim().toLowerCase();
     if (q === '') {
-      return this.text;
+      if (this.text.length > 0) {
+        return this.text;
+      }
+      // 空正文分两种：跟随中只是还没等到输出，不是「没有日志」—— 提示要说清，
+      // 否则用户会以为容器没日志而错过后面的输出。
+      return this.following ? '（已连接，等待新日志…）' : '（该容器暂无日志输出）';
     }
     const hit: string[] = [];
     for (const line of this.text.split('\n')) {

@@ -15,7 +15,7 @@ import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_SUBTLE, T_BG_ELEVATED, T_BG_ROOT
 import { TermTab, DockerContainerRow, DockerImageRow, DockerVolumeRow,
   DockerNetworkRow, DockerComposeProjectRow, DockerComposeServiceRow,
   DockerComposeServiceContainerRow } from '../model/TermTab';
-import { DockerTab, containerColor, healthOf, healthText } from './DockerDialog';
+import { DockerTab, containerColor, healthOf, healthText, statsText, containerKey } from './DockerDialog';
 
 const COL_FG: string = T_TEXT_PRIMARY;
 const COL_FG_DIM: string = T_TEXT_MUTED;
@@ -470,6 +470,18 @@ export struct DockerPanel {
             .width('100%')
             .alignItems(VerticalAlign.Center)
             .margin({ top: 2 })
+
+            // 实时占用：只有运行中且本轮采到值的容器才有这一行
+            // （占用段与容器列表由同一条脚本采集，见 docker_overview_script）
+            if (statsText(c) !== '') {
+              Text(statsText(c))
+                .fontSize(FONT_XS)
+                .fontColor(T_ACCENT)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+                .margin({ top: 2 })
+            }
           }
           .width('100%')
           .padding(SP_S)
@@ -490,7 +502,7 @@ export struct DockerPanel {
           .onClick((): void => {
             this.onInspect(c.id);
           })
-        }, (c: DockerContainerRow): string => c.id + '#' + c.state + '#' + c.status)
+        }, (c: DockerContainerRow): string => containerKey(c))
       }
       .width('100%')
     }

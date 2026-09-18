@@ -1,4 +1,3 @@
-use super::parse::parse_percent;
 use super::scripts::{
     DOCKER_CONTAINER_DETAILS_INSPECT_BEGIN, DOCKER_CONTAINER_DETAILS_INSPECT_END,
     DOCKER_CONTAINER_DETAILS_STATS_BEGIN, DOCKER_CONTAINER_DETAILS_STATS_END,
@@ -16,22 +15,12 @@ pub fn parse_docker_container_details_output(output: &str) -> DockerContainerDet
     details
 }
 
+/// 单个容器的占用（容器详情弹窗用）。列序解析统一走 parse::parse_docker_stats_entries ——
+/// 与容器列表的实时占用共用同一份 CONTAINER_STATS 格式，避免两处各写一遍列序。
 pub fn parse_docker_stats_output(output: &str) -> Vec<DockerContainerStats> {
-    output
-        .lines()
-        .filter_map(|line| {
-            let cols: Vec<&str> = line.split('\t').collect();
-            (cols.first() == Some(&"CONTAINER_STATS") && cols.len() >= 8).then(|| {
-                DockerContainerStats {
-                    cpu_percent: parse_percent(cols[2]),
-                    memory_usage: cols[3].to_string(),
-                    memory_percent: parse_percent(cols[4]),
-                    net_io: cols[5].to_string(),
-                    block_io: cols[6].to_string(),
-                    pids: cols[7].to_string(),
-                }
-            })
-        })
+    super::parse::parse_docker_stats_entries(output)
+        .into_iter()
+        .map(|(_, stats)| stats)
         .collect()
 }
 

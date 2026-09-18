@@ -91,11 +91,61 @@ export function containerColor(c: DockerContainerRow): string {
   return healthColor(healthOf(c.status), stateColor(c.state));
 }
 
+// 百分比保留一位小数：docker 回的是 "0.00%" 这类两位小数，直接铺在窄卡片上太吵
+export function percentText(v: number): string {
+  return (Math.round(v * 10) / 10).toFixed(1) + '%';
+}
+
+// 容器实时占用文案（CPU% + 内存）。占用段由容器列表那条脚本一并采集
+// （见 docker_overview_script）：`docker stats` 不会列出已停止的容器，
+// 因此 stats 为 null 时返回空串，调用方据此整行不渲染。
+export function statsText(c: DockerContainerRow): string {
+  if (c.stats === null) {
+    return '';
+  }
+  return 'CPU ' + percentText(c.stats.cpu_percent) + ' · 内存 ' + c.stats.memory_usage;
+}
+
+// 容器行的 ForEach key。占用值必须并进 key：ArkUI 对 key 未变的表项会复用旧组件、
+// 不重新渲染，不把 CPU/内存算进来，数字就会一直停在第一帧。
+export function containerKey(c: DockerContainerRow): string {
+  const s = c.stats;
+  const stats = s === null ? '-' : percentText(s.cpu_percent) + '/' + s.memory_usage;
+  return c.id + '#' + c.state + '#' + c.status + '#' + stats;
+}
+
 // 卡片上的内联动作
 interface DockerCardAction {
   key: string;
   label: string;
   danger: boolean;
+}
+
+// Compose 项目上的内联动作。key 与 Index.onComposeAction 的语义一一对应
+// （up 固定展开成 `up -d`，其余原样作为 compose 子命令）。
+interface DockerComposeAction {
+  key: string;
+  label: string;
+  danger: boolean;
+}
+
+// 按项目状态裁剪动作：给一个已经停掉的项目列「停止」只会让人白点一次。
+function composeActions(status: string): DockerComposeAction[] {
+  // compose ps 的 status 常带计数（running(2) / exited(1)），所以用包含判断而不是相等
+  const running = status.indexOf('running') >= 0;
+  if (running) {
+    return [
+      { key: 'stop', label: '停止', danger: false },
+      { key: 'restart', label: '重启', danger: false },
+      // up -d 对已运行项目是「按当前 compose 文件重建有变化的服务」，故叫更新
+      { key: 'up', label: '更新', danger: false },
+      { key: 'down', label: '删除', danger: true },
+    ];
+  }
+  return [
+    { key: 'up', label: '启动', danger: false },
+    { key: 'down', label: '删除', danger: true },
+  ];
 }
 
 // 按容器状态裁剪可执行的动作：给一个已停止的容器列「暂停」只会让人白点一次。
@@ -172,6 +222,12 @@ export struct DockerDialog {
   // 展开 / 收起某个 Compose 项目（按需拉取该项目的服务与容器）
   onToggleCompose: (p: DockerComposeProjectRow) => void =
     (p: DockerComposeProjectRow): void => {};
+  // Compose 项目生命周期动作（key ∈ up | stop | restart | down）。
+  // 命令拼装、down 的确认、执行与回拉都在 Index —— 弹窗不接触命令串与风险文案。
+  onComposeAction: (p: DockerComposeProjectRow, key: string) => void =
+    (p: DockerComposeProjectRow, key: string): void => {};
+  // 正在执行生命周期动作的项目名（'' = 空闲）：该行按钮换成「执行中…」
+  @Prop composeBusy: string = '';
   // 删除镜像 / 卷 / 网络。kind ∈ image | volume | network，
   // label 用于依赖检查与确认文案（镜像用 repo:tag，卷/网络用名字）。
   onRemoveRes: (kind: string, id: string, label: string) => void =
@@ -212,9 +268,11 @@ export struct DockerDialog {
     return this.tab.dockerComposeProject === p.name;
   }
 
-  // ForEach 的 key：把展开态并进去，展开/收起时该行才会重建（增删展开区）。
+  // ForEach 的 key：把展开态与执行态并进去，状态变化时该行才会重建
+  //（ArkUI 对 key 未变的表项复用旧组件、不重新渲染，见 containerKey 的同类说明）。
   private composeKey(p: DockerComposeProjectRow): string {
-    return p.name + '#' + p.status + '#' + (this.isComposeOpen(p) ? '1' : '0');
+    return p.name + '#' + p.status + '#' + (this.isComposeOpen(p) ? '1' : '0')
+      + '#' + (this.composeBusy === p.name ? '1' : '0');
   }
 
   private runningCount(): number {
@@ -487,6 +545,17 @@ export struct DockerDialog {
             .alignItems(VerticalAlign.Center)
             .margin({ top: 2 })
 
+            // 实时占用：随容器列表轮询刷新（停止状态的容器取不到统计值，整行不出现）
+            if (statsText(c) !== '') {
+              Text(statsText(c))
+                .fontSize(FONT_XS)
+                .fontColor(T_ACCENT)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+                .margin({ top: 2 })
+            }
+
             // 内联动作行：常用操作直接铺在卡片上，不必先点开菜单。
             // 按钮的 onClick 不会冒泡到卡片，所以点操作不会误触「进详情」。
             if (this.busyId === c.id) {
@@ -524,7 +593,7 @@ export struct DockerDialog {
           .onClick((): void => {
             this.onInspect(c.id);
           })
-        }, (c: DockerContainerRow): string => c.id + '#' + c.state + '#' + c.status)
+        }, (c: DockerContainerRow): string => containerKey(c))
       }
       .width('100%')
     }
@@ -676,6 +745,32 @@ export struct DockerDialog {
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
                 .margin({ top: 2 })
+            }
+            // 生命周期动作：行内直接下发，不必先展开再找按钮。
+            // 按钮的 onClick 不冒泡到外层，所以点操作不会误触「展开/收起」。
+            if (this.composeBusy === p.name) {
+              Text('正在执行…')
+                .fontSize(FONT_XS)
+                .fontColor(T_ACCENT)
+                .width('100%')
+                .margin({ top: SP_S })
+            } else {
+              Row({ space: SP_S }) {
+                ForEach(composeActions(p.status), (a: DockerComposeAction) => {
+                  Text(a.label)
+                    .fontSize(FONT_XS)
+                    .fontColor(a.danger ? T_DANGER : COL_FG)
+                    .padding({ left: SP_M, right: SP_M, top: SP_XS, bottom: SP_XS })
+                    .borderRadius(RAD_XS)
+                    .border({ width: 1, color: a.danger ? T_DANGER : COL_BORDER })
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                    .onClick((): void => {
+                      this.onComposeAction(p, a.key);
+                    })
+                }, (a: DockerComposeAction): string => p.name + '#' + a.key)
+              }
+              .width('100%')
+              .margin({ top: SP_S })
             }
             // 展开区：服务 → 该服务下的容器。
             // 数据统一从 TermTab 取而不给 @Builder 传对象 —— 同一时刻只展开一个项目，

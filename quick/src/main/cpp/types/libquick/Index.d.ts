@@ -109,6 +109,9 @@ export const quickCausalityQuery: (sessionId: string, pid: number) => number;
 // quick-docker-inspect → { session_id, container_id, ok, data: DockerContainerDetails }
 // quick-docker-compose → { session_id, ok, data: { project, services: DockerComposeService[] } }
 //                        （展开单个 Compose 项目时按需拉取；project 回带用于丢弃过期结果）
+// quick-docker-logs     → { session_id, container_id, chunk }（流式跟随的增量输出分片）
+// quick-docker-logs-end → { session_id, container_id, ok, cancelled, error? }（流结束）
+//   cancelled=true 表示本端主动停止（用户点停止 / 重开），前端应忽略；false 才是远端自己断了。
 // withSize=false 走轻量采集（不带 --size，供监控栏轮询）；true 取完整数据（Docker 面板）
 export const quickDockerQuery: (sessionId: string, withSize: boolean) => number;
 // GPU / NPU / 容器合并为一条 SSH 通道采集（结果仍分 quick-gpu / quick-npu / quick-docker
@@ -124,6 +127,13 @@ export const quickDockerInspectQuery: (sessionId: string, containerId: string) =
 // configFiles：compose ls 回带的 ConfigFiles（逗号分隔的绝对路径），用于按同一份配置推导服务清单
 export const quickDockerComposeServicesQuery:
   (sessionId: string, project: string, configFiles: string) => number;
+
+// 容器日志流式跟随（docker logs -f，长连接）。start 之后必须成对调用 stop，
+// 否则通道会一直挂在服务端；同一会话重复 start 会先把上一条流停掉。
+// tail：首次回补的行数（<=0 时按 200 兜底）；timestamps：是否带 -t 时间戳。
+export const quickDockerLogsFollowStart:
+  (sessionId: string, containerId: string, tail: number, timestamps: boolean) => number;
+export const quickDockerLogsFollowStop: (sessionId: string) => number;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // RDP（FreeRDP 3.x 原生后端，实现见 extensions/rdp_napi.cpp）

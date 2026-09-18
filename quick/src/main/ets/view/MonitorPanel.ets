@@ -9,6 +9,7 @@ import { TermTab, ProcRow, GpuRow, NpuRow } from '../model/TermTab';
 import { T_BG_ROOT, T_BORDER_SUBTLE,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S, SP_XS, SP_S, SP_M } from '../model/Theme';
+import { percentText } from './DockerDialog';
 
 // 加速卡面板最多同时铺开的卡片数（GPU / NPU 各一张，其余折叠为计数行）
 const ACCEL_CARD_LIMIT: number = 1;
@@ -795,6 +796,24 @@ export struct MonitorPanel {
       .padding({ left: SP_S })
   }
 
+  // 运行中容器的合计 CPU 占用。实时占用段只在「完整采集」时下发（见 docker_overview_script），
+  // 轻量轮询下所有 stats 都是 null，这时返回空串、整项不渲染。
+  private dockerCpuText(): string {
+    const d = this.tab.docker;
+    if (d === null) {
+      return '';
+    }
+    let total = 0;
+    let seen = false;
+    for (const c of d.containers) {
+      if (c.stats !== null) {
+        total += c.stats.cpu_percent;
+        seen = true;
+      }
+    }
+    return seen ? 'CPU ' + percentText(total) : '';
+  }
+
   // 容器摘要行：运行/总数 + docker 版本。容器管理已在左侧功能栏单列成一级入口
   // （见 DockerPanel），这里只留一条直达「完整容器管理」弹窗的快捷方式。
   @Builder
@@ -809,6 +828,12 @@ export struct MonitorPanel {
         .fontSize(FONT_XS)
         .fontColor(this.dockerReady() ? T_TEXT_PRIMARY : T_TEXT_MUTED)
         .margin({ left: SP_XS })
+      if (this.dockerCpuText() !== '') {
+        Text(this.dockerCpuText())
+          .fontSize(FONT_XS)
+          .fontColor(T_ACCENT)
+          .margin({ left: SP_S })
+      }
       Text(this.dockerVersion())
         .fontSize(FONT_XS)
         .fontColor(T_TEXT_MUTED)

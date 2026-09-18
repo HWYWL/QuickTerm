@@ -148,6 +148,12 @@ interface DockerJob {
 const DOCKER_FMT_NAMES: string = "--format '{{.Names}}'";
 const DOCKER_FMT_NET_CONTAINERS: string = "--format '{{range .Containers}}{{.Name}} {{end}}'";
 
+// 日志跟随首次回补的行数（等价 --tail）：与一次性拉取保持一致，切到跟随时不会突然变短
+const DOCKER_LOGS_TAIL: number = 200;
+// 日志正文的字符上限：Text 每帧重排整段，不封顶时跟随时长越长越卡。
+// 256K 字符已远超「翻回去排查」的实际需要，只保留末尾部分。
+const DOCKER_LOGS_MAX_CHARS: number = 262144;
+
 // 把值安全地拼进远端 shell 命令：整体单引号包裹，内部的单引号按 POSIX 规则断开转义。
 // 镜像名/卷名/网络名都可能带特殊字符，直拼等于把远端 shell 交给它们。
 function shQuoteLocal(value: string): string {
@@ -328,6 +334,9 @@ struct Index {
   private dockerJobRunning: boolean = false;
   // 正在执行写操作的 Docker 对象 id（'' = 空闲）：供列表按行显示「执行中」
   @State dockerBusyId: string = '';
+  // 正在执行生命周期动作的 Compose 项目名（'' = 空闲）：与 dockerBusyId 同理，
+  // 但 Compose 动作耗时更长（up -d 可能拉起镜像），需要独立的一份忙态。
+  @State dockerComposeBusy: string = '';
   // AI 命令执行确认弹窗（execConfirm 开启时每条命令先经用户放行）
   @State showAiExecConfirm: boolean = false;
   @State aiExecConfirmCmd: string = '';
@@ -347,13 +356,14 @@ struct Index {
   @State dockerLogsTarget: DockerContainerRow | null = null;
   @State dockerLogsText: string = '';
   @State dockerLogsLoading: boolean = false;
-  // 日志是否带时间戳（等价 docker logs -t）：切换后需要重新取一次
+  // 日志是否带时间戳（等价 docker logs -t）：切换后需要重开流 / 重取一次
   @State dockerLogsTimestamps: boolean = false;
-  // 日志是否跟随（定时重取，非流式，理由见 DockerLogsDialog 顶部注释）
+  // 是否正在跟随（docker logs -f 长连接，输出分片增量追加进 dockerLogsText）
   @State dockerLogsFollow: boolean = false;
-  private dockerLogsTimer: number = -1;
-  // 跟随轮询的静默刷新是否在途：避免 2.5s 间隔小于一次往返时把队列堆起来
-  private dockerLogsRefreshing: boolean = false;
+  // 跟随流所属会话：开弹窗时锁定，之后用户切了标签也只认这一条
+  private dockerLogsSid: string = '';
+  // 本端是否已下发 quickDockerLogsFollowStart（事件归属与「停止」都靠它判断）
+  private dockerLogsStreaming: boolean = false;
   // 隧道（端口转发）添加对话框表单
   @State showTunnelDialog: boolean = false;
   @State tunnelKind: string = 'L';
@@ -740,7 +750,7 @@ struct Index {
   aboutToDisappear(): void {
     // 页面销毁时释放录制计时器，避免定时器句柄泄漏
     this.stopRecTick();
-    // 日志跟随同样是个定时器，销毁后继续跑只会白白消耗一次往返
+    // 日志跟随是一条常驻远端通道，销毁后不关会一直挂在服务端
     this.stopDockerLogsFollow();
     // 连接看门狗同样不能留：销毁后回调里访问组件状态已无意义
     this.clearConnectWatchdog();
@@ -2565,6 +2575,15 @@ struct Index {
         this.onQuickDockerCompose(payload);
         return;
       }
+      // 日志跟随是高频事件，不并入上面的 probe 摘要打印，否则一行日志刷一次 hilog
+      if (event === 'quick-docker-logs') {
+        this.onQuickDockerLogs(payload);
+        return;
+      }
+      if (event === 'quick-docker-logs-end') {
+        this.onQuickDockerLogsEnd(payload);
+        return;
+      }
       // 10. 会话录制状态（payload 含 session_id + recording + file_path）
       if (event === 'quick-rec-state') {
         this.onQuickRecState(payload);
@@ -3753,29 +3772,34 @@ struct Index {
   }
 
   /**
-   * 查看容器日志：拉最近 200 行塞进弹窗。
+   * 查看容器日志：先一次性拉最近 200 行塞进弹窗，立刻有内容可看。
    * `2>&1` 是刻意的 —— 容器可能已退出（docker logs 会往 stderr 写报错），
    * 合并后用户至少能在同一个框里看到原因，而不是面对一个空白面板。
-   * 打开新目标时顺手停掉上一轮的「跟随」：定时器属于上一个容器，留着会一直白拉日志。
+   * 打开新目标时顺手停掉上一轮跟随：那条 `-f` 长连接属于上一个容器，留着只会空跑。
    */
   async openDockerLogs(c: DockerContainerRow): Promise<void> {
     this.stopDockerLogsFollow();
-    this.dockerLogsFollow = false;
     this.dockerLogsTarget = c;
     this.dockerLogsText = '';
     this.dockerLogsLoading = true;
+    // 跟随流跟着会话走：在这里锁定，避免用户切了标签后 `-f` 挂到别的会话上
+    this.dockerLogsSid = this.activeTab.sessionId;
     const r = await this.dockerExec(this.dockerLogsCmd(c));
     this.dockerLogsLoading = false;
     this.applyDockerLogsResult(r);
   }
 
-  /** 日志命令：时间戳开关只影响 -t 这一个标志位 */
+  /** 一次性拉取命令：时间戳开关只影响 -t 这一个标志位 */
   private dockerLogsCmd(c: DockerContainerRow): string {
     const stamps: string = this.dockerLogsTimestamps ? ' --timestamps' : '';
-    return 'docker logs --tail 200' + stamps + ' ' + c.id + ' 2>&1';
+    return 'docker logs --tail ' + String(DOCKER_LOGS_TAIL) + stamps + ' ' + c.id + ' 2>&1';
   }
 
   private applyDockerLogsResult(r: QuickExecResult): void {
+    // 跟随中不做一次性覆盖：流式分片可能已经追加了新行，覆盖回去等于把它们抹掉
+    if (this.dockerLogsStreaming) {
+      return;
+    }
     if (r.ok || r.stdout.trim().length > 0) {
       this.dockerLogsText = r.stdout.trim().length > 0 ? r.stdout : '（该容器暂无日志输出）';
     } else {
@@ -3783,30 +3807,22 @@ struct Index {
     }
   }
 
-  /** 手动刷新（弹窗标题栏）：走 loading 态，给出明确的「我在读」反馈 */
+  /** 手动刷新（弹窗标题栏）：跟随中即「重开一次流」，否则做一次性拉取 */
   async refreshDockerLogs(): Promise<void> {
     const c = this.dockerLogsTarget;
-    if (c === null || this.dockerLogsLoading) {
+    if (c === null) {
+      return;
+    }
+    if (this.dockerLogsStreaming) {
+      this.startDockerLogsFollow();
+      return;
+    }
+    if (this.dockerLogsLoading) {
       return;
     }
     this.dockerLogsLoading = true;
     const r = await this.dockerExec(this.dockerLogsCmd(c));
     this.dockerLogsLoading = false;
-    this.applyDockerLogsResult(r);
-  }
-
-  /**
-   * 静默重取（跟随轮询用）：不动 loading 态。
-   * 每 2.5s 闪一次「正在读取…」会让日志看起来一直在闪，跟随就失去了「持续观察」的意义。
-   */
-  private async refreshDockerLogsQuiet(): Promise<void> {
-    const c = this.dockerLogsTarget;
-    if (c === null || this.dockerLogsRefreshing || this.dockerLogsLoading) {
-      return;
-    }
-    this.dockerLogsRefreshing = true;
-    const r = await this.dockerExec(this.dockerLogsCmd(c));
-    this.dockerLogsRefreshing = false;
     // await 期间用户可能关了弹窗或换了目标：结果只认当前这个目标
     const now = this.dockerLogsTarget;
     if (now !== null && now.id === c.id) {
@@ -3814,33 +3830,136 @@ struct Index {
     }
   }
 
-  /** 切换时间戳显示：需要重新取一次，否则开关看起来没反应 */
+  /** 切换时间戳显示：跟随中重开流，否则重新取一次，否则开关看起来没反应 */
   toggleDockerLogsTimestamps(): void {
     this.dockerLogsTimestamps = !this.dockerLogsTimestamps;
     this.refreshDockerLogs();
   }
 
-  /** 切换跟随：开启时立刻取一次，避免等满一个间隔才有反应 */
+  /** 切换跟随：开启走 `docker logs -f` 长连接（流式追加），关闭就停掉那条流 */
   toggleDockerLogsFollow(): void {
     if (this.dockerLogsFollow) {
       this.stopDockerLogsFollow();
-      this.dockerLogsFollow = false;
       return;
     }
-    this.dockerLogsFollow = true;
-    this.stopDockerLogsFollow();
-    this.dockerLogsTimer = setInterval((): void => {
-      this.refreshDockerLogsQuiet();
-    }, 2500);
-    this.refreshDockerLogsQuiet();
+    this.startDockerLogsFollow();
   }
 
-  /** 关弹窗 / 换目标时都要停掉，否则定时器会一直在后台拉日志 */
-  private stopDockerLogsFollow(): void {
-    if (this.dockerLogsTimer !== -1) {
-      clearInterval(this.dockerLogsTimer);
-      this.dockerLogsTimer = -1;
+  /**
+   * 开启日志跟随：native 侧挂一条常驻通道跑 `docker logs -f`，输出分片经
+   * `quick-docker-logs` 事件上行，这里只负责把分片追加到正文。
+   *
+   * 重开（切换时间戳 / 手动刷新）时先停旧的：native 层同 key 会互相顶掉，
+   * 但不显式停会白等一次收尾，界面也会短暂停在旧流上。
+   */
+  private startDockerLogsFollow(): void {
+    const c = this.dockerLogsTarget;
+    if (c === null) {
+      return;
     }
+    const sid = this.dockerLogsSid;
+    if (sid.length === 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '当前会话未连接，无法跟随日志' });
+      return;
+    }
+    this.stopDockerLogsFollow();
+    const rc = testNapi.quickDockerLogsFollowStart(sid, c.id, DOCKER_LOGS_TAIL, this.dockerLogsTimestamps);
+    if (rc < 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '跟随日志失败' });
+      return;
+    }
+    this.dockerLogsStreaming = true;
+    this.dockerLogsFollow = true;
+    // `-f` 会先把 --tail 行补回来：清空，避免和先前那次一次性结果叠成双份
+    this.dockerLogsText = '';
+    this.dockerLogsLoading = false;
+  }
+
+  /**
+   * 停止跟随 / 关弹窗 / 换目标都走这里。
+   * 主动停会被 native 侧标记为 cancelled，对应的结束事件到达时前端直接忽略。
+   */
+  private stopDockerLogsFollow(): void {
+    if (this.dockerLogsStreaming) {
+      const sid = this.dockerLogsSid;
+      if (sid.length > 0) {
+        try {
+          testNapi.quickDockerLogsFollowStop(sid);
+        } catch (e) {
+          hilog.error(DOMAIN, 'quickcore', 'docker logs follow stop err: %{public}s', JSON.stringify(e));
+        }
+      }
+    }
+    this.dockerLogsStreaming = false;
+    this.dockerLogsFollow = false;
+  }
+
+  /**
+   * 日志流分片：只认「当前正在跟随的那条会话」，其余一律丢弃 ——
+   * 换目标 / 停止之后，旧流的尾包仍可能在路上。
+   */
+  private onQuickDockerLogs(payload: string): void {
+    try {
+      const p = JSON.parse(payload) as Record<string, Object>;
+      const sid = p['session_id'] as string;
+      const chunk = p['chunk'] as string;
+      if (!this.dockerLogsStreaming || sid !== this.dockerLogsSid
+        || chunk === undefined || chunk.length === 0) {
+        return;
+      }
+      // 首片到达即结束「正在读取…」，否则一直挂着看起来像卡死
+      this.dockerLogsLoading = false;
+      this.appendDockerLogs(chunk);
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'docker logs chunk parse err');
+    }
+  }
+
+  /**
+   * 日志流结束：cancelled=true 是本端主动停的（含重开时的旧流），忽略即可；
+   * 否则是远端自己断了（容器退出 / 连接掉线），要把「跟随中」熄掉并说明原因。
+   */
+  private onQuickDockerLogsEnd(payload: string): void {
+    try {
+      const p = JSON.parse(payload) as Record<string, Object>;
+      const sid = p['session_id'] as string;
+      if (sid !== this.dockerLogsSid) {
+        return;
+      }
+      if (p['cancelled'] as boolean) {
+        return;
+      }
+      this.dockerLogsStreaming = false;
+      this.dockerLogsFollow = false;
+      this.dockerLogsLoading = false;
+      if (!(p['ok'] as boolean)) {
+        const err = p['error'] as string;
+        const reason = err === undefined || err.length === 0 ? '未知错误' : err;
+        this.getUIContext().getPromptAction().showToast({
+          message: '日志跟随已中断：' + reason, duration: 3000,
+        });
+      }
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'docker logs end parse err');
+    }
+  }
+
+  /**
+   * 追加一片日志并做体量封顶。
+   *
+   * ArkUI 的 Text 每帧都要重排整段文本，不停追加会让长会话越来越卡；超限时只保留
+   * 末尾一段，并从行首截断 —— 半行日志比少几行更难看，也没法排查。
+   */
+  private appendDockerLogs(chunk: string): void {
+    let next = this.dockerLogsText + chunk;
+    if (next.length > DOCKER_LOGS_MAX_CHARS) {
+      next = next.substring(next.length - DOCKER_LOGS_MAX_CHARS);
+      const nl = next.indexOf('\n');
+      if (nl >= 0) {
+        next = next.substring(nl + 1);
+      }
+    }
+    this.dockerLogsText = next;
   }
 
   // ── Docker 资源写操作（镜像 / 卷 / 网络）──────────────────────────────
@@ -4273,6 +4392,92 @@ struct Index {
     }
     tab.dockerComposeQuerying = true;
     testNapi.quickDockerComposeServicesQuery(tab.sessionId, p.name, p.config_files);
+  }
+
+  // ── Compose 项目生命周期 ───────────────────────────────────────────────────
+
+  /**
+   * Compose 项目生命周期：up -d / stop / restart / down。
+   *
+   * 与容器动作共用 exec 通道与「单在途」队列，命令拼装只在这里做（弹窗不接触命令串）。
+   * 成功后立刻回拉资源列表与容器列表：up/down 会连带增删容器与网络，等下一轮轮询
+   * 会让用户以为没生效。
+   *
+   * `down` 会停止并删除该项目的容器与网络（不带 -v，数据卷保留），属不可逆操作，
+   * 先确认再执行；其余三个动作幂等或可逆，直接下发。
+   */
+  onComposeAction(p: DockerComposeProjectRow, key: string): void {
+    // 一个项目一次只允许一个动作在跑：同一项目的 up/down 并发只会互相打架
+    if (this.dockerComposeBusy !== '') {
+      return;
+    }
+    if (key === 'down') {
+      this.getUIContext().getPromptAction().showDialog({
+        title: '删除 Compose 项目',
+        message: '确定对「' + p.name + '」执行 down？\n\n'
+          + '会停止并删除该项目的容器与网络。未加 -v，数据卷会保留，'
+          + '但容器内未挂卷的数据会一并丢失。',
+        buttons: [
+          { text: '取消', color: T_TEXT_SECONDARY },
+          { text: '删除', color: T_DANGER },
+        ],
+      }).then((res: promptAction.ShowDialogSuccessResponse): void => {
+        if (res.index === 1) {
+          this.runComposeAction(p, 'down', '项目已删除');
+        }
+      }).catch((): void => {
+        // 用户取消：部分版本上 showDialog 以 reject 结束，静默即可
+      });
+      return;
+    }
+    const okText: string = key === 'up' ? '项目已启动'
+      : key === 'stop' ? '项目已停止' : '项目已重启';
+    this.runComposeAction(p, key, okText);
+  }
+
+  /** 拼一条 compose 命令：-p / -f 一律按字面量引用（项目名与路径都来自远端输出） */
+  private composeCmd(p: DockerComposeProjectRow, key: string): string {
+    let files = '';
+    for (const file of p.config_files.split(',')) {
+      const f = file.trim();
+      if (f.length > 0) {
+        files += ' -f ' + shQuoteLocal(f);
+      }
+    }
+    // up 固定带 -d：这个界面没有前台交互终端，不加 -d 会把命令一直挂在那里
+    const action: string = key === 'up' ? 'up -d' : key;
+    return 'docker compose -p ' + shQuoteLocal(p.name) + files + ' ' + action;
+  }
+
+  /**
+   * 执行 Compose 动作：置忙 → 执行 → 提示 → 回拉列表。
+   *
+   * 超时给到 180s，远高于容器动作的 20s：`up -d` 可能要先拉镜像，几十秒很正常。
+   * 超时只是让界面解锁 —— 远端命令仍在跑，而队列的下一条命令存在回执被顶替的
+   * 风险（quick-exec 载荷没有 requestId，见 dockerExec 注释），所以宁可给足时间。
+   */
+  private runComposeAction(p: DockerComposeProjectRow, key: string, okText: string): void {
+    // 锁定发起时的会话：await 期间用户可能已经切了标签
+    const tab = this.activeTab;
+    this.dockerComposeBusy = p.name;
+    this.dockerExec(this.composeCmd(p, key), 180000).then((r: QuickExecResult): void => {
+      this.dockerComposeBusy = '';
+      if (r.ok) {
+        this.getUIContext().getPromptAction().showToast({ message: okText, duration: 1500 });
+        if (tab.sessionId !== '') {
+          // 项目状态连带影响容器与网络：两份都重取
+          if (!tab.dockerResQuerying) {
+            tab.dockerResQuerying = true;
+            testNapi.quickDockerResourcesQuery(tab.sessionId);
+          }
+          testNapi.quickDockerQuery(tab.sessionId, true);
+        }
+      } else {
+        this.getUIContext().getPromptAction().showToast({
+          message: '操作失败：' + this.execFailText(r), duration: 3000,
+        });
+      }
+    });
   }
 
   // ── 连接后的初始目录 ──────────────────────────────────────────────────────
@@ -12422,6 +12627,10 @@ struct Index {
           onToggleCompose: (p: DockerComposeProjectRow): void => {
             this.toggleComposeProject(p);
           },
+          composeBusy: this.dockerComposeBusy,
+          onComposeAction: (p: DockerComposeProjectRow, key: string): void => {
+            this.onComposeAction(p, key);
+          },
           onInspect: (containerId: string): void => {
             if (containerId === '') {
               this.activeTab.dockerInspect = null;
@@ -12460,7 +12669,7 @@ struct Index {
           },
         })
       }
-      // 容器日志：手动刷新 + 可选「跟随」（定时重取，不是流式追加，理由见 DockerLogsDialog 注释）
+      // 容器日志：一次性拉取 + 可选「跟随」（docker logs -f 长连接，增量追加）
       if (this.dockerLogsTarget !== null) {
         DockerLogsDialog({
           container: this.dockerLogsTarget,
@@ -12479,9 +12688,8 @@ struct Index {
             this.toggleDockerLogsFollow();
           },
           onClose: (): void => {
-            // 关窗务必停掉跟随定时器，否则它会在后台一直拉日志
+            // 关窗务必停掉跟随流，否则那条常驻通道会一直挂在服务端
             this.stopDockerLogsFollow();
-            this.dockerLogsFollow = false;
             this.dockerLogsTarget = null;
           },
         })
