@@ -100,13 +100,15 @@ extern "C" {
     int32_t quick_causality_query(const char* session_id, uint32_t pid);
 
     // 加速卡 / 容器采集（结果经 quick-gpu / quick-npu / quick-docker /
-    // quick-docker-res / quick-docker-inspect 事件返回）
+    // quick-docker-res / quick-docker-inspect / quick-docker-compose 事件返回）
     int32_t quick_gpu_query(const char* session_id);
     int32_t quick_npu_query(const char* session_id);
     int32_t quick_docker_query(const char* session_id, int32_t with_size);
     int32_t quick_accel_query(const char* session_id, int32_t with_size, int32_t sections);
     int32_t quick_docker_resources_query(const char* session_id);
     int32_t quick_docker_inspect_query(const char* session_id, const char* container_id);
+    int32_t quick_docker_compose_services_query(const char* session_id, const char* project,
+                                                const char* config_files);
 }
 
 // ── 事件上行：TSFN ─────────────────────────────────────────────────────────
@@ -771,6 +773,21 @@ static napi_value QuickDockerInspectQuery(napi_env env, napi_callback_info info)
     return QuickMakeInt(env, quick_docker_inspect_query(sid.c_str(), cid.c_str()));
 }
 
+// ArkTS: quickDockerComposeServicesQuery(sessionId, project, configFiles): number
+// —— 展开 Compose 项目时按需拉取「服务 → 容器」两层，结果经 quick-docker-compose 事件返回。
+// configFiles 取自 compose ls 回带的 ConfigFiles（逗号分隔的绝对路径），
+// 服务清单必须由同一份配置推导，只传项目名会与配置文件里的服务对不上。
+static napi_value QuickDockerComposeServicesQuery(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    std::string project = QuickGetStr(env, args[1]);
+    std::string files = QuickGetStr(env, args[2]);
+    return QuickMakeInt(
+        env, quick_docker_compose_services_query(sid.c_str(), project.c_str(), files.c_str()));
+}
+
 // ArkTS: mfaResponse(sessionId, response): number —— 应答 keyboard-interactive 的 MFA 提示
 static napi_value MfaResponse(napi_env env, napi_callback_info info) {
     size_t argc = 2;
@@ -1015,7 +1032,8 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickDockerQuery", nullptr, QuickDockerQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickAccelQuery", nullptr, QuickAccelQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickDockerResourcesQuery", nullptr, QuickDockerResourcesQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "quickDockerInspectQuery", nullptr, QuickDockerInspectQuery, nullptr, nullptr, nullptr, napi_default, nullptr }
+        { "quickDockerInspectQuery", nullptr, QuickDockerInspectQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
+    { "quickDockerComposeServicesQuery", nullptr, QuickDockerComposeServicesQuery, nullptr, nullptr, nullptr, napi_default, nullptr }
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
 

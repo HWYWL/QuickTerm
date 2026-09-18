@@ -10,11 +10,12 @@
 //     这一页只负责「一眼看全 + 快速跳转」。
 // 数据仍来自 quick-docker / quick-docker-res 采集事件，统一挂在 TermTab 上由 @ObjectLink 观察。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_SUBTLE, T_BG_ELEVATED, T_BG_ROOT,
-  T_ACCENT, T_SUCCESS, T_WARNING, FONT_XS, FONT_S, RAD_XS, RAD_S,
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
   SP_XS, SP_S, SP_M, SP_L, SP_XXL } from '../model/Theme';
 import { TermTab, DockerContainerRow, DockerImageRow, DockerVolumeRow,
-  DockerNetworkRow, DockerComposeProjectRow } from '../model/TermTab';
-import { DockerTab } from './DockerDialog';
+  DockerNetworkRow, DockerComposeProjectRow, DockerComposeServiceRow,
+  DockerComposeServiceContainerRow } from '../model/TermTab';
+import { DockerTab, containerColor, healthOf, healthText } from './DockerDialog';
 
 const COL_FG: string = T_TEXT_PRIMARY;
 const COL_FG_DIM: string = T_TEXT_MUTED;
@@ -69,6 +70,9 @@ export struct DockerPanel {
   onInspect: (containerId: string) => void = (id: string): void => {};
   // 打开容器动作面板（启动/停止/重启/暂停/删除/日志/进入 shell）
   onContainerAction: (c: DockerContainerRow) => void = (c: DockerContainerRow): void => {};
+  // 展开 / 收起某个 Compose 项目（按需拉取该项目的服务与容器）
+  onToggleCompose: (p: DockerComposeProjectRow) => void =
+    (p: DockerComposeProjectRow): void => {};
   // 正在执行写操作的容器 id（'' = 空闲）：该行置灰并显示「执行中」
   @Prop busyId: string = '';
   // 删除镜像 / 卷 / 网络（kind: 'image' | 'volume' | 'network'），确认与执行都在 Index
@@ -104,6 +108,21 @@ export struct DockerPanel {
 
   private composeProjects(): DockerComposeProjectRow[] {
     return this.tab.dockerRes === null ? [] : this.tab.dockerRes.compose_projects;
+  }
+
+  // 已展开项目的服务列表（未展开 / 拉取中时为空数组，避免 null 参与渲染）
+  private composeServices(): DockerComposeServiceRow[] {
+    return this.tab.dockerComposeServices === null ? [] : this.tab.dockerComposeServices;
+  }
+
+  // 该项目是否处于展开态。同一时刻只展开一个，故直接比名字即可。
+  private isComposeOpen(p: DockerComposeProjectRow): boolean {
+    return this.tab.dockerComposeProject === p.name;
+  }
+
+  // ForEach 的 key：把展开态并进去，展开/收起时该行才会重建（增删展开区）。
+  private composeKey(p: DockerComposeProjectRow): string {
+    return p.name + '#' + p.status + '#' + (this.isComposeOpen(p) ? '1' : '0');
   }
 
   private runningCount(): number {
@@ -396,7 +415,7 @@ export struct DockerPanel {
           Column() {
             Row({ space: SP_S }) {
               Circle({ width: 8, height: 8 })
-                .fill(stateColor(c.state))
+                .fill(containerColor(c))
               Text(c.name)
                 .fontSize(FONT_XS)
                 .fontColor(this.busyId === c.id ? COL_FG_DIM : COL_FG)
@@ -430,13 +449,27 @@ export struct DockerPanel {
               .width('100%')
               .margin({ top: 2 })
             // 状态与端口：端口可能为空（host 网络或未映射）
-            Text(c.ports === '' ? c.status : c.status + ' · ' + c.ports)
-              .fontSize(FONT_XS)
-              .fontColor(COL_FG_DIM)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
-              .margin({ top: 2 })
+            Row({ space: SP_S }) {
+              Text(c.ports === '' ? c.status : c.status + ' · ' + c.ports)
+                .fontSize(FONT_XS)
+                .fontColor(COL_FG_DIM)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              // 不健康单独染红：混在灰色状态串里等于没提示
+              if (healthOf(c.status) === 'unhealthy') {
+                Text(healthText('unhealthy'))
+                  .fontSize(FONT_XS)
+                  .fontColor(T_DANGER)
+              } else if (healthOf(c.status) === 'starting') {
+                Text(healthText('starting'))
+                  .fontSize(FONT_XS)
+                  .fontColor(T_WARNING)
+              }
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            .margin({ top: 2 })
           }
           .width('100%')
           .padding(SP_S)
@@ -592,12 +625,21 @@ export struct DockerPanel {
       Column() {
         ForEach(this.composeProjects(), (p: DockerComposeProjectRow) => {
           Column() {
-            Text(p.name)
-              .fontSize(FONT_XS)
-              .fontColor(COL_FG)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
+            Row({ space: SP_S }) {
+              // 展开态箭头：收起时 ▸，展开时旋转成 ▾
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(11)
+                .fontColor([COL_FG_DIM])
+                .rotate({ angle: this.isComposeOpen(p) ? 90 : 0 })
+              Text(p.name)
+                .fontSize(FONT_XS)
+                .fontColor(COL_FG)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
             Text(p.status === '' ? p.config_files : p.status)
               .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
@@ -605,15 +647,93 @@ export struct DockerPanel {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
               .margin({ top: 2 })
+            // 展开区：服务 → 该服务下的容器。
+            // 数据统一从 TermTab 取而不给 @Builder 传对象 —— 同一时刻只展开一个项目，
+            // 没必要引入 ArkUI 里「@Builder 传引用对象不随状态刷新」的坑。
+            if (this.isComposeOpen(p)) {
+              this.ComposeServicesBlock()
+            }
           }
           .width('100%')
           .padding(SP_S)
           .borderRadius(RAD_XS)
           .backgroundColor(Color.Transparent)
-          .border({ width: 1, color: COL_BORDER })
+          .border({ width: 1, color: this.isComposeOpen(p) ? T_ACCENT : COL_BORDER })
           .alignItems(HorizontalAlign.Start)
           .margin({ bottom: SP_S })
-        }, (p: DockerComposeProjectRow): string => p.name + '#' + p.status)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+          .onClick((): void => {
+            this.onToggleCompose(p);
+          })
+        }, (p: DockerComposeProjectRow): string => this.composeKey(p))
+      }
+      .width('100%')
+    }
+  }
+
+  // 展开项目的服务清单。两个层次共用一份数据：服务来自 compose config --services
+  // （含尚未创建容器的服务），容器来自 compose ps -a。
+  @Builder
+  ComposeServicesBlock() {
+    Divider().color(COL_BORDER).margin({ top: SP_S, bottom: SP_S })
+    if (this.tab.dockerComposeQuerying) {
+      Text('读取服务中...')
+        .fontSize(FONT_XS)
+        .fontColor(COL_FG_DIM)
+        .width('100%')
+    } else if (this.composeServices().length === 0) {
+      Text('该项目没有服务')
+        .fontSize(FONT_XS)
+        .fontColor(COL_FG_DIM)
+        .width('100%')
+    } else {
+      Column() {
+        ForEach(this.composeServices(), (s: DockerComposeServiceRow) => {
+          Column() {
+            Row({ space: SP_S }) {
+              Circle({ width: 6, height: 6 })
+                .fill(s.status === 'running' ? T_SUCCESS : T_TEXT_MUTED)
+              Text(s.name)
+                .fontSize(FONT_XS)
+                .fontColor(COL_FG)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              // 状态为空 = 配置里声明了但从未创建过容器，这本身就是有用信息
+              Text(s.status === '' ? '未创建' : s.status)
+                .fontSize(FONT_XS)
+                .fontColor(s.status === 'running' ? T_SUCCESS : COL_FG_DIM)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            ForEach(s.containers, (c: DockerComposeServiceContainerRow) => {
+              Row({ space: SP_S }) {
+                Text(shortId(c.id))
+                  .fontSize(FONT_XS)
+                  .fontColor(COL_FG_DIM)
+                Text(c.name)
+                  .fontSize(FONT_XS)
+                  .fontColor(COL_FG)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Text(c.state)
+                  .fontSize(FONT_XS)
+                  .fontColor(stateColor(c.state))
+              }
+              .width('100%')
+              .padding({ left: SP_S, top: SP_XS, bottom: SP_XS })
+              .border({ width: { left: 2 }, color: COL_BORDER })
+              .alignItems(VerticalAlign.Center)
+              .margin({ top: SP_XS })
+            }, (c: DockerComposeServiceContainerRow): string => c.id + '#' + c.state)
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .margin({ bottom: SP_S })
+        }, (s: DockerComposeServiceRow): string =>
+          s.name + '#' + s.status + '#' + s.containers.length.toString())
       }
       .width('100%')
     }

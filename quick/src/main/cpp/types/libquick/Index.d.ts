@@ -107,6 +107,8 @@ export const quickCausalityQuery: (sessionId: string, pid: number) => number;
 // quick-docker         → { session_id, ok, data: DockerOverview }（容器列表）
 // quick-docker-res     → { session_id, ok, data: DockerResources }（镜像/卷/网络/Compose）
 // quick-docker-inspect → { session_id, container_id, ok, data: DockerContainerDetails }
+// quick-docker-compose → { session_id, ok, data: { project, services: DockerComposeService[] } }
+//                        （展开单个 Compose 项目时按需拉取；project 回带用于丢弃过期结果）
 // withSize=false 走轻量采集（不带 --size，供监控栏轮询）；true 取完整数据（Docker 面板）
 export const quickDockerQuery: (sessionId: string, withSize: boolean) => number;
 // GPU / NPU / 容器合并为一条 SSH 通道采集（结果仍分 quick-gpu / quick-npu / quick-docker
@@ -119,6 +121,9 @@ export const quickDockerQuery: (sessionId: string, withSize: boolean) => number;
 export const quickAccelQuery: (sessionId: string, withSize: boolean, sections: number) => number;
 export const quickDockerResourcesQuery: (sessionId: string) => number;
 export const quickDockerInspectQuery: (sessionId: string, containerId: string) => number;
+// configFiles：compose ls 回带的 ConfigFiles（逗号分隔的绝对路径），用于按同一份配置推导服务清单
+export const quickDockerComposeServicesQuery:
+  (sessionId: string, project: string, configFiles: string) => number;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // RDP（FreeRDP 3.x 原生后端，实现见 extensions/rdp_napi.cpp）

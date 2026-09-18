@@ -66,6 +66,42 @@ fi
     )
 }
 
+/// 分段标记：`config --services` 与 `ps` 两段各用一行标记包夹（见 split_compose_services_output）。
+pub const DOCKER_COMPOSE_SERVICES_SEP: &str = "COMPOSE_SERVICES_SEP";
+
+/// 单个 Compose 项目下的服务清单与各服务的容器。
+///
+/// 需要两条命令才能拼出完整视图，缺一不可：
+///   · `config --services` 列出**声明**的服务 —— 还没起过容器的服务在 ps 里根本不出现；
+///   · `ps -a` 给出每个服务实际有哪些容器，`-a` 不能省：不带它只看得到运行中的，
+///     已退出的容器会凭空消失，而「容器挂了」正是用户展开项目时最想看到的。
+///
+/// 这里刻意 **不用 `sh -c '...'`** 包裹：project / files 来自远端输出，需要按字面量
+/// 单引号引用（见 sh_quote_local），而 `sh -c '...'` 的外层单引号会与之冲突 ——
+/// 与 docker_container_details_script 是同一处理方式。
+pub fn docker_compose_services_script(docker: &str, project: &str, files: &str) -> String {
+    // compose ls 回带的 ConfigFiles 是逗号分隔的绝对路径；多文件项目要把每个 -f 都带上，
+    // 否则 `config --services` 读到的是残缺配置（override 里新增的服务会漏掉）。
+    let file_args: String = files
+        .split(',')
+        .map(str::trim)
+        .filter(|file| !file.is_empty())
+        .map(|file| format!("-f {}", sh_quote_local(file)))
+        .collect::<Vec<String>>()
+        .join(" ");
+    format!(
+        "printf '{sep}\\n'; \
+         {docker} compose -p {project} {files} config --services 2>/dev/null || true; \
+         printf '{sep}\\n'; \
+         {docker} compose -p {project} {files} ps -a --format json 2>/dev/null || true; \
+         printf '\\n{sep}\\n'",
+        sep = DOCKER_COMPOSE_SERVICES_SEP,
+        docker = docker,
+        project = sh_quote_local(project),
+        files = file_args,
+    )
+}
+
 pub const DOCKER_CONTAINER_DETAILS_INSPECT_BEGIN: &str = "INSPECT_JSON_BEGIN";
 pub const DOCKER_CONTAINER_DETAILS_INSPECT_END: &str = "INSPECT_JSON_END";
 pub const DOCKER_CONTAINER_DETAILS_STATS_BEGIN: &str = "CONTAINER_STATS_BEGIN";

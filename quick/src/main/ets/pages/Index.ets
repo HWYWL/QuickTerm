@@ -23,7 +23,8 @@ import { CloudSyncEngine, SyncPayload } from '../model/cloud/CloudSyncEngine';
 import { CloudCrypto } from '../model/cloud/CloudCrypto';
 import { TermTab, RdpState, SysNetRow, SysFsRow, ProcRow, TunnelInfo,
   GpuOverview, NpuOverview, DockerOverview, DockerResources, DockerContainerDetails,
-  DockerContainerRow, CausalityReport } from '../model/TermTab';
+  DockerContainerRow, DockerComposeProjectRow, DockerComposeServiceRow,
+  CausalityReport } from '../model/TermTab';
 import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCounter, idxToColor,
   setTermThemeByKey, termFgColor, HighlightRule, HlSpan,
   defaultHighlightRules, computeHighlights,
@@ -133,6 +134,25 @@ import { SftpFilePanel } from '../view/SftpFilePanel';
 
 // 快捷键弹窗行/分组
 // ShortcutRowData / ShortcutGroup / UIPrefItem 已移至 model/Types.ets（设置弹窗组件共用）
+
+// Docker 命令队列里的一件工作。quick-exec 的回执不带 requestId，只能靠「单条在途」保证归属，
+// 所以所有 Docker 命令都排进同一个队列串行执行；队列的存在是为了让「日志跟随轮询」
+// 这类后台任务与用户点击的操作能安全共存，而不会互相抢走对方在等的回执。
+interface DockerJob {
+  cmd: string;
+  timeoutMs: number;
+  resolve: (r: QuickExecResult) => void;
+}
+
+// docker --format 模板：值里有空格/花括号，统一用单引号包住再拼进命令
+const DOCKER_FMT_NAMES: string = "--format '{{.Names}}'";
+const DOCKER_FMT_NET_CONTAINERS: string = "--format '{{range .Containers}}{{.Name}} {{end}}'";
+
+// 把值安全地拼进远端 shell 命令：整体单引号包裹，内部的单引号按 POSIX 规则断开转义。
+// 镜像名/卷名/网络名都可能带特殊字符，直拼等于把远端 shell 交给它们。
+function shQuoteLocal(value: string): string {
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
 
 @Entry
 @Component
@@ -303,6 +323,9 @@ struct Index {
   // quick-exec 负载里没有 requestId，只能靠「同时只有一条命令在途」保证归属正确，
   // 所以这里与 aiExecWaiter 用同一套约定，互斥条件见 onQuickExec 的认领顺序。
   private dockerExecWaiter: ((r: QuickExecResult) => void) | null = null;
+  // Docker 命令队列（见 DockerJob）：串行泵出，保证同一时刻只有一条在途
+  private dockerQueue: DockerJob[] = [];
+  private dockerJobRunning: boolean = false;
   // 正在执行写操作的 Docker 对象 id（'' = 空闲）：供列表按行显示「执行中」
   @State dockerBusyId: string = '';
   // AI 命令执行确认弹窗（execConfirm 开启时每条命令先经用户放行）
@@ -324,6 +347,13 @@ struct Index {
   @State dockerLogsTarget: DockerContainerRow | null = null;
   @State dockerLogsText: string = '';
   @State dockerLogsLoading: boolean = false;
+  // 日志是否带时间戳（等价 docker logs -t）：切换后需要重新取一次
+  @State dockerLogsTimestamps: boolean = false;
+  // 日志是否跟随（定时重取，非流式，理由见 DockerLogsDialog 顶部注释）
+  @State dockerLogsFollow: boolean = false;
+  private dockerLogsTimer: number = -1;
+  // 跟随轮询的静默刷新是否在途：避免 2.5s 间隔小于一次往返时把队列堆起来
+  private dockerLogsRefreshing: boolean = false;
   // 隧道（端口转发）添加对话框表单
   @State showTunnelDialog: boolean = false;
   @State tunnelKind: string = 'L';
@@ -710,6 +740,8 @@ struct Index {
   aboutToDisappear(): void {
     // 页面销毁时释放录制计时器，避免定时器句柄泄漏
     this.stopRecTick();
+    // 日志跟随同样是个定时器，销毁后继续跑只会白白消耗一次往返
+    this.stopDockerLogsFollow();
     // 连接看门狗同样不能留：销毁后回调里访问组件状态已无意义
     this.clearConnectWatchdog();
     if (this.diagDumpTimer !== -1) {
@@ -2529,6 +2561,10 @@ struct Index {
         this.onQuickDockerInspect(payload);
         return;
       }
+      if (event === 'quick-docker-compose') {
+        this.onQuickDockerCompose(payload);
+        return;
+      }
       // 10. 会话录制状态（payload 含 session_id + recording + file_path）
       if (event === 'quick-rec-state') {
         this.onQuickRecState(payload);
@@ -3568,36 +3604,58 @@ struct Index {
   /**
    * 在当前会话上执行一条 Docker 命令并等待 quick-exec 回执。
    *
-   * 单在途：同一时刻只允许一条 Docker 写命令在途。串行是刻意的 —— quick-exec
+   * 单在途：同一时刻只允许一条 Docker 命令在途。串行是刻意的 —— quick-exec
    * 负载里没有 requestId，只能靠「同时只有一条在途」保证回执归属正确；顺带也让
    * 「执行中」的 UI 状态简单可靠（一个 dockerBusyId 就够）。
+   *
+   * 入队而不是直接下发：日志「跟随」会定期自动重取，如果它和用户点下的删除并发，
+   * 两条命令同时在途就会让回执串台（先回来的那条会被错误地交给后一条的等待者）。
+   * 排队后所有调用方共享同一份串行保证，互不干扰。
    */
   private dockerExec(cmd: string, timeoutMs: number = 20000): Promise<QuickExecResult> {
     return new Promise<QuickExecResult>((resolve: (r: QuickExecResult) => void): void => {
-      const tab = this.activeTab;
-      if (!tab.connected || tab.sessionId.length === 0) {
-        resolve({ session_id: '', ok: false, exit_status: null, stdout: '', stderr: '当前会话未连接' });
+      this.dockerQueue.push({ cmd, timeoutMs, resolve });
+      this.pumpDockerQueue();
+    });
+  }
+
+  /** 从队列取下一件工作下发；已在途则直接返回，由完成回调驱动下一件 */
+  private pumpDockerQueue(): void {
+    if (this.dockerJobRunning) {
+      return;
+    }
+    const job = this.dockerQueue.shift();
+    if (job === undefined) {
+      return;
+    }
+    const tab = this.activeTab;
+    if (!tab.connected || tab.sessionId.length === 0) {
+      job.resolve({ session_id: '', ok: false, exit_status: null, stdout: '', stderr: '当前会话未连接' });
+      this.pumpDockerQueue();
+      return;
+    }
+
+    this.dockerJobRunning = true;
+    let settled = false;
+    const finish = (r: QuickExecResult): void => {
+      if (settled) {
         return;
       }
-      const done = (r: QuickExecResult): void => {
-        if (this.dockerExecWaiter === done) {
-          this.dockerExecWaiter = null;
-        }
-        resolve(r);
-      };
-      this.dockerExecWaiter = done;
-      // 兜底解锁：远端掉线 / 命令卡住时收不到 quick-exec，别让界面永远停在「执行中」
-      setTimeout((): void => {
-        if (this.dockerExecWaiter === done) {
-          this.dockerExecWaiter = null;
-          resolve({
-            session_id: tab.sessionId, ok: false, exit_status: null, stdout: '',
-            stderr: '命令执行超时（' + Math.round(timeoutMs / 1000) + ' 秒无回执）',
-          });
-        }
-      }, timeoutMs);
-      testNapi.quickExecCommand(tab.sessionId, cmd);
-    });
+      settled = true;
+      this.dockerExecWaiter = null;
+      this.dockerJobRunning = false;
+      job.resolve(r);
+      this.pumpDockerQueue();
+    };
+    this.dockerExecWaiter = finish;
+    // 兜底解锁：远端掉线 / 命令卡住时收不到 quick-exec，别让队列永远卡在「执行中」
+    setTimeout((): void => {
+      finish({
+        session_id: tab.sessionId, ok: false, exit_status: null, stdout: '',
+        stderr: '命令执行超时（' + Math.round(job.timeoutMs / 1000) + ' 秒无回执）',
+      });
+    }, job.timeoutMs);
+    testNapi.quickExecCommand(tab.sessionId, job.cmd);
   }
 
   /** 回执里的失败原因：优先 stderr，其次退出码 */
@@ -3698,13 +3756,26 @@ struct Index {
    * 查看容器日志：拉最近 200 行塞进弹窗。
    * `2>&1` 是刻意的 —— 容器可能已退出（docker logs 会往 stderr 写报错），
    * 合并后用户至少能在同一个框里看到原因，而不是面对一个空白面板。
+   * 打开新目标时顺手停掉上一轮的「跟随」：定时器属于上一个容器，留着会一直白拉日志。
    */
   async openDockerLogs(c: DockerContainerRow): Promise<void> {
+    this.stopDockerLogsFollow();
+    this.dockerLogsFollow = false;
     this.dockerLogsTarget = c;
     this.dockerLogsText = '';
     this.dockerLogsLoading = true;
-    const r = await this.dockerExec('docker logs --tail 200 ' + c.id + ' 2>&1');
+    const r = await this.dockerExec(this.dockerLogsCmd(c));
     this.dockerLogsLoading = false;
+    this.applyDockerLogsResult(r);
+  }
+
+  /** 日志命令：时间戳开关只影响 -t 这一个标志位 */
+  private dockerLogsCmd(c: DockerContainerRow): string {
+    const stamps: string = this.dockerLogsTimestamps ? ' --timestamps' : '';
+    return 'docker logs --tail 200' + stamps + ' ' + c.id + ' 2>&1';
+  }
+
+  private applyDockerLogsResult(r: QuickExecResult): void {
     if (r.ok || r.stdout.trim().length > 0) {
       this.dockerLogsText = r.stdout.trim().length > 0 ? r.stdout : '（该容器暂无日志输出）';
     } else {
@@ -3712,20 +3783,136 @@ struct Index {
     }
   }
 
+  /** 手动刷新（弹窗标题栏）：走 loading 态，给出明确的「我在读」反馈 */
+  async refreshDockerLogs(): Promise<void> {
+    const c = this.dockerLogsTarget;
+    if (c === null || this.dockerLogsLoading) {
+      return;
+    }
+    this.dockerLogsLoading = true;
+    const r = await this.dockerExec(this.dockerLogsCmd(c));
+    this.dockerLogsLoading = false;
+    this.applyDockerLogsResult(r);
+  }
+
+  /**
+   * 静默重取（跟随轮询用）：不动 loading 态。
+   * 每 2.5s 闪一次「正在读取…」会让日志看起来一直在闪，跟随就失去了「持续观察」的意义。
+   */
+  private async refreshDockerLogsQuiet(): Promise<void> {
+    const c = this.dockerLogsTarget;
+    if (c === null || this.dockerLogsRefreshing || this.dockerLogsLoading) {
+      return;
+    }
+    this.dockerLogsRefreshing = true;
+    const r = await this.dockerExec(this.dockerLogsCmd(c));
+    this.dockerLogsRefreshing = false;
+    // await 期间用户可能关了弹窗或换了目标：结果只认当前这个目标
+    const now = this.dockerLogsTarget;
+    if (now !== null && now.id === c.id) {
+      this.applyDockerLogsResult(r);
+    }
+  }
+
+  /** 切换时间戳显示：需要重新取一次，否则开关看起来没反应 */
+  toggleDockerLogsTimestamps(): void {
+    this.dockerLogsTimestamps = !this.dockerLogsTimestamps;
+    this.refreshDockerLogs();
+  }
+
+  /** 切换跟随：开启时立刻取一次，避免等满一个间隔才有反应 */
+  toggleDockerLogsFollow(): void {
+    if (this.dockerLogsFollow) {
+      this.stopDockerLogsFollow();
+      this.dockerLogsFollow = false;
+      return;
+    }
+    this.dockerLogsFollow = true;
+    this.stopDockerLogsFollow();
+    this.dockerLogsTimer = setInterval((): void => {
+      this.refreshDockerLogsQuiet();
+    }, 2500);
+    this.refreshDockerLogsQuiet();
+  }
+
+  /** 关弹窗 / 换目标时都要停掉，否则定时器会一直在后台拉日志 */
+  private stopDockerLogsFollow(): void {
+    if (this.dockerLogsTimer !== -1) {
+      clearInterval(this.dockerLogsTimer);
+      this.dockerLogsTimer = -1;
+    }
+  }
+
   // ── Docker 资源写操作（镜像 / 卷 / 网络）──────────────────────────────
 
   /**
-   * 删除镜像 / 卷 / 网络：先二次确认再执行。
+   * 查某个镜像 / 卷 / 网络被哪些容器占用。
+   *
+   * 按需下发，不进监控轮询 —— 只有在用户真的点了删除时才值得多跑一次命令。
+   * 检查失败（命令不支持、无权限等）一律当作「查不到占用」返回空数组：
+   * 这只是给确认框补充信息，不能因为查不到就挡住删除，最终仍由 docker 自己兜底报错。
+   */
+  private async dockerResUsers(kind: string, id: string, label: string): Promise<string[]> {
+    let cmd: string = '';
+    if (kind === 'image') {
+      // 悬空镜像（<none>:<none>）没有可用引用，退回用镜像 id 匹配
+      const ref: string = label.indexOf('<none>') >= 0 ? id : label;
+      cmd = 'docker ps -a --filter ancestor=' + shQuoteLocal(ref) + ' ' + DOCKER_FMT_NAMES;
+    } else if (kind === 'volume') {
+      cmd = 'docker ps -a --filter volume=' + shQuoteLocal(label) + ' ' + DOCKER_FMT_NAMES;
+    } else {
+      cmd = 'docker network inspect ' + shQuoteLocal(label) + ' ' + DOCKER_FMT_NET_CONTAINERS;
+    }
+
+    const r: QuickExecResult = await this.dockerExec(cmd, 8000);
+    if (r.stdout.trim().length === 0) {
+      return [];
+    }
+    const names: string[] = [];
+    for (const line of r.stdout.split('\n')) {
+      for (const token of line.split(' ')) {
+        const name = token.trim();
+        if (name.length > 0 && names.indexOf(name) < 0) {
+          names.push(name);
+        }
+      }
+    }
+    return names;
+  }
+
+  /** 占用者名单缩写：确认框放不下太多，超过 5 个就截断 */
+  private userListText(users: string[]): string {
+    const shown: string[] = users.length > 5 ? users.slice(0, 5) : users;
+    return shown.join('、') + (users.length > 5 ? ' 等' : '');
+  }
+
+  /**
+   * 删除镜像 / 卷 / 网络：先查依赖占用，再二次确认。
    *
    * 三种资源的删除代价差别很大（镜像删了要重新拉、卷删了数据就没了），所以确认
    * 文案必须点名删的是什么，不能笼统问「确定删除？」—— 那是这类工具最常见的误操作来源。
+   * 再补一层「谁在用它」：被占用的卷/网络删除必然失败，镜像则会被强制解除引用，
+   * 与其让用户对着一句英文 docker 报错发愣，不如在点下确认之前就说清楚。
    */
-  confirmRemoveDockerRes(kind: string, id: string, label: string): void {
+  async confirmRemoveDockerRes(kind: string, id: string, label: string): Promise<void> {
     const what: string = kind === 'image' ? '镜像' : kind === 'volume' ? '数据卷' : '网络';
+    // 依赖检查期间置忙：既是反馈，也顺手挡掉连点（查完再弹框）
+    this.dockerBusyId = id;
+    const users: string[] = await this.dockerResUsers(kind, id, label);
+    this.dockerBusyId = '';
+
     const risk: string = kind === 'volume' ? '卷里的数据会一并丢失，' : '';
+    let usedBy: string = '';
+    if (users.length > 0) {
+      usedBy = '\n\n当前有 ' + users.length.toString() + ' 个容器在使用它：'
+        + this.userListText(users)
+        + (kind === 'image' ? '。删除会解除这些容器的镜像引用。'
+          : '。需先删除或断开这些容器，否则删除会失败。');
+    }
+
     this.getUIContext().getPromptAction().showDialog({
       title: '删除' + what,
-      message: risk + '确定删除「' + label + '」？此操作不可恢复。',
+      message: risk + '确定删除「' + label + '」？此操作不可恢复。' + usedBy,
       buttons: [
         { text: '取消', color: T_TEXT_SECONDARY },
         { text: '删除', color: T_DANGER },
@@ -3927,6 +4114,37 @@ struct Index {
     }
   }
 
+  // Compose 项目展开：服务清单 + 每个服务的容器。
+  // 回执里带 project，用它丢弃「用户已切到别的项目 / 已收起」的迟到响应。
+  private onQuickDockerCompose(payload: string): void {
+    try {
+      const p = JSON.parse(payload) as Record<string, Object>;
+      const sid = p['session_id'] as string;
+      const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === sid);
+      if (!tab) {
+        return;
+      }
+      if (p['ok'] !== true) {
+        tab.dockerComposeQuerying = false;
+        if (tab.dockerComposeProject !== '') {
+          this.getUIContext().getPromptAction().showToast({
+            message: '读取 Compose 服务失败: ' + (p['error'] as string).substring(0, 80)
+          });
+        }
+        return;
+      }
+      const data = JSON.parse(p['data'] as string) as Record<string, Object>;
+      // 迟到的响应：期间用户展开了别的项目或收起了面板，直接丢弃
+      if ((data['project'] as string) !== tab.dockerComposeProject) {
+        return;
+      }
+      tab.dockerComposeQuerying = false;
+      tab.dockerComposeServices = data['services'] as DockerComposeServiceRow[];
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'quick docker compose parse err');
+    }
+  }
+
   // 打开进程操作浮层，同时发起一次因果链（溯源）查询。
   // 因果链是「用户显式触发」的一次性查询，不参与 3s 轮询：进程状态随时会变，
   // 每次打开都重新拉一遍；换进程时先把上一条链清掉，免得旧结果回来与新目标混在一起。
@@ -4028,6 +4246,33 @@ struct Index {
     tab.dockerInspectId = containerId;
     tab.dockerInspectQuerying = true;
     testNapi.quickDockerInspectQuery(tab.sessionId, containerId);
+  }
+
+  /**
+   * 展开 / 收起 Compose 项目（Compose 页的一个项目被点击时调用）。
+   *
+   * 同一时刻只展开一个：再点同一个项目即收起。展开前先清空上一个项目的数据，
+   * 否则新项目回执到达前会先闪一帧旧项目的服务列表。
+   *
+   * config_files 必须一起带上：服务清单由 `compose config --services` 推导，
+   * 而一个项目可能来自多个 -f（override 文件里新增的服务只传项目名是看不到的）。
+   */
+  private toggleComposeProject(p: DockerComposeProjectRow): void {
+    const tab = this.activeTab;
+    if (tab.dockerComposeProject === p.name) {
+      tab.dockerComposeProject = '';
+      tab.dockerComposeServices = null;
+      tab.dockerComposeQuerying = false;
+      return;
+    }
+    tab.dockerComposeProject = p.name;
+    tab.dockerComposeServices = null;
+    tab.dockerComposeQuerying = false;
+    if (tab.sessionId === '') {
+      return;
+    }
+    tab.dockerComposeQuerying = true;
+    testNapi.quickDockerComposeServicesQuery(tab.sessionId, p.name, p.config_files);
   }
 
   // ── 连接后的初始目录 ──────────────────────────────────────────────────────
@@ -12174,6 +12419,9 @@ struct Index {
           onLoadResources: (): void => {
             this.requestDockerResources();
           },
+          onToggleCompose: (p: DockerComposeProjectRow): void => {
+            this.toggleComposeProject(p);
+          },
           onInspect: (containerId: string): void => {
             if (containerId === '') {
               this.activeTab.dockerInspect = null;
@@ -12190,6 +12438,10 @@ struct Index {
           onContainerActionKey: (c: DockerContainerRow, key: string): void => {
             this.dockerActionTarget = c;
             this.onContainerActionKey(key);
+          },
+          // 资源删除：先查依赖占用再确认（命令拼装与检查都在 Index，弹窗只负责触发）
+          onRemoveRes: (kind: string, id: string, label: string): void => {
+            this.confirmRemoveDockerRes(kind, id, label);
           },
           busyId: this.dockerBusyId,
         })
@@ -12208,19 +12460,28 @@ struct Index {
           },
         })
       }
-      // 容器日志：只读 + 手动刷新（follow 会让 Text 频繁重排整段文本，长日志会掉帧）
+      // 容器日志：手动刷新 + 可选「跟随」（定时重取，不是流式追加，理由见 DockerLogsDialog 注释）
       if (this.dockerLogsTarget !== null) {
         DockerLogsDialog({
           container: this.dockerLogsTarget,
           text: this.dockerLogsText,
           loading: this.dockerLogsLoading,
+          timestamps: this.dockerLogsTimestamps,
+          following: this.dockerLogsFollow,
           dialogOpacity: this.dialogOpacity,
           onRefresh: (): void => {
-            if (this.dockerLogsTarget !== null) {
-              this.openDockerLogs(this.dockerLogsTarget);
-            }
+            this.refreshDockerLogs();
+          },
+          onToggleTimestamps: (): void => {
+            this.toggleDockerLogsTimestamps();
+          },
+          onToggleFollow: (): void => {
+            this.toggleDockerLogsFollow();
           },
           onClose: (): void => {
+            // 关窗务必停掉跟随定时器，否则它会在后台一直拉日志
+            this.stopDockerLogsFollow();
+            this.dockerLogsFollow = false;
             this.dockerLogsTarget = null;
           },
         })

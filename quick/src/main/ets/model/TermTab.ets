@@ -207,6 +207,22 @@ export interface DockerComposeProjectRow {
   config_files: string;
 }
 
+// Compose 项目的两层展开：服务 → 该服务实际跑的容器。
+// 服务清单来自 `compose config --services`（含尚未起过容器的服务），
+// 容器来自 `compose ps -a`，两者在 Rust 侧合并后回传。
+export interface DockerComposeServiceContainerRow {
+  id: string;
+  name: string;
+  state: string;
+  status: string;
+}
+
+export interface DockerComposeServiceRow {
+  name: string;
+  status: string;
+  containers: DockerComposeServiceContainerRow[];
+}
+
 export interface DockerResources {
   images: DockerImageRow[];
   volumes: DockerVolumeRow[];
@@ -227,13 +243,33 @@ export interface DockerContainerNetworkRow {
   ip_address: string;
 }
 
+// 环境变量 / Labels 共用的键值对
+export interface DockerKeyValueRow {
+  key: string;
+  value: string;
+}
+
+// host_port 为空表示该端口只在容器内暴露，未发布到宿主机
+export interface DockerPortRow {
+  container_port: string;
+  host_ip: string;
+  host_port: string;
+}
+
 export interface DockerContainerDetails {
   stats: DockerContainerStatsRow | null;
   started_at: string;
   finished_at: string;
   restart_count: number;
+  // healthy / unhealthy / starting；未配置健康检查时为空串
+  health: string;
+  // always / unless-stopped / on-failure:3；`no` 已在 Rust 侧归一化为空串
+  restart_policy: string;
   entrypoint: string;
   command: string;
+  env: DockerKeyValueRow[];
+  labels: DockerKeyValueRow[];
+  ports: DockerPortRow[];
   mounts: DockerMountRow[];
   networks: DockerContainerNetworkRow[];
 }
@@ -379,6 +415,12 @@ export class TermTab {
   dockerInspect: DockerContainerDetails | null = null;
   dockerInspectId: string = '';
   dockerInspectQuerying: boolean = false;
+  // Compose 项目展开（点项目时拉取该项目的服务与容器）。
+  // dockerComposeProject 记录「当前展开的是哪个项目」：回执里也带同一个名字，
+  // 两者不一致说明用户在响应到达前又展开了别的项目，直接丢弃这次结果。
+  dockerComposeProject: string = '';
+  dockerComposeServices: DockerComposeServiceRow[] | null = null;
+  dockerComposeQuerying: boolean = false;
 
   // 进程操作（杀进程 / 查端口）的一次性命令结果：非空时面板底部展示结果条
   execTitle: string = '';

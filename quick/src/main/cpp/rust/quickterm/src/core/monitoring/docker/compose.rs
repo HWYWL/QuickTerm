@@ -1,4 +1,31 @@
+use super::scripts::DOCKER_COMPOSE_SERVICES_SEP;
 use super::types::{DockerComposeProject, DockerComposeService, DockerComposeServiceContainer};
+
+/// 把 `docker_compose_services_script` 的输出拆成（服务名清单, ps 段）。
+///
+/// 脚本用同一标记行把两段数据包夹起来，这里按行扫描切分 —— 与容器详情里
+/// INSPECT / STATS 的分段方式一致。标记行本身不属于任何一段数据；
+/// 用整体 split 而非逐行扫描会把 `ps` 输出里恰好含该词的容器名误伤。
+pub fn split_compose_services_output(output: &str) -> (String, String) {
+    let mut services = String::new();
+    let mut ps = String::new();
+    // 0 = 首个标记之前（丢弃）1 = 服务名段 2 = ps 段 3 = 收尾标记之后（丢弃）
+    let mut section = 0;
+    for line in output.lines() {
+        if line.trim() == DOCKER_COMPOSE_SERVICES_SEP {
+            section += 1;
+            continue;
+        }
+        if section == 1 {
+            services.push_str(line);
+            services.push('\n');
+        } else if section == 2 {
+            ps.push_str(line);
+            ps.push('\n');
+        }
+    }
+    (services, ps)
+}
 
 pub fn parse_compose_projects(raw: &str) -> Vec<DockerComposeProject> {
     let raw = raw.trim();

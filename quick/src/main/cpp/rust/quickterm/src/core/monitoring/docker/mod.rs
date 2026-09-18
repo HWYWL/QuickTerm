@@ -4,19 +4,22 @@ mod parse;
 mod scripts;
 mod types;
 
-pub use compose::{parse_compose_projects, parse_compose_services_output};
+pub use compose::{
+    parse_compose_projects, parse_compose_services_output, split_compose_services_output,
+};
 pub use details::{parse_docker_container_details_output, parse_docker_stats_output};
 pub use parse::{
     parse_docker_images_output, parse_docker_networks_output, parse_docker_overview_output,
     parse_docker_volumes_output,
 };
 pub use scripts::{
-    docker_compose_projects_script, docker_container_details_script, docker_images_script,
-    docker_networks_script, docker_overview_script, docker_volumes_script,
+    docker_compose_projects_script, docker_compose_services_script, docker_container_details_script,
+    docker_images_script, docker_networks_script, docker_overview_script, docker_volumes_script,
 };
 pub use types::{
     DockerComposeProject, DockerComposeService, DockerContainerDetails, DockerContainerStats,
-    DockerImage, DockerNetwork, DockerVolume, RemoteDockerOverview,
+    DockerImage, DockerKeyValue, DockerNetwork, DockerPortMapping, DockerVolume,
+    RemoteDockerOverview,
 };
 
 #[cfg(test)]
@@ -90,6 +93,55 @@ mod tests {
     }
 
     #[test]
+    fn parses_container_health_policy_env_labels_and_ports() {
+        let raw = concat!(
+            "INSPECT_JSON_BEGIN\n",
+            r#"[{"State":{"StartedAt":"2026-01-01T00:00:00Z","FinishedAt":"","Health":{"Status":"unhealthy"}},"RestartCount":0,"HostConfig":{"RestartPolicy":{"Name":"on-failure","MaximumRetryCount":3}},"Config":{"Entrypoint":null,"Cmd":null,"Env":["B=2","A=1=x"],"Labels":{"com.example.role":"web"}},"Mounts":[],"NetworkSettings":{"Networks":{},"Ports":{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"8080"}],"443/tcp":null}}}]"#,
+            "\nINSPECT_JSON_END\n",
+            "CONTAINER_STATS_BEGIN\n",
+            "CONTAINER_STATS_END\n",
+        );
+
+        let details = parse_docker_container_details_output(raw);
+
+        assert_eq!(details.health, "unhealthy");
+        assert_eq!(details.restart_policy, "on-failure:3");
+        // 环境变量按 key 排序；value 里的 `=` 不能被截断
+        assert_eq!(details.env.len(), 2);
+        assert_eq!(details.env[0].key, "A");
+        assert_eq!(details.env[0].value, "1=x");
+        assert_eq!(details.env[1].key, "B");
+        assert_eq!(details.labels[0].key, "com.example.role");
+        assert_eq!(details.labels[0].value, "web");
+        // 未发布到宿主机的端口也要保留一行
+        assert_eq!(details.ports.len(), 2);
+        assert_eq!(details.ports[0].container_port, "443/tcp");
+        assert_eq!(details.ports[0].host_port, "");
+        assert_eq!(details.ports[1].container_port, "80/tcp");
+        assert_eq!(details.ports[1].host_ip, "0.0.0.0");
+        assert_eq!(details.ports[1].host_port, "8080");
+    }
+
+    #[test]
+    fn omits_default_restart_policy_and_missing_health() {
+        let raw = concat!(
+            "INSPECT_JSON_BEGIN\n",
+            r#"[{"State":{"StartedAt":"2026-01-01T00:00:00Z","FinishedAt":""},"RestartCount":0,"HostConfig":{"RestartPolicy":{"Name":"no","MaximumRetryCount":0}},"Config":{"Entrypoint":null,"Cmd":null},"Mounts":[],"NetworkSettings":{"Networks":{}}}]"#,
+            "\nINSPECT_JSON_END\n",
+            "CONTAINER_STATS_BEGIN\n",
+            "CONTAINER_STATS_END\n",
+        );
+
+        let details = parse_docker_container_details_output(raw);
+
+        assert_eq!(details.health, "");
+        assert_eq!(details.restart_policy, "");
+        assert!(details.env.is_empty());
+        assert!(details.labels.is_empty());
+        assert!(details.ports.is_empty());
+    }
+
+    #[test]
     fn keeps_container_details_when_stats_are_missing() {
         let raw = concat!(
             "INSPECT_JSON_BEGIN\n",
@@ -141,5 +193,45 @@ mod tests {
         assert_eq!(services[0].name, "db");
         assert!(services[0].status.is_empty());
         assert!(services[0].containers.is_empty());
+    }
+
+    #[test]
+    fn splits_compose_services_sections_by_marker_line() {
+        // 与 docker_compose_services_script 的输出形状一致：标记包夹服务名段，再包夹 ps 段
+        let raw = concat!(
+            "COMPOSE_SERVICES_SEP\n",
+            "web\n",
+            "worker\n",
+            "COMPOSE_SERVICES_SEP\n",
+            "{\"Service\":\"web\",\"Name\":\"demo-web-1\",\"ID\":\"abc\",\"State\":\"running\",\"Status\":\"Up\"}\n",
+            "\nCOMPOSE_SERVICES_SEP\n",
+        );
+
+        let (services_raw, ps_raw) = split_compose_services_output(raw);
+        let services = parse_compose_services_output(&services_raw, &ps_raw);
+
+        assert_eq!(services.len(), 2);
+        assert_eq!(services[0].name, "web");
+        assert_eq!(services[0].status, "running");
+        assert_eq!(services[0].containers[0].name, "demo-web-1");
+        assert_eq!(services[1].name, "worker");
+        assert!(services[1].containers.is_empty());
+    }
+
+    #[test]
+    fn compose_services_marker_only_splits_on_whole_line() {
+        // 标记必须整行相等才切分：容器名里恰好含该词时不能把 JSON 段截断
+        let raw = concat!(
+            "COMPOSE_SERVICES_SEP\n",
+            "web\n",
+            "COMPOSE_SERVICES_SEP\n",
+            "{\"Service\":\"web\",\"Name\":\"COMPOSE_SERVICES_SEP-x\",\"ID\":\"abc\",\"State\":\"running\"}\n",
+            "\nCOMPOSE_SERVICES_SEP\n",
+        );
+
+        let (services_raw, ps_raw) = split_compose_services_output(raw);
+        let services = parse_compose_services_output(&services_raw, &ps_raw);
+
+        assert_eq!(services[0].containers[0].name, "COMPOSE_SERVICES_SEP-x");
     }
 }

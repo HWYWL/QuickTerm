@@ -8,8 +8,10 @@ import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_SUBTLE,
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS,
   T_BG_ELEVATED, SP_M, SP_S, SP_XS, SP_L } from '../model/Theme';
 import { TermTab, DockerContainerRow, DockerImageRow, DockerVolumeRow,
-  DockerNetworkRow, DockerComposeProjectRow, DockerMountRow,
-  DockerContainerNetworkRow, DockerContainerStatsRow, DockerContainerDetails } from '../model/TermTab';
+  DockerNetworkRow, DockerComposeProjectRow, DockerComposeServiceRow,
+  DockerComposeServiceContainerRow, DockerMountRow,
+  DockerContainerNetworkRow, DockerContainerStatsRow, DockerContainerDetails,
+  DockerKeyValueRow, DockerPortRow } from '../model/TermTab';
 import { DialogShell } from './DialogShell';
 
 const COL_FG: string = T_TEXT_PRIMARY;
@@ -37,6 +39,56 @@ function stateColor(state: string): string {
     return T_WARNING;
   }
   return T_TEXT_MUTED;
+}
+
+// 从 `docker ps` 的 STATUS 文本里提取健康检查状态。
+// 该列形如 "Up 2 minutes (healthy)" / "Up 1 second (health: starting)" / "Up 3 minutes (unhealthy)"，
+// 没有健康检查时括号不出现。之所以在本地解析而不新增一列采集，是因为
+// docker ps 已经把这信息带回来了，再为它单独跑一次 inspect 不划算。
+export function healthOf(status: string): string {
+  if (status.indexOf('(unhealthy)') >= 0) {
+    return 'unhealthy';
+  }
+  if (status.indexOf('(health: starting)') >= 0) {
+    return 'starting';
+  }
+  if (status.indexOf('(healthy)') >= 0) {
+    return 'healthy';
+  }
+  return '';
+}
+
+// 健康态提示文案（卡片与详情共用）
+export function healthText(health: string): string {
+  if (health === 'healthy') {
+    return '健康';
+  }
+  if (health === 'unhealthy') {
+    return '不健康';
+  }
+  if (health === 'starting') {
+    return '健康检查启动中';
+  }
+  return '';
+}
+
+// 健康态 → 颜色。不健康压过一切（哪怕容器还在 running），这是最需要被看见的状态。
+export function healthColor(health: string, fallback: string): string {
+  if (health === 'unhealthy') {
+    return T_DANGER;
+  }
+  if (health === 'starting') {
+    return T_WARNING;
+  }
+  if (health === 'healthy') {
+    return T_SUCCESS;
+  }
+  return fallback;
+}
+
+// 容器圆点颜色：状态色打底，健康态优先
+export function containerColor(c: DockerContainerRow): string {
+  return healthColor(healthOf(c.status), stateColor(c.state));
 }
 
 // 卡片上的内联动作
@@ -79,8 +131,13 @@ const EMPTY_DETAILS: DockerContainerDetails = {
   started_at: '',
   finished_at: '',
   restart_count: 0,
+  health: '',
+  restart_policy: '',
   entrypoint: '',
   command: '',
+  env: [],
+  labels: [],
+  ports: [],
   mounts: [],
   networks: []
 };
@@ -112,6 +169,13 @@ export struct DockerDialog {
     (c: DockerContainerRow, key: string): void => {};
   // 正在执行写操作的容器 id（'' = 空闲）
   @Prop busyId: string = '';
+  // 展开 / 收起某个 Compose 项目（按需拉取该项目的服务与容器）
+  onToggleCompose: (p: DockerComposeProjectRow) => void =
+    (p: DockerComposeProjectRow): void => {};
+  // 删除镜像 / 卷 / 网络。kind ∈ image | volume | network，
+  // label 用于依赖检查与确认文案（镜像用 repo:tag，卷/网络用名字）。
+  onRemoveRes: (kind: string, id: string, label: string) => void =
+    (kind: string, id: string, label: string): void => {};
 
   // ── 数据视图（未采集时返回空数组，避免 undefined 参与渲染）────────────
   private docker(): boolean {
@@ -138,6 +202,21 @@ export struct DockerDialog {
     return this.tab.dockerRes === null ? [] : this.tab.dockerRes.compose_projects;
   }
 
+  // 已展开项目的服务列表（未展开 / 拉取中时为空数组，避免 null 参与渲染）
+  private composeServices(): DockerComposeServiceRow[] {
+    return this.tab.dockerComposeServices === null ? [] : this.tab.dockerComposeServices;
+  }
+
+  // 该项目是否处于展开态。同一时刻只展开一个，故直接比名字即可。
+  private isComposeOpen(p: DockerComposeProjectRow): boolean {
+    return this.tab.dockerComposeProject === p.name;
+  }
+
+  // ForEach 的 key：把展开态并进去，展开/收起时该行才会重建（增删展开区）。
+  private composeKey(p: DockerComposeProjectRow): string {
+    return p.name + '#' + p.status + '#' + (this.isComposeOpen(p) ? '1' : '0');
+  }
+
   private runningCount(): number {
     let n = 0;
     for (const c of this.containers()) {
@@ -146,6 +225,39 @@ export struct DockerDialog {
       }
     }
     return n;
+  }
+
+  // 卡片第二行：状态 + 健康态 + 端口，缺项直接不出现（不留空分隔符）
+  private statusLine(c: DockerContainerRow): string {
+    const parts: string[] = [c.status];
+    const health = healthText(healthOf(c.status));
+    if (health !== '') {
+      parts.push(health);
+    }
+    if (c.ports !== '') {
+      parts.push(c.ports);
+    }
+    return parts.join(' · ');
+  }
+
+  // 端口行转成通用的键值结构，复用 KeyValueBlock 渲染
+  private portItems(): DockerKeyValueRow[] {
+    const items: DockerKeyValueRow[] = [];
+    for (const p of this.det().ports) {
+      items.push({ key: p.container_port, value: this.portText(p) });
+    }
+    return items;
+  }
+
+  // 端口映射一行文案：未发布到宿主机的端口只显示容器侧
+  private portText(p: DockerPortRow): string {
+    if (p.host_port === '') {
+      return p.container_port + ' (仅容器内)';
+    }
+    const host = p.host_ip === '' || p.host_ip === '0.0.0.0' || p.host_ip === '::'
+      ? p.host_port
+      : p.host_ip + ':' + p.host_port;
+    return host + ' → ' + p.container_port;
   }
 
   private versionText(): string {
@@ -333,7 +445,7 @@ export struct DockerDialog {
           Column() {
             Row({ space: SP_S }) {
               Circle({ width: 8, height: 8 })
-                .fill(stateColor(c.state))
+                .fill(containerColor(c))
               Text(c.name)
                 .fontSize(FONT_XS)
                 .fontColor(COL_FG)
@@ -356,14 +468,24 @@ export struct DockerDialog {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
               .margin({ top: 2 })
-            // 状态与端口：端口可能为空（host 网络或未映射）
-            Text(c.ports === '' ? c.status : c.status + ' · ' + c.ports)
-              .fontSize(FONT_XS)
-              .fontColor(COL_FG_DIM)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
-              .margin({ top: 2 })
+            // 状态 + 健康态 + 端口：健康/端口都可能缺（未配 HEALTHCHECK、host 网络或未映射）
+            Row({ space: SP_S }) {
+              Text(this.statusLine(c))
+                .fontSize(FONT_XS)
+                .fontColor(COL_FG_DIM)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              // 不健康单独染红：混在灰色状态串里等于没提示
+              if (healthOf(c.status) === 'unhealthy') {
+                Text('不健康')
+                  .fontSize(FONT_XS)
+                  .fontColor(T_DANGER)
+              }
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            .margin({ top: 2 })
 
             // 内联动作行：常用操作直接铺在卡片上，不必先点开菜单。
             // 按钮的 onClick 不会冒泡到卡片，所以点操作不会误触「进详情」。
@@ -426,6 +548,7 @@ export struct DockerDialog {
               Text(m.size)
                 .fontSize(FONT_XS)
                 .fontColor(COL_FG_DIM)
+              this.RemoveAction('image', m.id, m.repository + (m.tag === '' ? '' : ':' + m.tag))
             }
             .width('100%')
             .alignItems(VerticalAlign.Center)
@@ -466,6 +589,7 @@ export struct DockerDialog {
             Text(v.driver)
               .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
+            this.RemoveAction('volume', v.name, v.name)
           }
           .width('100%')
           .padding(SP_M)
@@ -487,12 +611,17 @@ export struct DockerDialog {
       Column() {
         ForEach(this.networks(), (n: DockerNetworkRow) => {
           Column() {
-            Text(n.name)
-              .fontSize(FONT_XS)
-              .fontColor(COL_FG)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
+            Row({ space: SP_S }) {
+              Text(n.name)
+                .fontSize(FONT_XS)
+                .fontColor(COL_FG)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              this.RemoveAction('network', n.name, n.name)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
             Text(n.driver + ' · ' + n.scope + ' · ' + shortId(n.id))
               .fontSize(FONT_XS)
               .fontColor(COL_FG_DIM)
@@ -522,6 +651,11 @@ export struct DockerDialog {
         ForEach(this.composeProjects(), (p: DockerComposeProjectRow) => {
           Column() {
             Row({ space: SP_S }) {
+              // 展开态箭头：收起时 ▸，展开时旋转成 ▾
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(11)
+                .fontColor([COL_FG_DIM])
+                .rotate({ angle: this.isComposeOpen(p) ? 90 : 0 })
               Text(p.name)
                 .fontSize(FONT_XS)
                 .fontColor(COL_FG)
@@ -543,6 +677,12 @@ export struct DockerDialog {
                 .width('100%')
                 .margin({ top: 2 })
             }
+            // 展开区：服务 → 该服务下的容器。
+            // 数据统一从 TermTab 取而不给 @Builder 传对象 —— 同一时刻只展开一个项目，
+            // 没必要引入 ArkUI 里「@Builder 传引用对象不随状态刷新」的坑。
+            if (this.isComposeOpen(p)) {
+              this.ComposeServicesBlock()
+            }
           }
           .width('100%')
           .padding(SP_M)
@@ -550,7 +690,84 @@ export struct DockerDialog {
           .backgroundColor('#1AFFFFFF')
           .alignItems(HorizontalAlign.Start)
           .margin({ bottom: SP_S })
-        }, (p: DockerComposeProjectRow): string => p.name + '#' + p.status)
+          .stateStyles({
+            pressed: {
+              .backgroundColor(T_BG_ELEVATED)
+            }
+          })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+          .onClick((): void => {
+            this.onToggleCompose(p);
+          })
+        }, (p: DockerComposeProjectRow): string => this.composeKey(p))
+      }
+      .width('100%')
+    }
+  }
+
+  // 展开项目的服务清单。两个层次共用一份数据：服务来自 compose config --services
+  // （含尚未创建容器的服务），容器来自 compose ps -a。
+  @Builder
+  ComposeServicesBlock() {
+    Divider().color(COL_BORDER).margin({ top: SP_S, bottom: SP_S })
+    if (this.tab.dockerComposeQuerying) {
+      Text('读取服务中...')
+        .fontSize(FONT_XS)
+        .fontColor(COL_FG_DIM)
+        .width('100%')
+    } else if (this.composeServices().length === 0) {
+      Text('该项目没有服务')
+        .fontSize(FONT_XS)
+        .fontColor(COL_FG_DIM)
+        .width('100%')
+    } else {
+      Column() {
+        ForEach(this.composeServices(), (s: DockerComposeServiceRow) => {
+          Column() {
+            Row({ space: SP_S }) {
+              Circle({ width: 6, height: 6 })
+                .fill(s.status === 'running' ? T_SUCCESS : T_TEXT_MUTED)
+              Text(s.name)
+                .fontSize(FONT_XS)
+                .fontColor(COL_FG)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              // 状态为空 = 配置里声明了但从未创建过容器，这本身就是有用信息
+              Text(s.status === '' ? '未创建' : s.status)
+                .fontSize(FONT_XS)
+                .fontColor(s.status === 'running' ? T_SUCCESS : COL_FG_DIM)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            ForEach(s.containers, (c: DockerComposeServiceContainerRow) => {
+              Row({ space: SP_S }) {
+                Text(shortId(c.id))
+                  .fontSize(FONT_XS)
+                  .fontColor(COL_FG_DIM)
+                Text(c.name)
+                  .fontSize(FONT_XS)
+                  .fontColor(COL_FG)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Text(c.state)
+                  .fontSize(FONT_XS)
+                  .fontColor(c.state === 'running' ? T_SUCCESS : COL_FG_DIM)
+              }
+              .width('100%')
+              .padding({ left: SP_L, top: SP_XS, bottom: SP_XS })
+              .border({ width: { left: 2 }, color: COL_BORDER })
+              .alignItems(VerticalAlign.Center)
+              .margin({ top: SP_XS })
+            }, (c: DockerComposeServiceContainerRow): string => c.id + '#' + c.state)
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .margin({ bottom: SP_S })
+        }, (s: DockerComposeServiceRow): string =>
+          s.name + '#' + s.status + '#' + s.containers.length.toString())
       }
       .width('100%')
     }
@@ -593,14 +810,36 @@ export struct DockerDialog {
           this.Kv('退出时间', this.det().finished_at)
         }
         this.Kv('重启次数', this.det().restart_count.toString())
+        // 健康态 / 重启策略都只在配置了才显示：多数容器两者皆无，硬占两行反而稀释有效信息
+        if (this.det().health !== '') {
+          Row({ space: SP_S }) {
+            Text('健康检查')
+              .fontSize(FONT_XS)
+              .fontColor(COL_FG_DIM)
+              .width(64)
+            Circle({ width: 6, height: 6 })
+              .fill(healthColor(this.det().health, T_TEXT_MUTED))
+            Text(healthText(this.det().health))
+              .fontSize(FONT_XS)
+              .fontColor(healthColor(this.det().health, COL_FG))
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .padding({ top: 2, bottom: 2 })
+          .alignItems(VerticalAlign.Center)
+        }
+        if (this.det().restart_policy !== '') {
+          this.Kv('重启策略', this.det().restart_policy)
+        }
         this.Kv('入口', this.det().entrypoint)
         this.Kv('命令', this.det().command)
 
-        Text('挂载')
-          .fontSize(FONT_XS)
-          .fontColor(COL_FG)
-          .width('100%')
-          .margin({ top: SP_M, bottom: SP_XS })
+        if (this.det().ports.length > 0) {
+          this.SectionTitle('端口', this.det().ports.length)
+          this.KeyValueBlock(this.portItems(), 'port')
+        }
+
+        this.SectionTitle('挂载', this.det().mounts.length)
         if (this.det().mounts.length === 0) {
           Text('无 bind / volume 挂载')
             .fontSize(FONT_XS)
@@ -629,14 +868,20 @@ export struct DockerDialog {
         }, (m: DockerMountRow): string => m.destination + '#' + m.source)
 
         if (this.det().networks.length > 0) {
-          Text('网络')
-            .fontSize(FONT_XS)
-            .fontColor(COL_FG)
-            .width('100%')
-            .margin({ top: SP_M, bottom: SP_XS })
+          this.SectionTitle('网络', this.det().networks.length)
           ForEach(this.det().networks, (n: DockerContainerNetworkRow) => {
             this.Kv(n.name, n.ip_address)
           }, (n: DockerContainerNetworkRow): string => n.name)
+        }
+
+        // 环境变量与标签：排障时最常要看的两项，放在最后（内容可能很长，不挤占前面的关键信息）
+        if (this.det().env.length > 0) {
+          this.SectionTitle('环境变量', this.det().env.length)
+          this.KeyValueBlock(this.det().env, 'env')
+        }
+        if (this.det().labels.length > 0) {
+          this.SectionTitle('标签', this.det().labels.length)
+          this.KeyValueBlock(this.det().labels, 'label')
         }
       }
     }
@@ -695,6 +940,48 @@ export struct DockerDialog {
     .alignItems(HorizontalAlign.Start)
   }
 
+  // 详情内的小节标题（可带条目数），统一间距，免得各段落各写一份 margin
+  @Builder
+  SectionTitle(title: string, count: number) {
+    Row({ space: SP_XS }) {
+      Text(title)
+        .fontSize(FONT_XS)
+        .fontColor(COL_FG)
+      if (count > 0) {
+        Text(count.toString())
+          .fontSize(FONT_XS)
+          .fontColor(COL_FG_DIM)
+      }
+    }
+    .width('100%')
+    .margin({ top: SP_M, bottom: SP_XS })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  // 环境变量 / 标签 / 端口共用：左键右键的紧凑两列，超长值截断
+  @Builder
+  KeyValueBlock(items: DockerKeyValueRow[], prefix: string) {
+    ForEach(items, (item: DockerKeyValueRow) => {
+      Row({ space: SP_S }) {
+        Text(item.key)
+          .fontSize(FONT_XS)
+          .fontColor(COL_FG_DIM)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width(120)
+        Text(item.value === '' ? '-' : item.value)
+          .fontSize(FONT_XS)
+          .fontColor(COL_FG)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ top: 2, bottom: 2 })
+      .alignItems(VerticalAlign.Top)
+    }, (item: DockerKeyValueRow): string => prefix + '#' + item.key)
+  }
+
   // 详情键值行：值为空时显示 '-'，避免出现空白行看不出字段存在
   @Builder
   Kv(label: string, value: string) {
@@ -713,6 +1000,28 @@ export struct DockerDialog {
     .width('100%')
     .padding({ top: 2, bottom: 2 })
     .alignItems(VerticalAlign.Top)
+  }
+
+  // 资源（镜像/卷/网络）的删除入口。这里只负责触发：
+  // 真正的「先查依赖占用、再弹确认」在 Index 侧完成，因为要用 shell 回执才能知道谁在用它。
+  @Builder
+  RemoveAction(kind: string, id: string, label: string) {
+    if (this.busyId === id) {
+      Text('处理中…')
+        .fontSize(FONT_XS)
+        .fontColor(T_ACCENT)
+    } else {
+      Text('删除')
+        .fontSize(FONT_XS)
+        .fontColor(T_DANGER)
+        .padding({ left: SP_M, right: SP_M, top: SP_XS, bottom: SP_XS })
+        .borderRadius(RAD_XS)
+        .border({ width: 1, color: T_DANGER })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+        .onClick((): void => {
+          this.onRemoveRes(kind, id, label);
+        })
+    }
   }
 
   @Builder

@@ -21,10 +21,11 @@ use crate::config::TunnelConfig;
 use crate::core::causality::{causality_script, parse_causality_output};
 use crate::core::monitoring::ascend_npu::{ASCEND_NPU_OVERVIEW_SCRIPT, parse_npu_overview_output};
 use crate::core::monitoring::docker::{
-    docker_compose_projects_script, docker_container_details_script, docker_images_script,
-    docker_networks_script, docker_overview_script, docker_volumes_script, parse_compose_projects,
-    parse_docker_container_details_output, parse_docker_images_output,
-    parse_docker_networks_output, parse_docker_overview_output, parse_docker_volumes_output,
+    docker_compose_projects_script, docker_compose_services_script, docker_container_details_script,
+    docker_images_script, docker_networks_script, docker_overview_script, docker_volumes_script,
+    parse_compose_projects, parse_compose_services_output, parse_docker_container_details_output,
+    parse_docker_images_output, parse_docker_networks_output, parse_docker_overview_output,
+    parse_docker_volumes_output, split_compose_services_output,
 };
 use crate::core::monitoring::gpu::{GPU_OVERVIEW_SCRIPT, parse_gpu_overview_output};
 use crate::core::monitoring::stats::{RemoteStatsSampler, build_stats_script, parse_stats_output};
@@ -1729,6 +1730,51 @@ pub extern "C" fn quick_docker_resources_query(session_id: *const c_char) -> i32
         }
         .await;
         emit_query("quick-docker-res", &session_id, result);
+    });
+    0
+}
+
+/// 单个 Compose 项目下的服务及其容器（Docker 面板展开项目时按需拉取）。
+///
+/// `config_files` 取自 `compose ls` 回带的 ConfigFiles（逗号分隔的绝对路径）：
+/// 服务清单必须由同一份配置文件推导，否则 `-p` 指定的项目名与文件里的服务对不上。
+///
+/// 回带 project：展开的项目可能在响应到达前被切走，前端据此丢弃过期结果
+/// （与 quick-docker-inspect 回带 container_id 是同一个理由）。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_docker_compose_services_query(
+    session_id: *const c_char,
+    project: *const c_char,
+    config_files: *const c_char,
+) -> i32 {
+    let session_id = cstr(session_id);
+    let project = cstr(project);
+    let config_files = cstr(config_files);
+    if session_id.is_empty() || project.is_empty() {
+        return -1;
+    }
+    let manager = manager();
+    crate::runtime::spawn(async move {
+        let script = docker_compose_services_script(DOCKER_BIN, &project, &config_files);
+        let result = match exec_script_stdout(
+            &manager,
+            &session_id,
+            &script,
+            Duration::from_secs(15),
+        )
+        .await
+        {
+            Ok(stdout) => {
+                let (services_raw, ps_raw) = split_compose_services_output(&stdout);
+                let payload = json!({
+                    "project": project,
+                    "services": parse_compose_services_output(&services_raw, &ps_raw),
+                });
+                serde_json::to_string(&payload).map_err(|error| error.to_string())
+            }
+            Err(error) => Err(error),
+        };
+        emit_query("quick-docker-compose", &session_id, result);
     });
     0
 }

@@ -5,6 +5,7 @@ use super::scripts::{
 };
 use super::types::{
     DockerContainerDetails, DockerContainerMount, DockerContainerNetwork, DockerContainerStats,
+    DockerKeyValue, DockerPortMapping,
 };
 
 pub fn parse_docker_container_details_output(output: &str) -> DockerContainerDetails {
@@ -107,15 +108,149 @@ fn parse_container_inspect_json(raw: &str) -> DockerContainerDetails {
             .get("RestartCount")
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(0),
+        health: parse_health(state),
+        restart_policy: parse_restart_policy(item),
         entrypoint: config
             .and_then(|config| json_object_command_field(config, "Entrypoint"))
             .unwrap_or_default(),
         command: config
             .and_then(|config| json_object_command_field(config, "Cmd"))
             .unwrap_or_default(),
+        env: parse_env(config),
+        labels: parse_labels(config),
+        ports: parse_ports(item.get("NetworkSettings")),
         mounts: parse_container_mounts(item.get("Mounts")),
         networks: parse_container_networks(item.get("NetworkSettings")),
     }
+}
+
+/// 健康检查状态：`State.Health.Status`。未配置 HEALTHCHECK 时该字段不存在，返回空串。
+fn parse_health(state: Option<&serde_json::Map<String, serde_json::Value>>) -> String {
+    state
+        .and_then(|state| state.get("Health"))
+        .and_then(serde_json::Value::as_object)
+        .and_then(|health| json_object_string_field(health, "Status"))
+        .unwrap_or("")
+        .to_string()
+}
+
+/// 重启策略：`HostConfig.RestartPolicy`。默认值 `no` 归一化为空串（等于「没配」），
+/// 免得详情页对绝大多数容器都渲染一行无意义的 `no`。
+/// `on-failure` 配上 MaximumRetryCount 时拼成 `on-failure:3`，与 docker inspect 的可读形式一致。
+fn parse_restart_policy(item: &serde_json::Value) -> String {
+    let Some(policy) = item
+        .get("HostConfig")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|host| host.get("RestartPolicy"))
+        .and_then(serde_json::Value::as_object)
+    else {
+        return String::new();
+    };
+
+    let name = json_object_string_field(policy, "Name").unwrap_or("");
+    if name.is_empty() || name == "no" {
+        return String::new();
+    }
+
+    let retries = policy
+        .get("MaximumRetryCount")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    if name == "on-failure" && retries > 0 {
+        return format!("{}:{}", name, retries);
+    }
+    name.to_string()
+}
+
+/// 环境变量：`Config.Env` 是 `KEY=VALUE` 字符串数组。
+/// 按**第一个** `=` 拆分 —— value 里可能自带 `=`（连接串、base64 等），用 splitn 才不会被截断。
+fn parse_env(config: Option<&serde_json::Map<String, serde_json::Value>>) -> Vec<DockerKeyValue> {
+    let Some(values) = config
+        .and_then(|config| config.get("Env"))
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Vec::new();
+    };
+
+    let mut items: Vec<DockerKeyValue> = values
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .map(|entry| match entry.split_once('=') {
+            Some((key, value)) => DockerKeyValue {
+                key: key.to_string(),
+                value: value.to_string(),
+            },
+            // 没有 `=` 的条目（罕见）整体当 key，值留空，至少不丢信息
+            None => DockerKeyValue {
+                key: entry.to_string(),
+                value: String::new(),
+            },
+        })
+        .collect();
+    items.sort_by(|left, right| left.key.cmp(&right.key));
+    items
+}
+
+/// Labels：`Config.Labels` 是对象。排序后返回，保证多轮采集顺序稳定（ForEach 的 key 才不会抖）。
+fn parse_labels(config: Option<&serde_json::Map<String, serde_json::Value>>) -> Vec<DockerKeyValue> {
+    let Some(labels) = config
+        .and_then(|config| config.get("Labels"))
+        .and_then(serde_json::Value::as_object)
+    else {
+        return Vec::new();
+    };
+
+    let mut items: Vec<DockerKeyValue> = labels
+        .iter()
+        .map(|(key, value)| DockerKeyValue {
+            key: key.to_string(),
+            value: value.as_str().unwrap_or("").to_string(),
+        })
+        .collect();
+    items.sort_by(|left, right| left.key.cmp(&right.key));
+    items
+}
+
+/// 端口映射：`NetworkSettings.Ports` 形如 `{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"8080"}]}`。
+/// 值为 null 表示只在容器内暴露（EXPOSE）但未发布 —— 这种也保留一行，宿主侧留空，
+/// 因为「容器开了哪些端口」本身就是用户要看的信息。
+fn parse_ports(value: Option<&serde_json::Value>) -> Vec<DockerPortMapping> {
+    let Some(ports) = value
+        .and_then(|value| value.get("Ports"))
+        .and_then(serde_json::Value::as_object)
+    else {
+        return Vec::new();
+    };
+
+    let mut items: Vec<DockerPortMapping> = Vec::new();
+    for (container_port, bindings) in ports {
+        match bindings.as_array() {
+            Some(bindings) if !bindings.is_empty() => {
+                for binding in bindings {
+                    items.push(DockerPortMapping {
+                        container_port: container_port.to_string(),
+                        host_ip: json_string_field(binding, &["HostIp", "hostIp"])
+                            .unwrap_or("")
+                            .to_string(),
+                        host_port: json_string_field(binding, &["HostPort", "hostPort"])
+                            .unwrap_or("")
+                            .to_string(),
+                    });
+                }
+            }
+            _ => items.push(DockerPortMapping {
+                container_port: container_port.to_string(),
+                host_ip: String::new(),
+                host_port: String::new(),
+            }),
+        }
+    }
+    items.sort_by(|left, right| {
+        left.container_port
+            .cmp(&right.container_port)
+            .then_with(|| left.host_port.cmp(&right.host_port))
+    });
+    items
 }
 
 fn parse_container_mounts(value: Option<&serde_json::Value>) -> Vec<DockerContainerMount> {
