@@ -4,7 +4,7 @@
 import { T_BG_ROOT, T_BG_PANEL_ALT, T_BG_ELEVATED, T_BORDER_SUBTLE,
   T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
-  T_TERM_BG, SP_M, SP_XS, SP_S, SP_L, SP_XL } from '../model/Theme';
+  T_TERM_BG, SP_M, SP_XS, SP_S, SP_L, SP_XL, DUR_BASE, CURVE_STD } from '../model/Theme';
 import { HighlightRule, TERM_THEMES, TermTheme, ShortcutGroup, ShortcutRowData, UIPrefItem,
   setTermThemeByKey } from '../model/Types';
 import { AboutContent } from './AboutDialog';
@@ -25,6 +25,10 @@ const COL_FG_DIM: string = T_TEXT_MUTED;
 const COL_ACCENT: string = T_ACCENT;
 const COL_GREEN: string = T_SUCCESS;
 const COL_RED: string = T_DANGER;
+// 分类切换时右侧内容区的入场位移（vp）：新分类从列表移动方向的那一侧滑入
+const PREF_PAGE_SLIDE: number = 8;
+// 左侧分类行高（vp）：选中高亮条靠它算纵向落点，改行高时必须同步这里
+const PREF_ROW_H: number = 34;
 
 @Component
 export struct UIPrefsDialog {
@@ -98,6 +102,10 @@ export struct UIPrefsDialog {
   @BuilderParam hlRuleCardBuilder: (r: HighlightRule) => void;
   // ── 弹窗私有状态 ───────────────────────────────────────────────────
   @State uiPrefSel: number = 0;
+  // 右侧内容区的切换过渡状态：先瞬时归零（旧内容在这一帧就被换掉，看不到跳变），
+  // 再由 animateTo 淡入 + 位移归位，构成「换页」过渡
+  @State prefFade: number = 1;
+  @State prefShift: number = 0;
   @State cursorPickerOpen: boolean = false;
   @StorageProp('dialogPanel') dialogPanel: string = COL_PANEL;
   // 打开时定位到的分类（-1 = 默认「字体」）。侧栏 AI 面板的「设置」入口传 9（AI 助手），
@@ -178,6 +186,28 @@ export struct UIPrefsDialog {
     if (this.initialPrefSel >= 0 && this.initialPrefSel < this.uiPrefItems.length) {
       this.uiPrefSel = this.initialPrefSel;
     }
+  }
+
+  // 切换设置分类：内容区「瞬隐 → 换页 → 淡入归位」，同一次 animateTo 里顺带让左侧
+  // 列表的高亮在选中行之间过渡。
+  //
+  // 没有给右侧那 13 个 if/else 分支各挂 .transition()：一是「字体」分支是裸的
+  // @Builder 调用（this.fontPrefsContent()），通用属性挂不上去；二是新旧两页会同时
+  // 参与 Column 布局、把高度对半分，切换瞬间内容会跳一下。这里改驱动内容区自身的
+  // opacity / translate，结构完全不动。
+  private switchPref(index: number): void {
+    if (index === this.uiPrefSel) {
+      return;
+    }
+    // 位移方向跟随点击方向：往列表下方点 → 新内容从下方进来
+    this.prefShift = index > this.uiPrefSel ? PREF_PAGE_SLIDE : -PREF_PAGE_SLIDE;
+    // 归零必须放在 animateTo 外：这一步要瞬时生效，旧内容才不会被一边淡出一边替换
+    this.prefFade = 0;
+    this.getUIContext().animateTo({ duration: DUR_BASE, curve: CURVE_STD }, (): void => {
+      this.uiPrefSel = index;
+      this.prefFade = 1;
+      this.prefShift = 0;
+    });
   }
 
   // 录制轮转策略的分段选择按钮（设置 → 录制）
@@ -564,12 +594,11 @@ export struct UIPrefsDialog {
         .margin({ left: SP_S })
     }
     .width('100%')
-    .height(34)
+    .height(PREF_ROW_H)
     .padding({ left: SP_M, right: SP_M })
-    .borderRadius(RAD_XS)
-    .backgroundColor(this.uiPrefSel === index ? T_BG_ELEVATED : Color.Transparent)
+    // 背景交给列表里的那条滑动高亮，本行只负责前景配色与点击
     .onClick((): void => {
-      this.uiPrefSel = index;
+      this.switchPref(index);
     })
   }
 
@@ -622,10 +651,25 @@ export struct UIPrefsDialog {
     Row() {
           // 左侧分类列表
           Column() {
-            ForEach(this.uiPrefItems, (item: UIPrefItem, i: number) => {
-              this.UIPrefItemRow(item.icon, item.label, i)
-            }, (item: UIPrefItem): string => item.label)
+            Stack({ alignContent: Alignment.TopStart }) {
+              // 底层：整块选中高亮。落点由 uiPrefSel 换算，切换分类时它在
+              // animateTo 里被补间，视觉上就是从上一行滑到下一行。
+              Column()
+                .width('100%')
+                .height(PREF_ROW_H)
+                .borderRadius(RAD_XS)
+                .backgroundColor(T_BG_ELEVATED)
+                .translate({ y: this.uiPrefSel * PREF_ROW_H })
+              // 上层：分类行本身（背景透明，压在滑动高亮之上）
+              Column() {
+                ForEach(this.uiPrefItems, (item: UIPrefItem, i: number) => {
+                  this.UIPrefItemRow(item.icon, item.label, i)
+                }, (item: UIPrefItem): string => item.label)
+              }
+              .width('100%')
             }
+            .width('100%')
+          }
           .width(150)
           .height('100%')
           .padding({ top: SP_S, left: SP_S, right: SP_S })
@@ -1821,6 +1865,10 @@ export struct UIPrefsDialog {
           .height('100%')
           .padding(SP_XL)
           .alignItems(HorizontalAlign.Start)
+          // 分类切换过渡：起点由 switchPref 设置，animateTo 再把它推到 1 / 0。
+          // translate 是渲染层位移，不触发重排，内部 Scroll 不会因此抖动。
+          .opacity(this.prefFade)
+          .translate({ y: this.prefShift })
           }
         .layoutWeight(1)
         .width('100%')
