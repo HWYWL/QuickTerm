@@ -4,7 +4,8 @@
 //   1. 全项目 320 处 .onClick 里只有 42 处配了 .clickEffect —— 点下去没有任何反馈；
 //   2. 工具栏图标视觉盒只有 28vp，低于系统建议的最小触控热区 48vp，密集区容易误触。
 //
-// 用法：用 PressableIcon 替代「裸 SymbolGlyph + onClick」的写法。
+// 用法：用 PressableIcon / PressableImageIcon 替代「裸 SymbolGlyph + onClick」的写法。
+//       需要「悬停显示名称」时传 tip；留空则不挂载气泡（判定见 TipsEffect）。
 // 注意：ArkUI 自定义组件不能从外部链式调用 .margin()，因此常用的右间距做成入参。
 // 说明：本项目不做触觉反馈，因此不声明 ohos.permission.VIBRATE，
 //       按压反馈全部由视觉（clickEffect）承担。
@@ -34,6 +35,7 @@ export struct PressableIcon {
   @Prop padY: number = 4;
   @Prop marginRight: number = 4;
   @Prop iconId: string = '';
+  @Prop tip: string = '';                              // 悬停名称气泡；留空 = 不显示
   onTap: () => void = (): void => {};
 
   build() {
@@ -50,6 +52,7 @@ export struct PressableIcon {
       .onClick((): void => {
         this.onTap();
       })
+      .attributeModifier(new TipsEffect(this.tip))
   }
 }
 
@@ -77,6 +80,7 @@ export struct PressableImageIcon {
   @Prop padY: number = 4;
   @Prop marginRight: number = 4;
   @Prop iconId: string = '';
+  @Prop tip: string = '';                              // 悬停名称气泡；留空 = 不显示
   onTap: () => void = (): void => {};
 
   build() {
@@ -93,6 +97,7 @@ export struct PressableImageIcon {
       .onClick((): void => {
         this.onTap();
       })
+      .attributeModifier(new TipsEffect(this.tip))
   }
 }
 
@@ -122,3 +127,28 @@ export class PressEffect implements AttributeModifier<CommonAttribute> {
 export const PRESS_LIGHT: PressEffect = new PressEffect(ClickEffectLevel.LIGHT, 0.94);
 // 会话卡片、文件行、大块可点区域
 export const PRESS_HEAVY: PressEffect = new PressEffect(ClickEffectLevel.HEAVY, 0.96);
+
+/**
+ * 悬停名称气泡（bindTips）修饰器。
+ *
+ * 气泡文案每个调用点都不一样，做不成 PRESS_LIGHT 那样的共享常量，所以这里把
+ * 「空文案不挂载」的判断收进 applyNormalAttribute：调用点只声明 tip 即可，
+ * 没填 tip 的图标不会在悬停时弹出一个空气泡。
+ *
+ * 不用 bindPopup 替代：bindPopup 默认 autoCancel，气泡弹出期间落在气泡外的点击
+ * 会被它消费用于关闭气泡，于是「悬停→单击」会点不动（见 ActivityBar 的同类踩坑）。
+ * bindTooltip 在 HarmonyOS 26 的 SDK 里已移除，所以这里只能用 bindTips。
+ */
+export class TipsEffect implements AttributeModifier<CommonAttribute> {
+  private message: string;
+
+  constructor(message: string) {
+    this.message = message;
+  }
+
+  applyNormalAttribute(instance: CommonAttribute): void {
+    if (this.message.length > 0) {
+      instance.bindTips(this.message);
+    }
+  }
+}

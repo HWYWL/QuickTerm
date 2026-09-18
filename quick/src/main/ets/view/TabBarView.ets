@@ -164,6 +164,7 @@ export struct TabBarView {
           .onClick((): void => {
             this.onShowSidebar();
           })
+          .bindTips('展开快速连接')
       }
       Scroll() {
         Row({ space: 2 }) {
@@ -197,6 +198,7 @@ export struct TabBarView {
       // 表达不了「资产」这层业务含义。走 PressableImageIcon 以共用同一套尺寸约定。
       PressableImageIcon({
         icon: $r('app.media.ic_asset'),
+        tip: '资产大盘',
         onTap: (): void => {
           this.onDashboard();
         },
@@ -206,6 +208,7 @@ export struct TabBarView {
       // 占着左侧常驻的一级入口不划算，放在资产右侧的手动操作区更合适。
       PressableImageIcon({
         icon: $r('app.media.ic_docker'),
+        tip: '容器管理',
         onTap: (): void => {
           this.onDocker();
         },
@@ -214,6 +217,7 @@ export struct TabBarView {
       // 批量命令执行按钮（多选服务器并行执行）
       PressableIcon({
         icon: $r('sys.symbol.square_grid_2x2'),
+        tip: '批量命令执行',
         onTap: (): void => {
           this.onBatchExec();
         },
@@ -222,6 +226,7 @@ export struct TabBarView {
       // 命令片段按钮（点击弹出片段面板：发送常用命令到当前终端）
       PressableIcon({
         icon: $r('sys.symbol.keyboard'),
+        tip: '命令片段',
         onTap: (): void => {
           this.onSnippets();
         },
@@ -230,6 +235,7 @@ export struct TabBarView {
       // SSH 密钥管理按钮（生成 / 导入 / 查看公钥 / 装到服务器）
       PressableIcon({
         icon: $r('sys.symbol.key'),
+        tip: 'SSH 密钥',
         onTap: (): void => {
           this.onKeys();
         },
@@ -239,6 +245,7 @@ export struct TabBarView {
       PressableIcon({
         icon: $r('sys.symbol.gearshape'),
         glyph: 18,
+        tip: '设置',
         iconId: 'settings_gear',
         onTap: (): void => {
           this.onSettings();
@@ -260,6 +267,7 @@ export struct TabBarView {
           .onClick((): void => {
             this.onShowMonitor();
           })
+          .bindTips('展开运行状态')
       }
     }
     .width('100%')
