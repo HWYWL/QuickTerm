@@ -126,9 +126,58 @@ export const PALETTE_APPLE: UiPalette = {
   btnNeutral: '#f0f0f0',
 };
 
+/**
+ * Apple（液态玻璃）—— iOS 26 / macOS 26 的 Liquid Glass 观感。
+ *
+ * 与上面的「Apple 磨砂」共用同一套 Apple 色值来源（awesome-design-md 的
+ * apple/DESIGN.md），差别在**材料**而非色相：
+ *   磨砂 = 静态 backdrop-blur，表面偏 parchment（#f5f5f7），发丝描边；
+ *   液态玻璃 = 更透亮的表面（近白、alpha 更低）+ 更活的氛围渐变底 +
+ *              镜面高光描边（由 Index/DialogShell/ActivityBar 按 liquidGlass 标记叠加）。
+ *
+ * 文字仍取 ink/body 近黑（#0b1220，比 #1d1d1f 再冷一档）—— 玻璃面板透出的
+ * 彩色氛围底会让纯黑更显脏，偏冷的中性近黑在彩色底上对比度最稳。
+ * 描边取冷调蓝灰（#c9d6e6 系）而非中性灰，与玻璃的冷色高光同调。
+ */
+export const PALETTE_APPLE_LIQUID: UiPalette = {
+  key: 'apple-liquid',
+  bgRoot: '#eef3fa',
+  bgPanel: '#ffffff',
+  bgPanelAlt: '#f7faff',
+  bgElevated: '#ffffff',
+  bgHover: '#e9eef6',
+  bgActive: '#dde5f0',
+  tabActiveBg: '#ffffff',
+  tabActiveBorder: '#c9d6e6',
+  borderSubtle: '#c9d6e6',
+  borderStrong: '#aec2d9',
+  textPrimary: '#0b1220',
+  textSecondary: '#2b3648',
+  textMuted: '#6b7789',
+  btnSecondary: '#eef3fa',
+  btnSecondaryPress: '#dfe8f4',
+  accent: '#0a84ff',
+  accentHover: '#3399ff',
+  accentPressed: '#0069d9',
+  success: '#128a3f',
+  warning: '#9a6300',
+  danger: '#c9242c',
+  deleteRed: '#d0021b',
+  termBg: '#f7f9fc',
+  termFg: '#0b1220',
+  inputBg: '#ffffff',
+  btnNeutral: '#e7edf6',
+};
+
 /** 主题 key → 调色板（未知 key 回退原有） */
 export function paletteOf(key: string): UiPalette {
-  return key === PALETTE_APPLE.key ? PALETTE_APPLE : PALETTE_ORIGINAL;
+  if (key === PALETTE_APPLE.key) {
+    return PALETTE_APPLE;
+  }
+  if (key === PALETTE_APPLE_LIQUID.key) {
+    return PALETTE_APPLE_LIQUID;
+  }
+  return PALETTE_ORIGINAL;
 }
 
 // ── 当前生效的颜色 token。export let：可被 applyUiPalette 重新赋值 ──────────

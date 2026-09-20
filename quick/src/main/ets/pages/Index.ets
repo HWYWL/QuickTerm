@@ -589,6 +589,11 @@ struct Index {
     return appThemeOf(this.appThemeKey).frosted;
   }
 
+  // 液态玻璃主题：在磨砂基础上再叠镜面高光（更透的表面 + 半透明白描边 + 冷色柔光）
+  themeLiquidGlass(): boolean {
+    return appThemeOf(this.appThemeKey).liquidGlass;
+  }
+
   // 主题自带的氛围背景层；无则 null（磨砂必须靠它才看得见效果）
   themeBackdrop(): WallpaperPreset | null {
     return appThemeOf(this.appThemeKey).backdrop;
@@ -619,6 +624,11 @@ struct Index {
     if (theme.supportsWallpaper) {
       this.dialogOpacity = this.dialogOpacityPref;
       this.dockOpacity = this.dockOpacityPref;
+    } else if (theme.liquidGlass) {
+      // 液态玻璃：表面比磨砂更透（磨砂 82，玻璃 68），让背后的彩色氛围底
+      // 可感地透上来 —— 这正是「液态」与「磨砂」观感上的分水岭。
+      this.dialogOpacity = 68;
+      this.dockOpacity = 68;
     } else if (theme.frosted) {
       // 磨砂主题：面板留在 DESIGN.md 的「80% 半透明 + backdrop-blur」上
       this.dialogOpacity = 82;
@@ -641,10 +651,10 @@ struct Index {
     const theme = appThemeOf(this.appThemeKey);
     // 非壁纸主题：表面色直接取主题的表面阶梯，不透明、不参与遮罩/透明度
     if (!theme.supportsWallpaper) {
-      // 磨砂主题：内容层/面板保持半透明（背后氛围层透出 + backdrop-blur 成磨砂玻璃）；
-      // 其余主题固定不透明表面。
-      const surfaceA = theme.frosted ? 78 : 100;
-      const panelA = theme.frosted ? 82 : 100;
+      // 磨砂 / 液态玻璃主题：内容层/面板保持半透明（背后氛围层透出 + backdrop-blur
+      // 成玻璃）；其余主题固定不透明表面。液态玻璃的 alpha 再低一档，透出更多氛围色。
+      const surfaceA = theme.liquidGlass ? 62 : (theme.frosted ? 78 : 100);
+      const panelA = theme.liquidGlass ? 68 : (theme.frosted ? 82 : 100);
       AppStorage.setOrCreate('wallpaperTint', withAlpha(theme.surface, surfaceA));
       AppStorage.setOrCreate('dialogPanel', theme.panel);
       AppStorage.setOrCreate('dialogSidebar', theme.sidebar);
@@ -657,6 +667,8 @@ struct Index {
       AppStorage.setOrCreate('themeOwnsSurfaces', 1);
       // 磨砂开关：活动栏需要它决定要不要做背景模糊
       AppStorage.setOrCreate('themeFrosted', theme.frosted ? 1 : 0);
+      // 液态玻璃开关：Index / DialogShell / ActivityBar 三处表面据此叠加镜面高光
+      AppStorage.setOrCreate('themeLiquidGlass', theme.liquidGlass ? 1 : 0);
       return;
     }
 
@@ -706,6 +718,7 @@ struct Index {
     AppStorage.setOrCreate('themeDockBase', T_BG_PANEL);
     AppStorage.setOrCreate('themeOwnsSurfaces', 0);
     AppStorage.setOrCreate('themeFrosted', 0);
+    AppStorage.setOrCreate('themeLiquidGlass', 0);
   }
 
   // 当前壁纸是否为图片类（遮罩滑条仅图片壁纸时生效；纯色壁纸无需遮罩）
@@ -12299,7 +12312,9 @@ struct Index {
           .radialGradient({
             center: ['50%', '50%'],
             radius: '50%',
-            colors: [[this.glowHex(g, '2E'), 0], [this.glowHex(g, '12'), 0.55],
+            // 液态玻璃把光晕提亮一档：表面更透，背后的彩色要更明显才看得出「液态」
+            colors: [[this.glowHex(g, this.themeLiquidGlass() ? '42' : '2E'), 0],
+              [this.glowHex(g, this.themeLiquidGlass() ? '18' : '12'), 0.55],
               [this.glowHex(g, '00'), 1]]
           })
           .position({ x: (g.x - g.size / 2) + '%', y: (g.y - g.size / 2) + '%' })
@@ -12674,8 +12689,9 @@ struct Index {
       .height('100%')
       // 壁纸蒙层：有壁纸时为半透明根色（壁纸从其下透出），无壁纸时不透明
       .backgroundColor(this.wallpaperTint)
-      // 磨砂主题：内容层对背后的氛围层做背景模糊（DESIGN.md 的 backdrop-filter blur）
-      .backdropBlur(this.themeFrosted() ? 28 : 0)
+      // 磨砂/液态玻璃主题：内容层对背后的氛围层做背景模糊（DESIGN.md 的 backdrop-filter blur）。
+      // 液态玻璃再加大一档半径，表面更透时模糊要更厚才不显脏。
+      .backdropBlur(this.themeFrosted() ? (this.themeLiquidGlass() ? 34 : 28) : 0)
       .padding({ top: this.topAvoidVp })
 
       if (this.showSessionDialog) {

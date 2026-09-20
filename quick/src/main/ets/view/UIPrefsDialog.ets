@@ -769,7 +769,9 @@ export struct UIPrefsDialog {
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
 
-                Text('「' + this.activeTheme().name + '」固定使用不透明的表面阶梯：')
+                Text(this.activeTheme().frosted
+                  ? '「' + this.activeTheme().name + '」使用半透明玻璃表面，描边取表面阶梯色：'
+                  : '「' + this.activeTheme().name + '」固定使用不透明的表面阶梯：')
                   .fontSize(FONT_XS)
                   .fontColor(T_TEXT_SECONDARY)
                   .width('100%')
@@ -1436,7 +1438,7 @@ export struct UIPrefsDialog {
                     Text('主题')
                       .fontSize(FONT_S)
                       .fontColor(COL_FG)
-                    Text('整体外观的表面色。除「原有」外的主题固定使用不透明表面，不支持壁纸、遮罩与面板透明度。')
+                    Text('整体外观的表面色。除「原有」外的主题不使用壁纸体系；磨砂与液态玻璃主题的表面是半透明的，其余主题固定使用不透明表面阶梯。')
                       .fontSize(FONT_XS)
                       .fontColor(COL_FG_DIM)
                       .margin({ top: 3 })
@@ -1469,7 +1471,8 @@ export struct UIPrefsDialog {
                             .fontSize(FONT_XS)
                             .fontColor(COL_FG_DIM)
                             .maxLines(2)
-                          Text(t.source + (t.supportsWallpaper ? ' · 支持壁纸' : ' · 不使用壁纸'))
+                          Text(t.source + (t.supportsWallpaper ? ' · 支持壁纸' : ' · 不使用壁纸')
+                            + (t.liquidGlass ? ' · 液态玻璃' : ''))
                             .fontSize(FONT_XS)
                             .fontColor(COL_FG_DIM)
                         }

@@ -29,7 +29,7 @@
 //   起点。项目里其他能正常拖的组件（RdpDiagnosticsHud）手势也都是内联的。
 //   改这里时务必保持手势链内联，不要再抽成方法或 Builder。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_STRONG, T_BORDER_SUBTLE, T_BG_ELEVATED,
-  FONT_L, SP_S, SP_M, SP_L, DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_ENTER,
+  FONT_L, SP_S, SP_M, SP_L, RAD_L, DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_ENTER,
   DIALOG_MASK, DIALOG_RADIUS, DIALOG_BLUR, DIALOG_MAX_H, DIALOG_W_RATIO,
   DIALOG_ENTER_SCALE, withAlpha } from '../model/Theme';
 import { PressableIcon } from './Pressable';
@@ -81,6 +81,8 @@ export struct DialogShell {
   // 与新主题的其余表面（内容区/侧栏/活动栏）不一致。
   @StorageProp('themeOwnsSurfaces') themeOwnsSurfaces: number = 0;
   @StorageProp('dialogPanel') themePanel: string = T_BG_ELEVATED;
+  // 液态玻璃主题（1 = 开）：描边换成半透明白（玻璃边缘受光）、投影转冷调
+  @StorageProp('themeLiquidGlass') themeLiquidGlass: number = 0;
   // 分享截图用：置 true 时面板底色完全透明 —— componentSnapshot 单独渲染节点时
   // 会把半透明底色渲染成不透明，弹窗透明度偏好在截图里失效；
   // 玻璃层改由分享图按同一 alpha 自己合成（见 DashboardDialog.captureShareImage）
@@ -175,7 +177,12 @@ export struct DialogShell {
       .borderRadius(DIALOG_RADIUS)
       // 组件 id：供调用方按 id 取组件（截图等），默认值见 panelId 声明
       .id(this.panelId)
-      .border({ width: 1, color: T_BORDER_STRONG })
+      // 液态玻璃：1px 白描边 = 玻璃边缘的镜面高光（宽度不变，不引起布局跳动）
+      .border({ width: 1, color: this.themeLiquidGlass === 1 ? '#B3FFFFFF' : T_BORDER_STRONG })
+      // 液态玻璃的投影取冷调：玻璃浮在彩色氛围底上，纯黑影会显脏
+      .shadow(this.themeLiquidGlass === 1
+        ? { radius: RAD_L, color: withAlpha('#1a3a6b', 34), offsetX: 0, offsetY: SP_S }
+        : { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 })
       // 拖拽偏移（相对居中位置）；panelDraggable 关闭时恒为 0
       .translate({ x: this.offX, y: this.offY })
       // 拖动手势：统一绑在卡片根容器上，标题栏是卡片的一部分，抓标题栏即可拖动。

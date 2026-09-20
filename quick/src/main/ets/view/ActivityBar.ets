@@ -60,6 +60,8 @@ export struct ActivityBar {
   @StorageProp('themeDockBase') themeDockBase: string = T_BG_PANEL;
   // 磨砂主题（1 = 开）：底座对背后的氛围层做背景模糊
   @StorageProp('themeFrosted') themeFrosted: number = 0;
+  // 液态玻璃主题（1 = 开）：在磨砂基础上再叠半透明白描边（玻璃受光的镜面高光）
+  @StorageProp('themeLiquidGlass') themeLiquidGlass: number = 0;
 
   // 功能项：数组顺序即栏内自上而下的顺序
   // 容器（Docker）已移到标题栏工具栏、资产图标右侧：它是低频的「按需查看」，
@@ -162,8 +164,17 @@ export struct ActivityBar {
       .borderRadius(RAD_FULL)
       .backgroundColor(withAlpha(this.themeDockBase, this.dockOpacity))
       // 磨砂主题：底座对背后氛围层做背景模糊（与内容层/弹窗同一套磨砂规则）
-      .backdropBlur(this.themeFrosted === 1 ? 28 : 0)
-      .shadow({ radius: RAD_M, color: withAlpha('#000000', 45), offsetX: 0, offsetY: SP_XS })
+      .backdropBlur(this.themeFrosted === 1 ? (this.themeLiquidGlass === 1 ? 34 : 28) : 0)
+      // 液态玻璃：半透明白描边 = 玻璃边缘受光的镜面高光；其余主题不描边（不留 1px 占位）
+      .border(this.themeLiquidGlass === 1
+        ? { width: 1, color: '#B3FFFFFF' }
+        : { width: 0, color: '#00000000' })
+      // 液态玻璃的投影取冷调（玻璃在彩色氛围底上投出的影是偏蓝的，纯黑会显脏）
+      .shadow({
+        radius: RAD_M,
+        color: this.themeLiquidGlass === 1 ? withAlpha('#1a3a6b', 38) : withAlpha('#000000', 45),
+        offsetX: 0, offsetY: SP_XS
+      })
     }
     .width(RAIL_W)
     .height('100%')

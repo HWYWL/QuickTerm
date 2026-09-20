@@ -15,6 +15,9 @@
  *  3. 文档「Elevation & Depth」如声明无阴影、层级靠表面阶梯，则该主题的面板一律
  *     不透明（100%），不做毛玻璃 —— 这类主题同时也不支持壁纸（supportsWallpaper=false，
  *     由 Index.applyAppTheme 把面板/活动栏透明度强制为 100，设置页不再暴露透明度项）。
+ *     例外：文档明确要求 backdrop-filter 的主题（Apple）走 frosted/liquidGlass ——
+ *     它们同样不支持壁纸，但面板保持半透明并叠加 backdrop-blur；
+ *     liquidGlass 再加强为「更透 + 半透明白描边 + 冷调柔光」的液态玻璃观感。
  *
  * 新增主题：往 APP_THEMES 里加一条即可，设置页会自动列出；
  * 终端配色在 TERM_THEMES（model/Types.ets）里同步加一条同名 key。
@@ -45,6 +48,13 @@ export interface AppTheme {
   /** 磨砂玻璃主题：表面半透明 + 背景模糊（DESIGN.md 的 backdrop-filter blur 规则） */
   frosted: boolean;
   /**
+   * 液态玻璃主题（Apple Liquid Glass）：在 frosted 的基础上再叠一层镜面高光 ——
+   * 表面更透（alpha 更低）、描边改为半透明白、外加一圈冷色柔光，模拟玻璃边缘受光。
+   * 仅当 frosted 也为 true 时有意义；由 AppStorage 的 `themeLiquidGlass` 广播给
+   * Index / DialogShell / ActivityBar 三处表面。
+   */
+  liquidGlass: boolean;
+  /**
    * 主题自带的氛围背景层（非用户壁纸）。磨砂要靠「背后有可模糊的内容」才看得见，
    * 纯色根背景上做 backdrop-blur 等于什么都没发生，所以磨砂主题自带一层
    * 柔和渐晕垫在后面。为 null 表示不需要（原有主题由壁纸层承担）。
@@ -69,6 +79,27 @@ const APPLE_BACKDROP: WallpaperPreset = {
   ],
 };
 
+/**
+ * Apple 液态玻璃的氛围底：比磨砂那层更「活」——多团高饱和弥散光晕铺在冷调
+ * 渐变上，让玻璃面板透出可折射的彩色内容。液态玻璃的关键是「背后有内容」，
+ * 纯色底上做 backdrop-blur 只会得到一块雾，看不出玻璃感。
+ *
+ * 色相仍克制在 Apple 的系统色轮内（蓝 / 粉 / 薄荷 / 暖黄），不引入品牌外的第二强调色
+ * —— 那抹蓝只是氛围，交互强调色依旧只有 Action Blue / 系统蓝。
+ */
+const APPLE_LIQUID_BACKDROP: WallpaperPreset = {
+  id: 'apple-liquid',
+  label: 'Apple 液态玻璃',
+  base: '#dfe9f7',
+  stops: [['#eaf2ff', 0], ['#dbe7f8', 0.5], ['#e9e2f7', 1]],
+  glows: [
+    { color: '#6aa8ff', x: 16, y: 12, size: 96 },
+    { color: '#ff9ec4', x: 86, y: 20, size: 84 },
+    { color: '#8ee6d0', x: 64, y: 90, size: 92 },
+    { color: '#ffd08a', x: 12, y: 80, size: 74 },
+  ],
+};
+
 /** 默认主题（即历史外观：GitHub Dark 表面色 + 壁纸体系） */
 export const APP_THEME_DEFAULT: string = 'quickterm-original';
 
@@ -87,6 +118,7 @@ export const APP_THEMES: AppTheme[] = [
     ladder: [T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED],
     supportsWallpaper: true,
     frosted: false,
+    liquidGlass: false,
     backdrop: null,
     termThemeKey: '',
   },
@@ -102,6 +134,7 @@ export const APP_THEMES: AppTheme[] = [
     ladder: ['#07080a', '#0d0d0d', '#101111', '#121212'],
     supportsWallpaper: false,
     frosted: false,
+    liquidGlass: false,
     backdrop: null,
     termThemeKey: 'raycast',
   },
@@ -117,8 +150,25 @@ export const APP_THEMES: AppTheme[] = [
     ladder: ['#ffffff', '#f5f5f7', '#fafafc', '#e0e0e0'],
     supportsWallpaper: false,
     frosted: true,
+    liquidGlass: false,
     backdrop: APPLE_BACKDROP,
     termThemeKey: 'apple-light',
+  },
+  {
+    key: 'apple-liquid',
+    name: 'Apple 液态玻璃',
+    desc: '彩色氛围底 + 高透玻璃表面，边缘带镜面高光；近黑墨文字，交互色仍只有系统蓝。',
+    source: 'awesome-design-md / apple',
+    canvas: '#eef3fa',          // 无氛围底时的兜底根色（冷调近白）
+    surface: '#ffffff',         // 内容区 / 终端底：高透白玻璃（alpha 由 Index 压到 62）
+    panel: '#ffffff',           // 弹窗面板：高透白玻璃（alpha 68），镜像高光描边
+    sidebar: '#ffffff',         // 侧栏 / 活动栏底座
+    ladder: ['#eef3fa', '#ffffff', '#f7faff', '#c9d6e6'],
+    supportsWallpaper: false,
+    frosted: true,
+    liquidGlass: true,
+    backdrop: APPLE_LIQUID_BACKDROP,
+    termThemeKey: 'apple-liquid-light',
   },
 ];
 

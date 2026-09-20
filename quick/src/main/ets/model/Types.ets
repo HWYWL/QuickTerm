@@ -70,6 +70,11 @@ export const TERM_THEMES: TermTheme[] = [
   // 红/绿/黄/蓝取 Apple 的语义色（深色档保证在白色底上的对比度），
   // 亮色档整体提亮一档。刻意避开 Action Blue 之外的第二个品牌色。
   { key: 'apple-light', name: 'Apple Light', fg: '#1d1d1f', ansi16: ['#1d1d1f', '#c9252d', '#1d8a3f', '#a86a00', '#0066cc', '#8f3fa8', '#0b7285', '#7a7a7a', '#555555', '#d9484f', '#28a04c', '#bf7c00', '#2997ff', '#a855c4', '#0f8fa3', '#1d1d1f'] },
+  // 与 model/AppTheme.ets 的 apple-liquid 外观主题配套（液态玻璃）。
+  // 与 apple-light 同源，但玻璃面板透出的彩色氛围底会压低文字对比度，
+  // 故深色档整体再压深一档、前景取更冷的近黑（#0b1220），保证白玻璃上依旧锐利；
+  // 亮色档不追高亮度，克制在能看清的区间，避免彩色底上「亮色反而糊」。
+  { key: 'apple-liquid-light', name: 'Apple Liquid Glass', fg: '#0b1220', ansi16: ['#0b1220', '#b3161f', '#0f7a36', '#8a5a00', '#0a6fd6', '#7b3399', '#0a6a7d', '#6b7789', '#4a5666', '#cf3038', '#149146', '#a86f00', '#0a84ff', '#9440b8', '#0d8398', '#0b1220'] },
 ];
 
 let activeTheme: TermTheme = TERM_THEMES[0];
