@@ -1,7 +1,7 @@
 // 隧道添加对话框（从 Index.ets 抽出）
 // 表单字段经 @Link 双向绑定回父组件，启动/关闭走回调。
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_BTN_SECONDARY,
-  T_BORDER_STRONG, T_BG_ELEVATED, FONT_XS, RAD_XS, SP_L, SP_M, SP_S, SP_XS } from '../model/Theme';
+  T_BORDER_STRONG, T_BG_ELEVATED, FONT_XS, RAD_XS, BTN_TYPE, SP_L, SP_M, SP_S, SP_XS } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 
 // 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
@@ -134,6 +134,7 @@ export struct TunnelDialog {
 
         Row({ space: SP_M }) {
           Button('取消')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_XS)
@@ -143,6 +144,7 @@ export struct TunnelDialog {
               this.onClose();
             })
           Button('启动')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_XS)

@@ -56,12 +56,15 @@ export struct ActivityBar {
   @State hoverKey: string = '';
   // 底座不透明度：设置里「dock 活动栏透明度」的 AppStorage 副本，滑条一动这里跟着变
   @StorageProp('dockOpacity') dockOpacity: number = 65;
-  // 底座底色：原有主题 = T_BG_PANEL（历史外观）；非壁纸主题 = 该主题的侧栏表面色
+  // 底座底色：百搭主题 = T_BG_PANEL（历史外观）；非壁纸主题 = 该主题的侧栏表面色
   @StorageProp('themeDockBase') themeDockBase: string = T_BG_PANEL;
   // 磨砂主题（1 = 开）：底座对背后的氛围层做背景模糊
   @StorageProp('themeFrosted') themeFrosted: number = 0;
   // 液态玻璃主题（1 = 开）：在磨砂基础上再叠半透明白描边（玻璃受光的镜面高光）
   @StorageProp('themeLiquidGlass') themeLiquidGlass: number = 0;
+  // 立体浮雕主题（Windows 98，1 = 开）：底座画凹凸边、不投影。
+  // 直角由 applyUiPalette 把 RAD_FULL 清零实现（底座与各图标项用的都是 RAD_FULL）
+  @StorageProp('themeBevel') themeBevel: number = 0;
 
   // 功能项：数组顺序即栏内自上而下的顺序
   // 容器（Docker）已移到标题栏工具栏、资产图标右侧：它是低频的「按需查看」，
@@ -165,13 +168,24 @@ export struct ActivityBar {
       .backgroundColor(withAlpha(this.themeDockBase, this.dockOpacity))
       // 磨砂主题：底座对背后氛围层做背景模糊（与内容层/弹窗同一套磨砂规则）
       .backdropBlur(this.themeFrosted === 1 ? (this.themeLiquidGlass === 1 ? 34 : 28) : 0)
-      // 液态玻璃：半透明白描边 = 玻璃边缘受光的镜面高光；其余主题不描边（不留 1px 占位）
-      .border(this.themeLiquidGlass === 1
-        ? { width: 1, color: '#B3FFFFFF' }
-        : { width: 0, color: '#00000000' })
-      // 液态玻璃的投影取冷调（玻璃在彩色氛围底上投出的影是偏蓝的，纯黑会显脏）
+      // 描边分三条路：
+      //   Win98   = 内圈浮雕（上/左白、下/右灰），外圈见下面的 outline
+      //   液态玻璃 = 半透明白描边（玻璃边缘受光的镜面高光）
+      //   其余     = 不描边（不留 1px 占位）
+      .border(this.themeBevel === 1
+        ? { width: 1, color: { top: '#FFFFFF', left: '#FFFFFF', bottom: '#808080', right: '#808080' } }
+        : (this.themeLiquidGlass === 1
+          ? { width: 1, color: '#B3FFFFFF' }
+          : { width: 0, color: '#00000000' }))
+      // Win98 浮雕的外圈（与 DialogShell 同一套画法：outline 画在边框外且不占布局）
+      .outline(this.themeBevel === 1
+        ? { width: 1, style: OutlineStyle.SOLID, radius: 0,
+            color: { top: '#DFDFDF', left: '#DFDFDF', bottom: '#000000', right: '#000000' } }
+        : { width: 0, style: OutlineStyle.SOLID, radius: 0, color: '#00000000' })
+      // 投影：液态玻璃取冷调（玻璃浮在彩色氛围底上，纯黑影显脏）；
+      // Win98 完全不投影 —— 那套 UI 的层级靠凹凸边表达，加阴影就不像了
       .shadow({
-        radius: RAD_M,
+        radius: this.themeBevel === 1 ? 0 : RAD_M,
         color: this.themeLiquidGlass === 1 ? withAlpha('#1a3a6b', 38) : withAlpha('#000000', 45),
         offsetX: 0, offsetY: SP_XS
       })

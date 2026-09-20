@@ -10,7 +10,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DOMAIN } from '../common/AppConstants';
 import { COL_ACCENT, COL_BORDER, COL_FG, COL_FG_DIM } from '../model/remote/TerminalColors';
-import { FONT_S, FONT_XS, RAD_XS, SP_M, SP_S, SP_XS, T_BTN_SECONDARY } from '../model/Theme';
+import { FONT_S, FONT_XS, RAD_XS, BTN_TYPE, SP_M, SP_S, SP_XS, T_BTN_SECONDARY } from '../model/Theme';
 
 @Component
 export struct SftpPathToolbar {
@@ -95,6 +95,7 @@ export struct SftpPathToolbar {
           this.onGoUp();
         })
       Button('上传')
+        .type(BTN_TYPE)
         .height(28)
         .fontSize(FONT_XS)
         .backgroundColor(COL_ACCENT)
@@ -105,6 +106,7 @@ export struct SftpPathToolbar {
           this.onUpload();
         })
       Button('记录')
+        .type(BTN_TYPE)
         .height(28)
         .fontSize(FONT_XS)
         .backgroundColor(T_BTN_SECONDARY)
@@ -116,6 +118,7 @@ export struct SftpPathToolbar {
           this.onOpenTransfers();
         })
       Button('刷新')
+        .type(BTN_TYPE)
         .height(28)
         .fontSize(FONT_XS)
         .backgroundColor(T_BTN_SECONDARY)

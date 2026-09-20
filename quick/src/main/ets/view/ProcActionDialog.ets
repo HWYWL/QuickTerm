@@ -16,7 +16,7 @@ import testNapi from 'libquick.so';
 import { TermTab, ProcRow, CausalityNode, CausalityWarning } from '../model/TermTab';
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, T_BORDER_SUBTLE,
   T_SUCCESS, T_DANGER, T_ACCENT, T_WARNING, FONT_XS, RAD_XS, T_BG_ELEVATED,
-  T_BTN_SECONDARY, withAlpha, SP_M, SP_S, SP_XS } from '../model/Theme';
+  T_BTN_SECONDARY, BTN_TYPE, withAlpha, SP_M, SP_S, SP_XS } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 
 // 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
@@ -344,6 +344,7 @@ export struct ProcActionDialog {
           this.procCardHead('操作')
           Column({ space: SP_S }) {
             Button('复制命令行')
+              .type(BTN_TYPE)
               .width('100%')
               .height(34)
               .fontSize(FONT_XS)
@@ -353,6 +354,7 @@ export struct ProcActionDialog {
                 this.copyCommand();
               })
             Button('查看监听端口')
+              .type(BTN_TYPE)
               .width('100%')
               .height(34)
               .fontSize(FONT_XS)
@@ -362,6 +364,7 @@ export struct ProcActionDialog {
                 this.runAction('ports', '监听端口');
               })
             Button('降低优先级 (nice 10)')
+              .type(BTN_TYPE)
               .width('100%')
               .height(34)
               .fontSize(FONT_XS)
@@ -371,6 +374,7 @@ export struct ProcActionDialog {
                 this.runAction('nice', '降低优先级');
               })
             Button('终止进程 (SIGTERM)')
+              .type(BTN_TYPE)
               .width('100%')
               .height(34)
               .fontSize(FONT_XS)
@@ -382,6 +386,7 @@ export struct ProcActionDialog {
                     + this.row.command);
               })
             Button('强制终止 (SIGKILL)')
+              .type(BTN_TYPE)
               .width('100%')
               .height(34)
               .fontSize(FONT_XS)

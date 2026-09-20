@@ -8,7 +8,7 @@ import { Session, envLabel, envColor } from '../model/Session';
 import { WelcomeRow } from '../model/Types';
 import { T_BG_ROOT, T_BG_PANEL, T_BG_ELEVATED, T_BG_HOVER, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DELETE_RED, T_SUCCESS, T_DANGER,
-  FONT_XS, FONT_S, FONT_M, RAD_XS, RAD_S, withAlpha, SP_XS, SP_XL, SP_M, SP_S } from '../model/Theme';
+  FONT_XS, FONT_S, FONT_M, RAD_XS, RAD_S, BTN_TYPE, withAlpha, SP_XS, SP_XL, SP_M, SP_S } from '../model/Theme';
 import { hitRegion } from './Pressable';
 
 const ROW_H: number = 36;
@@ -362,6 +362,7 @@ export struct WelcomeView {
         }
         .alignItems(VerticalAlign.Center)
       }
+      .type(BTN_TYPE)
       .layoutWeight(1)
       .height(30)
       .backgroundColor(T_BG_ELEVATED)
@@ -381,6 +382,7 @@ export struct WelcomeView {
         }
         .alignItems(VerticalAlign.Center)
       }
+      .type(BTN_TYPE)
       .layoutWeight(1)
       .height(30)
       .backgroundColor(T_BG_ELEVATED)
@@ -442,6 +444,7 @@ export struct WelcomeView {
                 .fontColor(T_TEXT_PRIMARY)
                 .layoutWeight(1)
               Button('+ 新建会话')
+                .type(BTN_TYPE)
                 .height(32)
                 .fontSize(FONT_S)
                 .backgroundColor(T_ACCENT)
@@ -461,6 +464,7 @@ export struct WelcomeView {
           // 侧栏模式：新建按钮独立占满一行（对应桌面版 compact PrimaryButton）
           if (this.compact) {
             Button('+ 新建会话')
+              .type(BTN_TYPE)
               .width('100%')
               .height(32)
               .fontSize(FONT_S)

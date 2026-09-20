@@ -1,7 +1,7 @@
 // 通用单行文本输入弹窗（新建分组 / 重命名分组 / 标签重命名）
 // 外壳（蒙层 + 面板 + 标题栏 + 进场动效 + 透明度合成）统一走 DialogShell（P2）
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_ACCENT, T_INPUT_BG, T_BTN_NEUTRAL,
-  FONT_S, RAD_XS, SP_S, SP_M, SP_L, DIALOG_W_S } from '../model/Theme';
+  FONT_S, RAD_XS, BTN_TYPE, SP_S, SP_M, SP_L, DIALOG_W_S } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 
 @Component
@@ -63,6 +63,7 @@ export struct TextInputDialog {
         })
       Row({ space: SP_S }) {
         Button('取消')
+          .type(BTN_TYPE)
           .layoutWeight(1)
           .height(34)
           .fontSize(FONT_S)
@@ -72,6 +73,7 @@ export struct TextInputDialog {
             this.onCancel();
           })
         Button('确定')
+          .type(BTN_TYPE)
           .layoutWeight(1)
           .height(34)
           .fontSize(FONT_S)

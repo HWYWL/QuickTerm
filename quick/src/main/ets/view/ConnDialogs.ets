@@ -1,7 +1,7 @@
 // 连接 / 认证相关弹窗（从 Index.ets 抽出）
 // 这类弹窗由原生事件驱动，数据由父组件传入、动作走回调。
 import { T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
-  T_BG_ELEVATED, FONT_XS, FONT_S, RAD_XS, T_DANGER, SP_S, SP_XL, SP_L } from '../model/Theme';
+  T_BG_ELEVATED, FONT_XS, FONT_S, RAD_XS, BTN_TYPE, T_DANGER, SP_S, SP_XL, SP_L } from '../model/Theme';
 // 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
 import { T_TEXT_PRIMARY as COL_FG, T_BG_ELEVATED as COL_PANEL } from '../model/Theme';
 import { QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpPrompt } from '../model/Types';
@@ -53,6 +53,7 @@ export struct QuickHostKeyDialog {
           .textAlign(TextAlign.Center)
         Row({ space: SP_S }) {
           Button('拒绝')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_XS)
@@ -63,6 +64,7 @@ export struct QuickHostKeyDialog {
               this.onSubmit(false);
             })
           Button('信任并继续')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_XS)
@@ -143,6 +145,7 @@ export struct QuickAuthDialog {
           })
         Row({ space: SP_S }) {
           Button('取消')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_XS)
@@ -153,6 +156,7 @@ export struct QuickAuthDialog {
               this.onCancel();
             })
           Button('确定')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_XS)
@@ -231,6 +235,7 @@ export struct QuickOtpDialog {
           })
         Row({ space: SP_S }) {
           Button('取消')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_XS)
@@ -241,6 +246,7 @@ export struct QuickOtpDialog {
               this.onCancel();
             })
           Button('确定')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_XS)
@@ -322,6 +328,7 @@ export struct MfaDialog {
           })
         Row({ space: SP_S }) {
           Button('取消')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_XS)
@@ -332,6 +339,7 @@ export struct MfaDialog {
               this.onCancel();
             })
           Button('确定')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_XS)
@@ -392,6 +400,7 @@ export struct ConnectingDialog {
             .fontSize(FONT_XS)
             .fontColor(T_TEXT_MUTED)
           Button('取消连接')
+            .type(BTN_TYPE)
             .height(32)
             .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
@@ -421,6 +430,7 @@ export struct ConnectingDialog {
             .width('100%')
             .textAlign(TextAlign.Center)
           Button('确定')
+            .type(BTN_TYPE)
             .width(120)
             .height(34)
             .fontSize(FONT_XS)

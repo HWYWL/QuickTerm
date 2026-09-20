@@ -37,7 +37,7 @@ import { KeyEncoder } from '../model/KeyEncoder';
 import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED,
   T_BORDER_SUBTLE, T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
-  T_BTN_SECONDARY, T_INPUT_BG, T_BTN_NEUTRAL, DIALOG_W_S, DIALOG_MASK, withAlpha,
+  T_BTN_SECONDARY, T_INPUT_BG, T_BTN_NEUTRAL, BTN_TYPE, DIALOG_W_S, DIALOG_MASK, withAlpha,
   DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_SCROLL, SP_S, SP_XS, SP_M, SP_XL, SP_L,
   applyUiPalette } from '../model/Theme';
 import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, migrateWallpaperId,
@@ -518,11 +518,12 @@ struct Index {
   @State wallpaperDominant: string = '#1b1d23'; // 壁纸平均主色（沉浸式蒙层基色）
   @State wallpaperPixelMap: image.PixelMap | null = null; // 自定义壁纸像素图（重启后异步加载）
   // 外观主题（设置 → 主题）：决定根背景 / 内容区 / 弹窗面板 / 侧栏的表面色。
-  // 只有「原有」主题（快照 APP_THEME_DEFAULT）使用壁纸体系与遮罩/透明度设置；
+  // 只有「百搭」主题（key: quickterm-original，即 APP_THEME_VERSATILE）使用壁纸体系
+  // 与遮罩/透明度设置 —— 注意它与 APP_THEME_DEFAULT（应用默认主题）不是一个东西；
   // 其余主题固定不透明表面，壁纸不渲染、设置页也不展示那几项。
   @State appThemeKey: string = APP_THEME_DEFAULT;
   // 用户真实的面板/活动栏透明度偏好：非壁纸主题下界面强制不透明（100），
-  // 偏好值暂存在这里并照常落盘，切回「原有」主题时原样恢复。
+  // 偏好值暂存在这里并照常落盘，切回「百搭」主题时原样恢复。
   private dialogOpacityPref: number = 30;
   private dockOpacityPref: number = 65;
   // 壁纸蒙层色：内容三栏的半透明底色（有壁纸时壁纸从其下透出）
@@ -530,7 +531,7 @@ struct Index {
   // 弹窗面板/侧栏色（跟随壁纸主色派生；由 syncWallpaperTint 写入）
   @StorageProp('dialogPanel') dialogPanel: string = COL_PANEL;
   @StorageProp('dialogSidebar') dialogSidebar: string = COL_SIDEBAR;
-  // 根背景色（原有主题 = T_BG_ROOT；其余主题 = 该主题的 canvas）
+  // 根背景色（百搭主题 = T_BG_ROOT；其余主题 = 该主题的 canvas）
   @StorageProp('themeRootBg') themeRootBg: string = T_BG_ROOT;
   private uiPrefs: UiPrefsRepository = new UiPrefsRepository();
 
@@ -579,7 +580,7 @@ struct Index {
   // 与 PasteConfirmDialog / MonitorDialog / FilePropsDialog 三处重复，P2 收敛为一份）。
   // 面板本身的不透明度合成已移进 DialogShell；这里只服务浮层菜单与终端搜索栏。
 
-  // 壁纸体系是否生效：仅「原有」主题支持（其余主题不使用壁纸/遮罩/透明度）
+  // 壁纸体系是否生效：仅「百搭」主题支持（其余主题不使用壁纸/遮罩/透明度）
   themeHasWallpaper(): boolean {
     return appThemeOf(this.appThemeKey).supportsWallpaper;
   }
@@ -592,6 +593,13 @@ struct Index {
   // 液态玻璃主题：在磨砂基础上再叠镜面高光（更透的表面 + 半透明白描边 + 冷色柔光）
   themeLiquidGlass(): boolean {
     return appThemeOf(this.appThemeKey).liquidGlass;
+  }
+
+  // 终端画布是否自铺不透明底色。默认 false（画布透明，背景由内容区的 wallpaperTint
+  // 透出，壁纸与磨砂都依赖这一点）；置 true 的主题其终端配色是为 T_TERM_BG 设计的，
+  // 不能再叠在主题表面上 —— 详见 AppTheme 接口里 solidTerminal 的说明。
+  themeSolidTerm(): boolean {
+    return appThemeOf(this.appThemeKey).solidTerminal;
   }
 
   // 主题自带的氛围背景层；无则 null（磨砂必须靠它才看得见效果）
@@ -612,9 +620,10 @@ struct Index {
   /**
    * 应用外观主题：处理透明度与终端配色，再刷新表面阶梯色。
    *
-   * 非壁纸主题（如 Raycast）：面板/活动栏透明度强制 100 —— 该主题的 DESIGN.md
-   * 把层级建立在「表面阶梯」而非阴影/透明上；用户原有的透明度偏好保留在
-   * dialogOpacityPref / dockOpacityPref，切回「原有」主题时原样恢复。
+   * 不支持壁纸的主题（Apple / 鸿蒙 / Win98）：透明度由主题特性决定 —— 磨砂与玻璃主题
+   * 留在半透明档（见上方分支），其余强制 100（那类主题把层级建立在「表面阶梯」而非
+   * 阴影/透明上）；用户原有的透明度偏好保留在 dialogOpacityPref / dockOpacityPref，
+   * 切回「百搭」主题时原样恢复。
    */
   applyAppTheme(syncTermPalette: boolean = true): void {
     const theme = appThemeOf(this.appThemeKey);
@@ -669,6 +678,9 @@ struct Index {
       AppStorage.setOrCreate('themeFrosted', theme.frosted ? 1 : 0);
       // 液态玻璃开关：Index / DialogShell / ActivityBar 三处表面据此叠加镜面高光
       AppStorage.setOrCreate('themeLiquidGlass', theme.liquidGlass ? 1 : 0);
+      // 浮雕开关：DialogShell / ActivityBar 据此画 Win98 的凹凸边与深蓝标题栏
+      // （全应用圆角清零在 applyUiPalette 里，不经这里）
+      AppStorage.setOrCreate('themeBevel', theme.beveled ? 1 : 0);
       return;
     }
 
@@ -712,13 +724,14 @@ struct Index {
     AppStorage.setOrCreate('dialogOpacity', this.dialogOpacity);
     // dock 活动栏不透明度：独立设置项（不再与弹窗透明度绑定）
     AppStorage.setOrCreate('dockOpacity', this.dockOpacity);
-    // 根背景：原有主题固定用根色（壁纸透出由内容区蒙层负责）
+    // 根背景：百搭主题固定用根色（壁纸透出由内容区蒙层负责）
     AppStorage.setOrCreate('themeRootBg', T_BG_ROOT);
-    // 活动栏底座色：原有主题保持历史值；主题接管标记清零（弹窗仍用各自传入的面板色）
+    // 活动栏底座色：百搭主题保持历史值；主题接管标记清零（弹窗仍用各自传入的面板色）
     AppStorage.setOrCreate('themeDockBase', T_BG_PANEL);
     AppStorage.setOrCreate('themeOwnsSurfaces', 0);
     AppStorage.setOrCreate('themeFrosted', 0);
     AppStorage.setOrCreate('themeLiquidGlass', 0);
+    AppStorage.setOrCreate('themeBevel', 0);
   }
 
   // 当前壁纸是否为图片类（遮罩滑条仅图片壁纸时生效；纯色壁纸无需遮罩）
@@ -825,7 +838,7 @@ struct Index {
       this.uiPrefs.put('wallpaper', this.wallpaper);
       this.uiPrefs.put('wallpaperOpacity', this.wallpaperOpacity);
       // 透明度落盘的是「用户偏好」而非当前生效值：非壁纸主题下生效值被强制为
-      // 100（设置页也不展示该项），把 100 写回去会让用户切回原有主题时丢掉原偏好。
+      // 100（设置页也不展示该项），把 100 写回去会让用户切回百搭主题时丢掉原偏好。
       if (this.themeHasWallpaper()) {
         this.dialogOpacityPref = this.dialogOpacity;
         this.dockOpacityPref = this.dockOpacity;
@@ -10621,6 +10634,10 @@ struct Index {
         Canvas(this.context)
           .width('100%')
           .height('100%')
+          // 画布默认透明（背景由内容区的 wallpaperTint 提供，壁纸/磨砂都靠它透出）；
+          // 少数主题（Win98）的终端配色是为黑底设计的，而它的主题表面也是浅色，
+          // 叠加后会「浅灰字画在浅灰底上」，故由该主题自己铺 T_TERM_BG
+          .backgroundColor(this.themeSolidTerm() ? T_TERM_BG : Color.Transparent)
           .onReady((): void => {
             this.applyTermPrefs();
           })
@@ -11869,6 +11886,7 @@ struct Index {
           // 只读：切换到编辑；编辑：保存
           if (this.sftpTextReadonly) {
             Button('编辑')
+              .type(BTN_TYPE)
               .fontSize(12)
               .height(28)
               .padding({ left: SP_L, right: SP_L })
@@ -11880,6 +11898,7 @@ struct Index {
           } else {
             // 切回查看：编辑态无高亮，切回去才能看到彩色渲染结果
             Button('查看')
+              .type(BTN_TYPE)
               .fontSize(12)
               .height(28)
               .padding({ left: SP_L, right: SP_L })
@@ -11890,6 +11909,7 @@ struct Index {
                 this.sftpTextReadonly = true;
               })
             Button('保存')
+              .type(BTN_TYPE)
               .fontSize(12)
               .height(28)
               .padding({ left: SP_L, right: SP_L })
@@ -11989,6 +12009,7 @@ struct Index {
                   this.sftpReplaceQuery = v;
                 })
               Button('替换')
+                .type(BTN_TYPE)
                 .fontSize(11)
                 .height(28)
                 .padding({ left: SP_M, right: SP_M })
@@ -11999,6 +12020,7 @@ struct Index {
                   this.sftpReplaceCurrent();
                 })
               Button('全部替换')
+                .type(BTN_TYPE)
                 .fontSize(11)
                 .height(28)
                 .padding({ left: SP_M, right: SP_M })
@@ -12331,8 +12353,8 @@ struct Index {
     Stack() {
       // 壁纸层（全窗口底层：内置图片 / 自定义图片）。根 Stack 无 padding，
       // 壁纸天然覆盖含状态栏的全窗口；内容区自带状态栏避让。
-      // 仅「原有」主题渲染该层：其余主题的表面固定不透明，壁纸不得参与渲染
-      // （留存的壁纸选择仍保留，切回原有主题即恢复）。
+      // 仅「百搭」主题渲染该层：其余主题的表面固定不透明，壁纸不得参与渲染
+      // （留存的壁纸选择仍保留，切回百搭主题即恢复）。
       if (this.themeHasWallpaper()) {
         if (this.wallpaper === 'img:ms') {
           Image($r('app.media.wallpaper_ms'))
@@ -13369,7 +13391,7 @@ struct Index {
     .width('100%')
     .height('100%')
     // 有壁纸时根背景透明（壁纸层铺在 Stack 最底），蒙层色由内容 Row 提供；
-    // 无壁纸 / 非壁纸主题时用主题根背景色（原有主题 = T_BG_ROOT，其余 = 主题 canvas）
+    // 无壁纸 / 非壁纸主题时用主题根背景色（百搭主题 = T_BG_ROOT，其余 = 主题 canvas）
     .backgroundColor(this.themeHasWallpaper() && this.wallpaper !== 'none'
       ? Color.Transparent : this.themeRootBg)
     .onAreaChange((_o: Area, n: Area): void => {

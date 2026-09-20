@@ -61,11 +61,6 @@ export const TERM_THEMES: TermTheme[] = [
   { key: 'rose-pine-dawn', name: 'Rosé Pine Dawn', fg: '#575279', ansi16: ['#575279', '#9f4a61', '#35717a', '#9a6200', '#3d7699', '#7b6098', '#286983', '#797593', '#797593', '#8f3f56', '#35717a', '#805000', '#326985', '#6f548a', '#1f5e75', '#575279'] },
   { key: 'nord-light', name: 'Nord Light', fg: '#2e3440', ansi16: ['#2e3440', '#9f4f59', '#3f7a38', '#8a5b00', '#4e6f96', '#76566f', '#3c6f7d', '#4c566a', '#4c566a', '#8d424b', '#346b2e', '#734b00', '#405f82', '#76566f', '#3c6f7d', '#2e3440'] },
   { key: 'one-light', name: 'One Light', fg: '#383a42', ansi16: ['#383a42', '#b74137', '#367d35', '#8d5c00', '#2f65de', '#a626a4', '#0184bc', '#696c77', '#696c77', '#b74137', '#367d35', '#8d5c00', '#2f65de', '#8f1f8d', '#006f9e', '#383a42'] },
-  // 与 model/AppTheme.ets 的 raycast 外观主题配套：色板取自 awesome-design-md 的
-  // raycast/DESIGN.md —— 黑/白取自 canvas 与 body，红/绿/黄/蓝用其 accent-*，
-  // 品红与青为同亮度补色（该文档的饱和色只用于扩展图标插图，终端正是这类「插图表层」）；
-  // 亮色档整体提亮一档，保持与暗色档的对比。
-  { key: 'raycast', name: 'Raycast', fg: '#cdcdcd', ansi16: ['#07080a', '#ff6161', '#59d499', '#ffc533', '#57c1ff', '#c48cff', '#5ce1e6', '#cdcdcd', '#6a6b6c', '#ff8a8a', '#7ee0b3', '#ffd666', '#8ad2ff', '#d8b4ff', '#8eeef2', '#f4f4f6'] },
   // 与 model/AppTheme.ets 的 apple 外观主题配套（浅色磨砂）：黑/白取自 ink+body，
   // 红/绿/黄/蓝取 Apple 的语义色（深色档保证在白色底上的对比度），
   // 亮色档整体提亮一档。刻意避开 Action Blue 之外的第二个品牌色。
@@ -85,6 +80,11 @@ export const TERM_THEMES: TermTheme[] = [
   // 全部取系统资源的深色档：palette8/4/10/6/2 与 emphasize/connected，亮色档同样用 aux*；
   // 0 号位在纯黑底上取 20% 白（#333333，即深色分隔线）才看得见，7 号位取一级文本深色档。
   { key: 'harmony-dark', name: 'HarmonyOS Dark', fg: '#DBDBDB', ansi16: ['#333333', '#D94838', '#5BA854', '#E08C3A', '#317AF7', '#8C55C2', '#4796C4', '#DBDBDB', '#666666', '#E87361', '#92C48D', '#F9BC64', '#5291FF', '#C386F0', '#86C5E3', '#FFFFFF'] },
+  // 与 model/AppTheme.ets 的 win98 外观主题配套（Windows 98）。
+  // 直接就是 VGA / Windows 控制台的 16 色标准值（8 个常规 + 8 个高亮），
+  // 一个数都没改 —— 这套色板本身就是当年那台机器的色板，不存在「取色」问题，
+  // 前景沿用经典控制台的浅灰 #C0C0C0（即 VGA 7 号位）。
+  { key: 'win98', name: 'Windows 98 Console', fg: '#C0C0C0', ansi16: ['#000000', '#800000', '#008000', '#808000', '#000080', '#800080', '#008080', '#C0C0C0', '#808080', '#FF0000', '#00FF00', '#FFFF00', '#0000FF', '#FF00FF', '#00FFFF', '#FFFFFF'] },
 ];
 
 let activeTheme: TermTheme = TERM_THEMES[0];

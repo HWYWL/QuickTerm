@@ -3,7 +3,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BORDER_SUBTLE,
   T_ACCENT, T_DANGER, FONT_XS, RAD_XS, T_BG_ELEVATED, T_TERM_BG,
-  DIALOG_BLUR, SP_S, SP_M, SP_XL } from '../model/Theme';
+  BTN_TYPE, DIALOG_BLUR, SP_S, SP_M, SP_XL } from '../model/Theme';
 import { AiTurn } from '../model/ai/AiTypes';
 import { extractInsertableText, isMultiLineCommand } from '../model/ai/AiClient';
 import { DialogShell } from './DialogShell';
@@ -149,6 +149,7 @@ export struct AiResultDialog {
   @Builder
   actionButton(p: AiActionBtnParam) {
     Button(p.label)
+      .type(BTN_TYPE)
       .layoutWeight(1)
       .height(32)
       .fontSize(FONT_XS)
@@ -371,6 +372,7 @@ export struct AiResultDialog {
               this.submit();
             })
           Button('发送')
+            .type(BTN_TYPE)
             .height(34)
             .fontSize(FONT_XS)
             .padding({ left: SP_XL, right: SP_XL })

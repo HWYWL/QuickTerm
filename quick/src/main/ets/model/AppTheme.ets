@@ -43,7 +43,7 @@ export interface AppTheme {
   sidebar: string;
   /** 表面阶梯预览色（设置页卡片上的 4 个色块，按 canvas→surface→elevated→card 顺序） */
   ladder: string[];
-  /** 是否支持壁纸 / 遮罩 / 面板透明度：仅「原有」主题为 true */
+  /** 是否支持壁纸 / 遮罩 / 面板透明度：仅「百搭」主题为 true */
   supportsWallpaper: boolean;
   /** 磨砂玻璃主题：表面半透明 + 背景模糊（DESIGN.md 的 backdrop-filter blur 规则） */
   frosted: boolean;
@@ -55,9 +55,30 @@ export interface AppTheme {
    */
   liquidGlass: boolean;
   /**
+   * 立体浮雕主题（Windows 98）：直角 + 双圈凹凸描边，不投影。
+   * 与其它标记不同，它会同时改变**形态** —— applyUiPalette 把全应用圆角清零，
+   * DialogShell / ActivityBar 再按 AppStorage 的 `themeBevel` 画浮雕边与深蓝标题栏。
+   * 单独一个标记的原因：Win98 的辨识度一半来自直角与凹凸边，只换色值会变成
+   * 「灰色圆角风」，读不出是 Win98。
+   */
+  beveled: boolean;
+  /**
+   * 终端画布是否自铺不透明底色（T_TERM_BG）。
+   *
+   * 默认 false：画布保持透明，背景由背后内容区的 wallpaperTint（壁纸 / 玻璃 / 主题表面）
+   * 透出来 —— 这是「画布为纯内容层」的既有设计，壁纸与磨砂都依赖它。
+   *
+   * 置 true 的主题必须同时满足：终端配色是为**该底色**设计的。Windows 98 就是这种情况 ——
+   * 它的 VGA 16 色与浅灰前景色（#C0C0C0）都是为黑底选的，而它的主题表面（COLOR_BTNFACE
+   * #C0C0C0）同样是浅灰，两者一叠就变成「浅灰字画在浅灰底上」，终端内容几乎不可见。
+   * 让画布自己铺黑底，既恢复了 VGA 配色的可读性，也正是 Win98 里控制台窗口的形态
+   * （灰窗口框 + 黑客户区）。
+   */
+  solidTerminal: boolean;
+  /**
    * 主题自带的氛围背景层（非用户壁纸）。磨砂要靠「背后有可模糊的内容」才看得见，
    * 纯色根背景上做 backdrop-blur 等于什么都没发生，所以磨砂主题自带一层
-   * 柔和渐晕垫在后面。为 null 表示不需要（原有主题由壁纸层承担）。
+   * 柔和渐晕垫在后面。为 null 表示不需要（百搭主题由壁纸层承担）。
    */
   backdrop: WallpaperPreset | null;
   /** 选中该主题时一并切换的终端配色（TERM_THEMES 的 key；空串 = 不动终端配色） */
@@ -137,17 +158,30 @@ const HARMONY_DARK_BACKDROP: WallpaperPreset = {
   ],
 };
 
-/** 默认主题（即历史外观：GitHub Dark 表面色 + 壁纸体系） */
-export const APP_THEME_DEFAULT: string = 'quickterm-original';
+/**
+ * 应用默认主题：首次启动、以及 appThemeKey 缺失 / 失效时的取值。
+ * 注意它**不再是列表第一项** —— 列表首项是「百搭」（APP_THEME_VERSATILE）。
+ */
+export const APP_THEME_DEFAULT: string = 'harmony-light';
+
+/**
+ * 「百搭」主题的 key：唯一支持壁纸 / 遮罩 / 面板透明度的内置外观。
+ *
+ * 与 APP_THEME_DEFAULT 是两个不同的概念，别混用：
+ *   百搭     =「配任何壁纸都不打架的那套外观」，列表首项；
+ *   默认主题 =「应用开箱默认选中的那套」，即鸿蒙沉浸光感。
+ * 过去这两个身份由同一个常量承担，所以才叫「原有 / 默认」，现在拆开了。
+ */
+export const APP_THEME_VERSATILE: string = 'quickterm-original';
 
 export const APP_THEMES: AppTheme[] = [
   {
-    key: APP_THEME_DEFAULT,
-    name: '原有',
+    key: APP_THEME_VERSATILE,
+    name: '百搭',
     desc: 'QuickTerm 自带外观：GitHub Dark 表面色，支持壁纸、遮罩与面板透明度。',
     source: '内置',
     canvas: T_BG_ROOT,
-    // 原有主题的三个表面色由 syncWallpaperTint 按壁纸实时派生（见 Index.ets）；
+    // 百搭主题的三个表面色由 syncWallpaperTint 按壁纸实时派生（见 Index.ets）；
     // 这里的值只在「关掉壁纸」时兜底，保持历史外观不变。
     surface: T_BG_PANEL,
     panel: T_BG_ELEVATED,
@@ -156,56 +190,15 @@ export const APP_THEMES: AppTheme[] = [
     supportsWallpaper: true,
     frosted: false,
     liquidGlass: false,
+    beveled: false,
+    solidTerminal: false,
     backdrop: null,
-    termThemeKey: '',
-  },
-  {
-    key: 'raycast',
-    name: 'Raycast',
-    desc: '近黑画布 + 四级表面阶梯 + 1px 发丝描边，无阴影无透明；饱和色只出现在终端里。',
-    source: 'awesome-design-md / raycast',
-    canvas: '#07080a',          // colors.canvas
-    surface: '#0d0d0d',         // colors.surface
-    panel: '#101111',           // colors.surface-elevated
-    sidebar: '#121212',         // colors.surface-card
-    ladder: ['#07080a', '#0d0d0d', '#101111', '#121212'],
-    supportsWallpaper: false,
-    frosted: false,
-    liquidGlass: false,
-    backdrop: null,
-    termThemeKey: 'raycast',
-  },
-  {
-    key: 'apple',
-    name: 'Apple 磨砂',
-    desc: '羊毛纸底 + 白色磨砂玻璃面板（backdrop-blur），近黑墨文字，全系统唯一 Action Blue。',
-    source: 'awesome-design-md / apple',
-    canvas: '#ffffff',          // colors.canvas
-    surface: '#f5f5f7',         // colors.canvas-parchment（磨砂玻璃下透出的基调）
-    panel: '#f5f5f7',           // 弹窗面板：parchment 80% + backdropBlur = sub-nav-frosted
-    sidebar: '#fafafc',         // colors.surface-pearl
-    ladder: ['#ffffff', '#f5f5f7', '#fafafc', '#e0e0e0'],
-    supportsWallpaper: false,
-    frosted: true,
-    liquidGlass: false,
-    backdrop: APPLE_BACKDROP,
-    termThemeKey: 'apple-light',
-  },
-  {
-    key: 'apple-liquid',
-    name: 'Apple 液态玻璃',
-    desc: '彩色氛围底 + 高透玻璃表面，边缘带镜面高光；近黑墨文字，交互色仍只有系统蓝。',
-    source: 'awesome-design-md / apple',
-    canvas: '#eef3fa',          // 无氛围底时的兜底根色（冷调近白）
-    surface: '#ffffff',         // 内容区 / 终端底：高透白玻璃（alpha 由 Index 压到 62）
-    panel: '#ffffff',           // 弹窗面板：高透白玻璃（alpha 68），镜像高光描边
-    sidebar: '#ffffff',         // 侧栏 / 活动栏底座
-    ladder: ['#eef3fa', '#ffffff', '#f7faff', '#c9d6e6'],
-    supportsWallpaper: false,
-    frosted: true,
-    liquidGlass: true,
-    backdrop: APPLE_LIQUID_BACKDROP,
-    termThemeKey: 'apple-liquid-light',
+    // 必须显式给出终端配色，不能留空。留空 =「不动终端配色」（见 applyAppTheme 里
+    // syncTermPalette && termThemeKey.length > 0 的分支），于是本主题会**继承上一个
+    // 主题留下的配色**：从 Apple / 鸿蒙浅色档切回来时，终端前景会停在近黑
+    // （#1d1d1f / #181819），而百搭是暗色终端 —— 结果就是日志的白色文字变成黑色。
+    // 这是全项目唯一一个留空的主题，补上之后终端配色这条轴完全由主题驱动，不再有残留。
+    termThemeKey: 'github-dark',
   },
   {
     key: 'harmony-light',
@@ -223,6 +216,8 @@ export const APP_THEMES: AppTheme[] = [
     supportsWallpaper: false,
     frosted: true,
     liquidGlass: true,
+    beveled: false,
+    solidTerminal: false,
     backdrop: HARMONY_LIGHT_BACKDROP,
     termThemeKey: 'harmony-light',
   },
@@ -239,12 +234,78 @@ export const APP_THEMES: AppTheme[] = [
     supportsWallpaper: false,
     frosted: true,
     liquidGlass: true,
+    beveled: false,
+    solidTerminal: false,
     backdrop: HARMONY_DARK_BACKDROP,
     termThemeKey: 'harmony-dark',
   },
+  {
+    key: 'apple',
+    name: 'Apple 磨砂',
+    desc: '羊毛纸底 + 白色磨砂玻璃面板（backdrop-blur），近黑墨文字，全系统唯一 Action Blue。',
+    source: 'awesome-design-md / apple',
+    canvas: '#ffffff',          // colors.canvas
+    surface: '#f5f5f7',         // colors.canvas-parchment（磨砂玻璃下透出的基调）
+    panel: '#f5f5f7',           // 弹窗面板：parchment 80% + backdropBlur = sub-nav-frosted
+    sidebar: '#fafafc',         // colors.surface-pearl
+    ladder: ['#ffffff', '#f5f5f7', '#fafafc', '#e0e0e0'],
+    supportsWallpaper: false,
+    frosted: true,
+    liquidGlass: false,
+    beveled: false,
+    solidTerminal: false,
+    backdrop: APPLE_BACKDROP,
+    termThemeKey: 'apple-light',
+  },
+  {
+    key: 'apple-liquid',
+    name: 'Apple 液态玻璃',
+    desc: '彩色氛围底 + 高透玻璃表面，边缘带镜面高光；近黑墨文字，交互色仍只有系统蓝。',
+    source: 'awesome-design-md / apple',
+    canvas: '#eef3fa',          // 无氛围底时的兜底根色（冷调近白）
+    surface: '#ffffff',         // 内容区 / 终端底：高透白玻璃（alpha 由 Index 压到 62）
+    panel: '#ffffff',           // 弹窗面板：高透白玻璃（alpha 68），镜像高光描边
+    sidebar: '#ffffff',         // 侧栏 / 活动栏底座
+    ladder: ['#eef3fa', '#ffffff', '#f7faff', '#c9d6e6'],
+    supportsWallpaper: false,
+    frosted: true,
+    liquidGlass: true,
+    beveled: false,
+    solidTerminal: false,
+    backdrop: APPLE_LIQUID_BACKDROP,
+    termThemeKey: 'apple-liquid-light',
+  },
+  {
+    key: 'win98',
+    name: 'Windows 98',
+    desc: '经典 3D 控件：直角 + 双圈凹凸边 + 深蓝标题栏，全部表面为不透明按钮灰。',
+    // 与鸿蒙那几个主题同理：Win98 不在 awesome-design-md 里，出处置为「经典 UI 配色」，
+    // 取色对照见 model/Theme.ets 的 PALETTE_WIN98 注释（SystemColors 常量名）。
+    source: '经典 UI / SystemColors',
+    canvas: '#C0C0C0',          // COLOR_BTNFACE
+    surface: '#C0C0C0',
+    panel: '#C0C0C0',
+    sidebar: '#C0C0C0',
+    // 预览色块按「面色 → 高光 → 阴影 → 最暗」排，正好是浮雕边的四级
+    ladder: ['#C0C0C0', '#DFDFDF', '#808080', '#000000'],
+    supportsWallpaper: false,
+    frosted: false,
+    liquidGlass: false,
+    beveled: true,
+    // 终端画布自铺黑底：本主题的面色是 #C0C0C0，与终端前景色同值，
+    // 不铺黑底的话终端内容会「浅灰字画在浅灰底上」而几乎不可见
+    solidTerminal: true,
+    backdrop: null,
+    termThemeKey: 'win98',
+  },
 ];
 
-/** 按 key 取主题（未匹配时回退默认主题，保证调用方拿到的一定是合法主题） */
+/** 按 key 取主题（未匹配时回退应用默认主题，保证调用方拿到的一定是合法主题） */
 export function appThemeOf(key: string): AppTheme {
-  return APP_THEMES.find((t: AppTheme): boolean => t.key === key) ?? APP_THEMES[0];
+  const hit = APP_THEMES.find((t: AppTheme): boolean => t.key === key);
+  // 回退目标刻意取 APP_THEME_DEFAULT 而不是列表首项：首项是「百搭」，
+  // 默认主题是鸿蒙沉浸光感，两者已解耦（过去是同一个）。
+  // 末尾的 ?? APP_THEMES[0] 只是防止将来默认主题被删掉时拿到 undefined。
+  return hit ?? APP_THEMES.find((t: AppTheme): boolean => t.key === APP_THEME_DEFAULT)
+    ?? APP_THEMES[0];
 }

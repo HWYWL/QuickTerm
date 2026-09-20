@@ -1,7 +1,7 @@
 // 命令片段面板（从 Index.ets 抽出）
 // 表单字段经 @Link 写回父组件；列表为只读 @Prop；增删改/发送/导入导出走回调。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
-  T_BORDER_SUBTLE, T_BG_ELEVATED, FONT_XS, RAD_XS, SP_M, SP_XL, SP_S } from '../model/Theme';
+  T_BORDER_SUBTLE, T_BG_ELEVATED, FONT_XS, RAD_XS, BTN_TYPE, SP_M, SP_XL, SP_S } from '../model/Theme';
 import { Snippet } from '../model/Types';
 import { DialogShell } from './DialogShell';
 
@@ -84,6 +84,7 @@ export struct SnippetsDialog {
         })
       Row({ space: SP_S }) {
         Button(this.editId.length > 0 ? '保存修改' : '保存片段')
+          .type(BTN_TYPE)
           .layoutWeight(1)
           .height(30)
           .fontSize(FONT_XS)
@@ -94,6 +95,7 @@ export struct SnippetsDialog {
           })
         if (this.editId.length > 0) {
           Button('取消')
+            .type(BTN_TYPE)
             .height(30)
             .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
@@ -112,6 +114,7 @@ export struct SnippetsDialog {
             .fontSize(14)
             .fontColor([COL_FG])
         }
+        .type(BTN_TYPE)
         .height(30)
         .width(40)
         .backgroundColor(T_BTN_SECONDARY)
@@ -125,6 +128,7 @@ export struct SnippetsDialog {
             .fontSize(14)
             .fontColor([COL_FG])
         }
+        .type(BTN_TYPE)
         .height(30)
         .width(40)
         .backgroundColor(T_BTN_SECONDARY)

@@ -4,7 +4,7 @@
 import { T_BG_ROOT, T_BG_PANEL_ALT, T_BG_ELEVATED, T_BORDER_SUBTLE,
   T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
-  T_TERM_BG, SP_M, SP_XS, SP_S, SP_L, SP_XL, DUR_BASE, CURVE_STD } from '../model/Theme';
+  T_TERM_BG, BTN_TYPE, SP_M, SP_XS, SP_S, SP_L, SP_XL, DUR_BASE, CURVE_STD } from '../model/Theme';
 import { HighlightRule, TERM_THEMES, TermTheme, ShortcutGroup, ShortcutRowData, UIPrefItem,
   setTermThemeByKey } from '../model/Types';
 import { AboutContent } from './AboutDialog';
@@ -50,7 +50,7 @@ export struct UIPrefsDialog {
   @Link wallpaper: string;
   @Link wallpaperOpacity: number;
   @Link termThemeKey: string;
-  // 外观主题 key（设置 → 主题）。只有「原有」主题支持壁纸/遮罩/透明度，
+  // 外观主题 key（设置 → 主题）。只有「百搭」主题支持壁纸/遮罩/透明度，
   // 其余主题的「壁纸」分类只显示一行说明，不展示那几项设置。
   @Link appThemeKey: string;
   @Link monitorCollapsed: boolean;
@@ -754,7 +754,7 @@ export struct UIPrefsDialog {
               // 字体分类
               this.fontPrefsContent()
             } else if (this.uiPrefSel === 4 && !this.themeSupportsWallpaper()) {
-              // 非「原有」主题不使用壁纸体系：整页只留说明，
+              // 非「百搭」主题不使用壁纸体系：整页只留说明，
               // 不展示壁纸选择 / 遮罩 / 弹窗与活动栏透明度（对该主题没有意义）
               Column({ space: SP_M }) {
                 Column() {
@@ -788,7 +788,7 @@ export struct UIPrefsDialog {
                 .clip(true)
                 .border({ width: 1, color: T_BORDER_STRONG })
 
-                Text('切回「原有」主题即可继续使用壁纸、遮罩与透明度设置。')
+                Text('切回「百搭」主题即可继续使用壁纸、遮罩与透明度设置。')
                   .fontSize(FONT_XS)
                   .fontColor(COL_FG_DIM)
                   .width('100%')
@@ -796,7 +796,7 @@ export struct UIPrefsDialog {
               .width('100%')
               .alignItems(HorizontalAlign.Start)
             } else if (this.uiPrefSel === 4) {
-              // 壁纸分类（仅「原有」主题）：图片（内置 / 自定义）与纯色两类
+              // 壁纸分类（仅「百搭」主题）：图片（内置 / 自定义）与纯色两类
               Scroll() {
                 Column({ space: SP_L }) {
                 Column() {
@@ -1087,6 +1087,7 @@ export struct UIPrefsDialog {
                     this.onPickWallpaper();
                   })
                   Button('选择文件...')
+                    .type(BTN_TYPE)
                     .height(30)
                     .fontSize(FONT_XS)
                     .backgroundColor(COL_ACCENT)
@@ -1438,7 +1439,7 @@ export struct UIPrefsDialog {
                     Text('主题')
                       .fontSize(FONT_S)
                       .fontColor(COL_FG)
-                    Text('整体外观的表面色。除「原有」外的主题不使用壁纸体系；磨砂与液态玻璃主题的表面是半透明的，其余主题固定使用不透明表面阶梯。')
+                    Text('整体外观的表面色。除「百搭」外的主题不使用壁纸体系；磨砂与液态玻璃主题的表面是半透明的，其余主题固定使用不透明表面阶梯。')
                       .fontSize(FONT_XS)
                       .fontColor(COL_FG_DIM)
                       .margin({ top: 3 })

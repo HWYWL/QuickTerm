@@ -9,7 +9,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import testNapi from 'libquick.so';
 import { T_BG_PANEL, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DANGER,
-  FONT_XS, FONT_S, RAD_XS, SP_XS, SP_S, SP_L, SP_M } from '../model/Theme';
+  FONT_XS, FONT_S, RAD_XS, BTN_TYPE, SP_XS, SP_S, SP_L, SP_M } from '../model/Theme';
 import { KeyManagerDialog, SshTarget } from './KeyManagerDialog';
 import { DialogShell } from './DialogShell';
 
@@ -1191,6 +1191,7 @@ export struct SessionDialogView {
           Row() {
             Blank()
             Button('添加')
+              .type(BTN_TYPE)
               .height(30)
               .fontSize(FONT_XS)
               .backgroundColor(T_ACCENT)
@@ -1305,6 +1306,7 @@ export struct SessionDialogView {
 
         Row({ space: SP_S }) {
           Button('取消')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_S)
@@ -1314,6 +1316,7 @@ export struct SessionDialogView {
               this.showDisplaySettings = false;
             })
           Button('确定')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_S)
@@ -1579,6 +1582,7 @@ export struct SessionDialogView {
 
         Row({ space: SP_S }) {
           Button('取消')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_S)
@@ -1588,6 +1592,7 @@ export struct SessionDialogView {
               this.showVncSettings = false;
             })
           Button('确定')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_S)
@@ -1906,6 +1911,7 @@ export struct SessionDialogView {
                       this.keyPath = v;
                     })
                   Button('选择')
+                    .type(BTN_TYPE)
                     .height(34)
                     .fontSize(FONT_XS)
                     .backgroundColor('#33FFFFFF')
@@ -1915,6 +1921,7 @@ export struct SessionDialogView {
                       this.browseKeyFile();
                     })
                   Button('密钥库')
+                    .type(BTN_TYPE)
                     .height(34)
                     .fontSize(FONT_XS)
                     .backgroundColor('#33FFFFFF')
@@ -2223,6 +2230,7 @@ export struct SessionDialogView {
             // 底部按钮
             Row({ space: SP_S }) {
               Button('测试连接')
+                .type(BTN_TYPE)
                 .layoutWeight(1)
                 .height(34)
                 .fontSize(FONT_S)
@@ -2232,6 +2240,7 @@ export struct SessionDialogView {
                   this.doTest();
                 })
               Button('取消')
+                .type(BTN_TYPE)
                 .layoutWeight(1)
                 .height(34)
                 .fontSize(FONT_S)
@@ -2241,6 +2250,7 @@ export struct SessionDialogView {
                   this.onCancel();
                 })
               Button(this.isEditing ? '保存' : '创建')
+                .type(BTN_TYPE)
                 .layoutWeight(1)
                 .height(34)
                 .fontSize(FONT_S)

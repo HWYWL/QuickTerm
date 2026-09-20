@@ -2,7 +2,7 @@
 // 服务器多选逻辑操作 @Link selected，分组展示用只读 @Prop servers；执行走回调。
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
   T_BORDER_SUBTLE, T_BG_ELEVATED, T_SUCCESS, T_DANGER,
-  FONT_XS, FONT_S, RAD_XS, SP_M, SP_XS, SP_S } from '../model/Theme';
+  FONT_XS, FONT_S, RAD_XS, BTN_TYPE, SP_M, SP_XS, SP_S } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 
 // 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
@@ -208,6 +208,7 @@ export struct BatchExecDialog {
               this.cmd = v;
             })
           Button('执 行')
+            .type(BTN_TYPE)
             .width('calc(100% - 24px)')
             .height(36)
             .margin({ top: SP_M, left: SP_M, right: SP_M })
@@ -264,6 +265,7 @@ export struct BatchExecDialog {
             .textAlign(TextAlign.Center)
             .padding(SP_S)
           Button('完 成')
+            .type(BTN_TYPE)
             .width('calc(100% - 24px)')
             .height(34)
             .margin({ left: SP_M, right: SP_M, bottom: SP_M })

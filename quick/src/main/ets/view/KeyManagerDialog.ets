@@ -18,7 +18,7 @@ import { SshKeyEntry, SshKeyStore } from '../model/SshKey';
 import {
   T_BG_PANEL, T_BG_ELEVATED, T_BORDER_SUBTLE, T_BORDER_STRONG, T_TEXT_PRIMARY,
   T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DANGER, T_SUCCESS, T_WARNING,
-  T_BTN_SECONDARY, FONT_XS, FONT_S, FONT_M, RAD_XS, RAD_S, SP_XS, SP_M, SP_L, SP_S, SP_XL } from '../model/Theme';
+  T_BTN_SECONDARY, FONT_XS, FONT_S, FONT_M, RAD_XS, RAD_S, BTN_TYPE, SP_XS, SP_M, SP_L, SP_S, SP_XL } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 
 /** 「装到服务器」的目标：必须是已连接的会话 */
@@ -465,6 +465,7 @@ export struct KeyManagerDialog {
 
       Row({ space: SP_M }) {
         Button('取消')
+          .type(BTN_TYPE)
           .layoutWeight(1)
           .height(34)
           .fontSize(FONT_S)
@@ -474,6 +475,7 @@ export struct KeyManagerDialog {
             this.genOpen = false;
           })
         Button('生成')
+          .type(BTN_TYPE)
           .layoutWeight(1)
           .height(34)
           .fontSize(FONT_S)
@@ -503,6 +505,7 @@ export struct KeyManagerDialog {
 
         Row({ space: SP_M }) {
           Button('生成新密钥')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_S)
@@ -512,6 +515,7 @@ export struct KeyManagerDialog {
               this.genOpen = !this.genOpen;
             })
           Button('导入私钥')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_S)
@@ -589,6 +593,7 @@ export struct KeyManagerDialog {
         }
         Row({ space: SP_M }) {
           Button('取消')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_S)
@@ -598,6 +603,7 @@ export struct KeyManagerDialog {
               this.closePrompt();
             })
           Button('确定')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_S)
@@ -656,6 +662,7 @@ export struct KeyManagerDialog {
             })
         }, (t: SshTarget): string => t.sessionId)
         Button('取消')
+          .type(BTN_TYPE)
           .width('100%')
           .height(34)
           .fontSize(FONT_S)
@@ -696,6 +703,7 @@ export struct KeyManagerDialog {
         }, false)
         Row({ space: SP_M }) {
           Button('取消')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_S)
@@ -705,6 +713,7 @@ export struct KeyManagerDialog {
               this.renameOpen = false;
             })
           Button('保存')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_S)

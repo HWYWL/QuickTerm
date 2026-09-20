@@ -2,7 +2,7 @@
 // 表单字段（name/pattern/color/ignoreCase）经 @Link 写回父组件；保存/关闭走回调。
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
   T_BORDER_STRONG, T_BG_ELEVATED, FONT_XS, RAD_XS,
-  SP_L, SP_M, SP_XS, SP_S } from '../model/Theme';
+  SP_L, SP_M, SP_XS, SP_S, BTN_TYPE } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 
 // 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
@@ -202,6 +202,7 @@ export struct HlRuleDialog {
 
         Row({ space: SP_M }) {
           Button('取消')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_XS)
@@ -212,6 +213,7 @@ export struct HlRuleDialog {
               this.onClose();
             })
           Button('确定')
+            .type(BTN_TYPE)
             .layoutWeight(1)
             .height(34)
             .fontSize(FONT_XS)

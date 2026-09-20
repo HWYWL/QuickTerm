@@ -6,7 +6,7 @@
 
 import { COL_FG } from '../model/remote/TerminalColors';
 import { FONT_S, FONT_XS, SP_L, SP_S, SP_XL,
-  T_ACCENT, T_BTN_SECONDARY, T_TEXT_MUTED, T_TEXT_SECONDARY } from '../model/Theme';
+  T_ACCENT, T_BTN_SECONDARY, BTN_TYPE, T_TEXT_MUTED, T_TEXT_SECONDARY } from '../model/Theme';
 
 @Component
 export struct RdpCertBodyView {
@@ -60,6 +60,7 @@ export struct RdpCertBodyView {
       }
       Row({ space: SP_S }) {
         Button('拒绝')
+          .type(BTN_TYPE)
           .layoutWeight(1)
           .height(34)
           .fontSize(FONT_XS)
@@ -70,6 +71,7 @@ export struct RdpCertBodyView {
             this.onRespond(false);
           })
         Button('接受')
+          .type(BTN_TYPE)
           .layoutWeight(1)
           .height(34)
           .fontSize(FONT_XS)

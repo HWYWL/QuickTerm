@@ -53,7 +53,7 @@ export interface UiPalette {
   btnNeutral: string;
 }
 
-/** 原有主题（GitHub Dark）—— 与历史常量值一一对应，不得改动 */
+/** 百搭主题（GitHub Dark）—— 与历史常量值一一对应，不得改动 */
 export const PALETTE_ORIGINAL: UiPalette = {
   key: 'quickterm-original',
   bgRoot: '#0d1117',
@@ -266,7 +266,55 @@ export const PALETTE_HARMONY_DARK: UiPalette = {
   btnNeutral: '#262626',
 };
 
-/** 主题 key → 调色板（未知 key 回退原有） */
+/**
+ * Windows 98 —— 经典 3D 控件观感。取色来自 Win98 的控件配色（SystemColors）：
+ *   COLOR_BTNFACE     #C0C0C0 → 根背景 / 面板 / 侧栏 / 按钮面（整个 UI 的底色）
+ *   COLOR_WINDOW      #FFFFFF → 窗口客户区（本应用映射到输入框、终端以外的白底）
+ *   COLOR_WINDOWTEXT  #000000 → 一级文字
+ *   COLOR_GRAYTEXT    #808080 → 三级文字（原生的「禁用文字灰」）
+ *   COLOR_BTNSHADOW   #808080 → 弱描边（浮雕的暗侧内圈）
+ *   COLOR_BTNTEXT     #000000 → 强描边（浮雕最外圈的纯黑）
+ *   COLOR_HIGHLIGHT   #000080 → accent（选中/标题栏深蓝，全系统唯一强调色）
+ *   标题栏渐变         #000080 → #1084D0（活动窗口标题栏，accentHover 取下端）
+ *
+ * 语义色不在 Win98 的控件配色里（它是 16 色 VGA 时代），故取 VGA 调色板的对应色相：
+ *   绿 #008000 / 暗黄 #808000 / 红 #C00000。红比 VGA 的 #800000 提亮一档 ——
+ *   纯 #800000 在 #C0C0C0 上对比度不足，语义色需要可读。
+ *
+ * 这是唯一一个「形态」与色值同等重要的主题：它同时把全应用圆角清零
+ * （见 applyUiPalette 的 radii 段），并在 DialogShell / ActivityBar 上绘制浮雕边。
+ */
+export const PALETTE_WIN98: UiPalette = {
+  key: 'win98',
+  bgRoot: '#C0C0C0',            // COLOR_BTNFACE
+  bgPanel: '#C0C0C0',
+  bgPanelAlt: '#C0C0C0',
+  bgElevated: '#C0C0C0',
+  bgHover: '#DFDFDF',           // 凸起面的高光色，兼作悬停底
+  bgActive: '#A8A8A8',          // 按下态：面色压暗（原生靠凹陷边表达，这里再给一档色差）
+  tabActiveBg: '#C0C0C0',
+  tabActiveBorder: '#FFFFFF',   // 活动标签的上/左高光
+  borderSubtle: '#808080',      // COLOR_BTNSHADOW
+  borderStrong: '#000000',      // COLOR_BTNTEXT
+  textPrimary: '#000000',       // COLOR_WINDOWTEXT
+  textSecondary: '#404040',
+  textMuted: '#808080',         // COLOR_GRAYTEXT
+  btnSecondary: '#C0C0C0',
+  btnSecondaryPress: '#A8A8A8',
+  accent: '#000080',            // COLOR_HIGHLIGHT
+  accentHover: '#1084D0',       // 标题栏渐变下端
+  accentPressed: '#000060',
+  success: '#008000',           // VGA green
+  warning: '#808000',           // VGA dark yellow
+  danger: '#C00000',
+  deleteRed: '#C00000',
+  termBg: '#000000',
+  termFg: '#C0C0C0',            // 经典控制台：浅灰字压黑底
+  inputBg: '#FFFFFF',           // COLOR_WINDOW
+  btnNeutral: '#C0C0C0',
+};
+
+/** 主题 key → 调色板（未知 key 回退默认） */
 export function paletteOf(key: string): UiPalette {
   if (key === PALETTE_APPLE.key) {
     return PALETTE_APPLE;
@@ -279,6 +327,9 @@ export function paletteOf(key: string): UiPalette {
   }
   if (key === PALETTE_HARMONY_DARK.key) {
     return PALETTE_HARMONY_DARK;
+  }
+  if (key === PALETTE_WIN98.key) {
+    return PALETTE_WIN98;
   }
   return PALETTE_ORIGINAL;
 }
@@ -375,6 +426,22 @@ export function applyUiPalette(key: string): void {
   COL_GREEN = T_SUCCESS;
   COL_RED = T_DANGER;
   COL_TERM_FG = T_TERM_FG;
+
+  // ── 圆角也随主题走 ──────────────────────────────────────────────────────
+  // 与颜色同一套机制：RAD_* 都是 export let，这里重新赋值后由调用方递增
+  // themeVer 触发整棵子树重建，各组件重新 build 时读到的就是新半径。
+  // 目前只有 Windows 98 用它 —— 那套 UI 的辨识度一半在「直角」，
+  // 光换色值会变成「灰色圆角风」，不是 Win98。
+  const square = p.key === PALETTE_WIN98.key;
+  RAD_XS = square ? 0 : 6;
+  RAD_S = square ? 0 : 8;
+  RAD_M = square ? 0 : 12;
+  RAD_L = square ? 0 : 16;
+  RAD_XL = square ? 0 : 24;
+  RAD_FULL = square ? 0 : 999;
+  DIALOG_RADIUS = RAD_M;
+  // 按钮形状（按主题查表，各家族出处见 btnTypeOfTheme 的注释）
+  BTN_TYPE = btnTypeOfTheme(p.key);
 }
 
 
@@ -411,12 +478,61 @@ export const SP_XL: number = 24;
 export const SP_XXL: number = 32;
 
 // ── 圆角（平板档位，替代 4/6/10）─────────────────────────────────────────
-export const RAD_XS: number = 6;
-export const RAD_S: number = 8;
-export const RAD_M: number = 12;
-export const RAD_L: number = 16;
-export const RAD_XL: number = 24;
-export const RAD_FULL: number = 999;
+// 注意：这些和颜色 token 一样是 export let，由 applyUiPalette 按主题重新赋值
+// （Windows 98 主题全量清零）。别在模块顶层用它们做 const 快照 —— 那是加载时
+// 的一次性取值，切主题不跟。DIALOG_RADIUS 就是这种派生的例子，已一并改为 let。
+export let RAD_XS: number = 6;
+export let RAD_S: number = 8;
+export let RAD_M: number = 12;
+export let RAD_L: number = 16;
+export let RAD_XL: number = 24;
+export let RAD_FULL: number = 999;
+
+// ── 按钮形状（ButtonType）─────────────────────────────────────────────────
+// 圆角 token 管不到 Button：ArkUI 的 Button 圆角来自**组件类型**而非 borderRadius
+//   · ButtonType.Capsule：borderRadius 不生效，圆角恒为高度的一半
+//   · ButtonType.ROUNDED_RECTANGLE：controlSize=NORMAL 时默认 20vp
+//   · API 18 起不写 .type() 的默认值由 Capsule 改成了 ROUNDED_RECTANGLE
+// 于是全项目 60+ 个 Button 的圆角完全在 token 体系之外 —— Windows 98 那种直角主题
+// 就会露出一圈圈的圆角按钮。这里把类型也做成随主题走的 let，各 Button 显式写
+// `.type(BTN_TYPE)`，取值按各主题设计规范的原始出处来定（见 btnTypeOfTheme）。
+// 没有更省事的办法：@ohos.arkui.theme 的 CustomTheme 只有 colors，无形状项。
+export let BTN_TYPE: ButtonType = ButtonType.ROUNDED_RECTANGLE;
+
+/**
+ * 各外观主题的按钮形状，逐个有出处（本仓库主题的一贯规矩：照规范取，不主观发挥）。
+ *
+ * Apple —— apple/DESIGN.md 明列两套按钮语法：
+ *   · 胶囊 CTA：`rounded.pill` = 9999px，用于 button-primary / -focus / -active /
+ *     -secondary-pill / -store-hero；文档 Key Characteristics 也把它列为两大语法之一。
+ *   · 紧凑工具矩形：`rounded.sm` = 8px，用于 button-dark-utility。
+ *   本项目的 Button 全是文字按钮（弹窗主/次操作、工具条动作），对应的是胶囊那一套，
+ *   故取 Capsule。将来若要区分「工具矩形」，再加一个 token 即可。
+ *   注：Capsule 下 borderRadius 不生效，圆角恒为高度的一半 —— 这正是 pill 的定义。
+ *
+ * 鸿蒙 —— 系统圆角资源的「等比放大组」只给了按钮两档：
+ *   id_corner_radius_button = 20vp（大按钮）、id_corner_radius_small_button = 14vp（小按钮）。
+ *   而 ArkUI 的 ROUNDED_RECTANGLE 默认值 controlSize=NORMAL → 20vp、SMALL → 14vp，
+ *   与官方资源逐值一致（ArkUI 的默认圆角本来就取自这套资源）。
+ *   本项目按钮高 24~34vp、未改 controlSize，对应「大按钮」档 → 20vp，即 ROUNDED_RECTANGLE。
+ *   这里**显式写死**而不再依赖默认值：API 18 已经改过一次按钮默认类型
+ *   （Capsule → ROUNDED_RECTANGLE），依赖默认值迟早会把鸿蒙主题带偏。
+ *   未采用「小按钮」14vp 档：它要配合 controlSize=SMALL，而那会连字号一起改，
+ *   且 24~34vp 高下 14vp 与 20vp 都会被裁到高度的一半、肉眼无差别。
+ *
+ * Windows 98 —— 3D 控件时代的按钮没有圆角，用 Normal（无圆角）。
+ *
+ * 其余（默认）—— 维持 ArkUI 默认的圆角矩形，即改动前的观感。
+ */
+function btnTypeOfTheme(key: string): ButtonType {
+  if (key === PALETTE_APPLE.key || key === PALETTE_APPLE_LIQUID.key) {
+    return ButtonType.Capsule;
+  }
+  if (key === PALETTE_WIN98.key) {
+    return ButtonType.Normal;
+  }
+  return ButtonType.ROUNDED_RECTANGLE;
+}
 
 // ── 字阶（对齐系统，替代 11/12/13）───────────────────────────────────────
 // 注意：终端本身字号由 termFontPx 偏好独立控制，不在此列。
@@ -449,8 +565,8 @@ export const DIALOG_MASK: string = '#000000E6';
 
 // 输入框底色 / 中性按钮底色的声明已上移到颜色 token 区（随主题切换）
 
-// 面板卡片
-export const DIALOG_RADIUS: number = RAD_M;      // 12：替代旧 RADIUS_LG(10)/RADIUS_MD(6) 混用
+// 面板卡片（随主题变 —— export let，见上方圆角段的说明）
+export let DIALOG_RADIUS: number = RAD_M;        // 12：替代旧 RADIUS_LG(10)/RADIUS_MD(6) 混用
 export const DIALOG_BLUR: number = 24;           // backdropBlur 半径（沿用既有值）
 export const DIALOG_MAX_H: string = '88%';       // 面板最大高度占比
 

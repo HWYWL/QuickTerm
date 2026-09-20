@@ -76,13 +76,15 @@ export struct DialogShell {
   // 面板素色，经 withAlpha 按 dialogOpacity 合成
   @Prop panelBase: string = T_BG_ELEVATED;
   // 主题是否接管表面色（AppStorage: themeOwnsSurfaces，Index.syncWallpaperTint 写入）。
-  // 置 1（非「原有」主题）时忽略上面传入的 panelBase，统一取该主题的面板色 ——
+  // 置 1（非「百搭」主题）时忽略上面传入的 panelBase，统一取该主题的面板色 ——
   // 有一批弹窗传的是内置常数 COL_PANEL，不这样覆盖它们会停在内置配色上，
   // 与新主题的其余表面（内容区/侧栏/活动栏）不一致。
   @StorageProp('themeOwnsSurfaces') themeOwnsSurfaces: number = 0;
   @StorageProp('dialogPanel') themePanel: string = T_BG_ELEVATED;
   // 液态玻璃主题（1 = 开）：描边换成半透明白（玻璃边缘受光）、投影转冷调
   @StorageProp('themeLiquidGlass') themeLiquidGlass: number = 0;
+  // 立体浮雕主题（Windows 98，1 = 开）：双圈凹凸描边 + 深蓝渐变标题栏
+  @StorageProp('themeBevel') themeBevel: number = 0;
   // 分享截图用：置 true 时面板底色完全透明 —— componentSnapshot 单独渲染节点时
   // 会把半透明底色渲染成不透明，弹窗透明度偏好在截图里失效；
   // 玻璃层改由分享图按同一 alpha 自己合成（见 DashboardDialog.captureShareImage）
@@ -128,8 +130,9 @@ export struct DialogShell {
           Row() {
             Text(this.title)
               .fontSize(FONT_L)
-              .fontColor(T_TEXT_PRIMARY)
-              .fontWeight(FontWeight.Medium)
+              // Win98 活动窗口：标题白字加粗（深蓝底上必须换白，否则读不出来）
+              .fontColor(this.themeBevel === 1 ? '#FFFFFF' : T_TEXT_PRIMARY)
+              .fontWeight(this.themeBevel === 1 ? FontWeight.Bold : FontWeight.Medium)
               .layoutWeight(1)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -140,7 +143,7 @@ export struct DialogShell {
                 icon: $r('sys.symbol.xmark'),
                 glyph: 15,
                 box: 28,
-                tint: T_TEXT_MUTED,
+                tint: this.themeBevel === 1 ? '#FFFFFF' : T_TEXT_MUTED,
                 // 视觉盒 28 → 热区 40，向标题栏内侧扩展不与其他可点元素重叠
                 padX: 6,
                 padY: 6,
@@ -154,7 +157,14 @@ export struct DialogShell {
           .width('100%')
           .alignItems(VerticalAlign.Center)
           .padding({ left: SP_L, right: SP_S, top: SP_M, bottom: SP_S })
-          .border({ width: { bottom: 1 }, color: T_BORDER_SUBTLE })
+          // Win98 活动窗口标题栏：深蓝 → 亮蓝（#000080 → #1084D0）横向渐变。
+          // 非浮雕主题走全透明渐变 —— ArkUI 的属性链没法整段省略，用 alpha 0 的
+          // 同色渐变当「什么都不画」，这样不会盖掉下面面板自己的底色/毛玻璃。
+          .linearGradient(this.themeBevel === 1
+            ? { angle: 90, colors: [['#000080', 0], ['#1084D0', 1]] }
+            : { angle: 90, colors: [['#00000000', 0], ['#00000000', 1]] })
+          .border({ width: { bottom: 1 },
+            color: this.themeBevel === 1 ? '#808080' : T_BORDER_SUBTLE })
         }
         this.content()
       }
@@ -177,8 +187,19 @@ export struct DialogShell {
       .borderRadius(DIALOG_RADIUS)
       // 组件 id：供调用方按 id 取组件（截图等），默认值见 panelId 声明
       .id(this.panelId)
-      // 液态玻璃：1px 白描边 = 玻璃边缘的镜面高光（宽度不变，不引起布局跳动）
-      .border({ width: 1, color: this.themeLiquidGlass === 1 ? '#B3FFFFFF' : T_BORDER_STRONG })
+      // 描边分三条路：
+      //   Win98  = 双圈浮雕（内圈：上/左白、下/右灰；外圈见下面的 outline）
+      //   液态玻璃 = 1px 半透明白（玻璃边缘的镜面高光）
+      //   其余     = 常规强描边
+      .border(this.themeBevel === 1
+        ? { width: 1, color: { top: '#FFFFFF', left: '#FFFFFF', bottom: '#808080', right: '#808080' } }
+        : { width: 1, color: this.themeLiquidGlass === 1 ? '#B3FFFFFF' : T_BORDER_STRONG })
+      // Win98 浮雕的外圈：上/左浅高光，下/右纯黑。用 outline 是因为它画在边框外侧
+      // 且**不占布局**——若换成第二层 border，卡片会比其它主题宽出 2vp，破坏现有弹窗宽度档位。
+      .outline(this.themeBevel === 1
+        ? { width: 1, style: OutlineStyle.SOLID, radius: 0,
+            color: { top: '#DFDFDF', left: '#DFDFDF', bottom: '#000000', right: '#000000' } }
+        : { width: 0, style: OutlineStyle.SOLID, radius: 0, color: '#00000000' })
       // 液态玻璃的投影取冷调：玻璃浮在彩色氛围底上，纯黑影会显脏
       .shadow(this.themeLiquidGlass === 1
         ? { radius: RAD_L, color: withAlpha('#1a3a6b', 34), offsetX: 0, offsetY: SP_S }

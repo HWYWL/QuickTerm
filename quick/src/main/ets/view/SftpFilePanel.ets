@@ -17,7 +17,7 @@ import { SftpEntry } from '../model/Types';
 import { FormatUtil } from '../model/FormatUtil';
 import { SftpEntryDataSource, SFTP_LIST_CACHED, entryIconColorOf } from '../model/remote/SftpFileTypes';
 import { COL_ACCENT, COL_BORDER, COL_FG, COL_FG_DIM, COL_GREEN, COL_PANEL, COL_RED } from '../model/remote/TerminalColors';
-import { FONT_S, FONT_XS, SP_M, SP_S, SP_XS } from '../model/Theme';
+import { FONT_S, FONT_XS, BTN_TYPE, SP_M, SP_S, SP_XS } from '../model/Theme';
 import { TunnelRowView } from './TunnelRowView';
 
 @Component
@@ -143,6 +143,7 @@ export struct SftpFilePanel {
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)
             Button('取消')
+              .type(BTN_TYPE)
               .height(24)
               .fontSize(FONT_XS)
               .backgroundColor(Color.Transparent)
@@ -196,6 +197,7 @@ export struct SftpFilePanel {
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)
             Button('取消')
+              .type(BTN_TYPE)
               .height(24)
               .fontSize(FONT_XS)
               .backgroundColor(Color.Transparent)
@@ -405,6 +407,7 @@ export struct SftpFilePanel {
               .fontWeight(FontWeight.Medium)
               .layoutWeight(1)
             Button('添加')
+              .type(BTN_TYPE)
               .height(26)
               .fontSize(FONT_XS)
               .backgroundColor(COL_ACCENT)
@@ -413,6 +416,7 @@ export struct SftpFilePanel {
                 this.onOpenTunnelDialog();
               })
             Button('全部停止')
+              .type(BTN_TYPE)
               .height(26)
               .fontSize(FONT_XS)
               .backgroundColor(Color.Transparent)

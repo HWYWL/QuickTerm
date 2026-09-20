@@ -7,7 +7,7 @@
 //   3. 代码块 Column 未指定 alignItems，ArkUI 默认居中，行尾的 '…' 被渲染到了中间。
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BORDER_STRONG,
   T_ACCENT, T_BG_ELEVATED, T_TERM_BG, FONT_XS,
-  RAD_XS, SP_S, SP_M, SP_L, DIALOG_W_M } from '../model/Theme';
+  RAD_XS, BTN_TYPE, SP_S, SP_M, SP_L, DIALOG_W_M } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 
 @Component
@@ -64,6 +64,7 @@ export struct PasteConfirmDialog {
       .alignItems(HorizontalAlign.Start)
       Row({ space: SP_S }) {
         Button('取消')
+          .type(BTN_TYPE)
           .layoutWeight(1)
           .height(32)
           .fontSize(FONT_XS)
@@ -73,6 +74,7 @@ export struct PasteConfirmDialog {
             this.onCancel();
           })
         Button('粘贴')
+          .type(BTN_TYPE)
           .layoutWeight(1)
           .height(32)
           .fontSize(FONT_XS)

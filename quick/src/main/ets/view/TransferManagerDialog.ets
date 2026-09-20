@@ -3,7 +3,7 @@
 // 标题栏拖拽由 DialogShell 承担，组件内不再持有偏移状态。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_SUBTLE,
   T_ACCENT, T_SUCCESS, T_DANGER, T_BTN_SECONDARY, FONT_XS,
-  T_BG_ELEVATED, SP_M, SP_S, SP_XS, SP_L } from '../model/Theme';
+  T_BG_ELEVATED, BTN_TYPE, SP_M, SP_S, SP_XS, SP_L } from '../model/Theme';
 import { TransferItem } from '../model/Types';
 import { FormatUtil } from '../model/FormatUtil';
 import { TransferRow } from './TransferHistory';
@@ -90,6 +90,7 @@ export struct TransferManagerDialog {
             .fontSize(FONT_XS)
             .fontColor(T_ACCENT)
           Button(this.downloadPaused ? '继续' : '暂停')
+            .type(BTN_TYPE)
             .height(24)
             .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
@@ -100,6 +101,7 @@ export struct TransferManagerDialog {
               this.onTogglePauseDownload();
             })
           Button('取消')
+            .type(BTN_TYPE)
             .height(24)
             .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
@@ -141,6 +143,7 @@ export struct TransferManagerDialog {
             .fontSize(FONT_XS)
             .fontColor(T_ACCENT)
           Button(this.uploadPaused ? '继续' : '暂停')
+            .type(BTN_TYPE)
             .height(24)
             .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
@@ -151,6 +154,7 @@ export struct TransferManagerDialog {
               this.onTogglePauseUpload();
             })
           Button('取消')
+            .type(BTN_TYPE)
             .height(24)
             .fontSize(FONT_XS)
             .backgroundColor(T_BTN_SECONDARY)
