@@ -169,6 +169,103 @@ export const PALETTE_APPLE_LIQUID: UiPalette = {
   btnNeutral: '#e7edf6',
 };
 
+/**
+ * 鸿蒙沉浸光感 · 浅色 —— 取自 HarmonyOS 系统资源（`sys.color.ohos_id_color_*`，非主观发挥）。
+ *
+ * 浅色模式取值对照：
+ *   id_color_sub_background  #F1F3F5 → bgRoot（鸿蒙的页面底色，卡片垫在它上面）
+ *   id_color_background      #FFFFFF → 表面（内容区 / 面板 / 侧栏，鸿蒙的卡片就是纯白）
+ *   id_color_emphasize       #0A59F7 → accent（全系统唯一强调色）
+ *   id_color_connected       #64BB5C → success
+ *   id_color_alert           #ED6F21 → warning（橙）
+ *   id_color_warning         #E84026 → danger / deleteRed（红）
+ *   id_color_emphasize（深色档）#317AF7 → accentHover
+ *   id_color_hover / click_effect 的 alpha → bgHover / bgActive
+ *
+ * 两处「规范未给、按规则派生」的情况，规则固定、不引入新色相：
+ *   1. 文字与描边：规范给的是带 alpha 的值（text_primary #E5000000 / secondary #99000000
+ *      / tertiary #66000000 / list_separator #33000000）。这里落成「合成到辅助背景色后的
+ *      实色」—— 因为 T_TEXT_* 会直接当 fontColor 用，也可能被别的颜色函数取 substring，
+ *      8 位 alpha 在那些路径上会出问题。黑色前景合成公式：c = (1 - a) × 背景色。
+ *      故 90% 黑 → #181819，60% → #606162，40% → #919293，20% → #C1C2C4。
+ *   2. 按下态 accentPressed：规范只给了 accent（#0A59F7）与深色档（#317AF7）两档，
+ *      没有按下档，取 accent 降亮度约 12% 得 #0847C6（仍是同一色相）。
+ */
+export const PALETTE_HARMONY_LIGHT: UiPalette = {
+  key: 'harmony-light',
+  bgRoot: '#F1F3F5',            // id_color_sub_background
+  bgPanel: '#FFFFFF',           // id_color_background
+  bgPanelAlt: '#FFFFFF',
+  bgElevated: '#FFFFFF',
+  bgHover: '#DEE0E1',           // id_color_hover #0C000000 合成到 sub_background
+  bgActive: '#D9DBDC',          // id_color_click_effect #19000000 合成到 sub_background
+  tabActiveBg: '#FFFFFF',
+  tabActiveBorder: '#C1C2C4',   // id_color_list_separator #33000000 合成
+  borderSubtle: '#C1C2C4',
+  borderStrong: '#A9AAAB',      // 30% 黑，在分隔线(20%)与四级(40%)之间插值
+  textPrimary: '#181819',       // id_color_text_primary #E5000000 合成
+  textSecondary: '#606162',     // id_color_text_secondary #99000000 合成
+  textMuted: '#919293',         // id_color_text_tertiary #66000000 合成
+  btnSecondary: '#D9DBDC',      // id_color_component_normal
+  btnSecondaryPress: '#B5B6B8', // 25% 黑
+  accent: '#0A59F7',            // id_color_emphasize
+  accentHover: '#317AF7',       // id_color_emphasize 深色档
+  accentPressed: '#0847C6',     // accent 降亮度 12%
+  success: '#64BB5C',           // id_color_connected
+  warning: '#ED6F21',           // id_color_alert
+  danger: '#E84026',            // id_color_warning
+  deleteRed: '#E84026',
+  termBg: '#FFFFFF',            // id_color_background
+  termFg: '#181819',
+  inputBg: '#FFFFFF',
+  btnNeutral: '#D9DBDC',
+};
+
+/**
+ * 鸿蒙沉浸光感 · 深色 —— 同一套系统资源的深色模式档，全部有官方出处：
+ *   id_color_background / sub_background 深色 #000000 → bgRoot 与各表面（纯黑）
+ *   id_color_emphasize 深色 #317AF7 → accent；id_color_activated 深色 #5291FF → accentHover
+ *   id_color_connected 深色 #5BA854 → success；id_color_alert 深色 #DB6B42 → warning
+ *   id_color_warning 深色 #D94838 → danger / deleteRed
+ *   id_color_text_primary/secondary/tertiary 深色 #DBFFFFFF / #99FFFFFF / #66FFFFFF
+ *     → 合成到黑底得 #DBDBDB / #999999 / #666666（白色前景合成公式：c = a × 255）
+ *   id_color_list_separator 深色 #33FFFFFF → #333333
+ *   id_color_hover / click_effect 深色 #19FFFFFF / #26FFFFFF → #191919 / #262626
+ * accentPressed 同浅色主题的理由，取官方强调色浅色档 #0A59F7（比深色档更沉）。
+ *
+ * 表面取纯黑而非深灰：鸿蒙深色模式的 background 就是 #000000，玻璃层靠
+ * Index 压到 62%~68% 的 alpha 透出背后的弥散光晕 —— 这正是「沉浸光感」的观感来源。
+ */
+export const PALETTE_HARMONY_DARK: UiPalette = {
+  key: 'harmony-dark',
+  bgRoot: '#000000',
+  bgPanel: '#000000',
+  bgPanelAlt: '#000000',
+  bgElevated: '#000000',
+  bgHover: '#191919',           // id_color_hover #19FFFFFF
+  bgActive: '#262626',          // id_color_click_effect #26FFFFFF
+  tabActiveBg: '#000000',
+  tabActiveBorder: '#333333',   // id_color_list_separator #33FFFFFF
+  borderSubtle: '#333333',
+  borderStrong: '#4D4D4D',      // 30% 白，同上插值规则
+  textPrimary: '#DBDBDB',       // id_color_text_primary #DBFFFFFF
+  textSecondary: '#999999',     // id_color_text_secondary #99FFFFFF
+  textMuted: '#666666',         // id_color_text_tertiary #66FFFFFF
+  btnSecondary: '#191919',      // id_color_component_normal #19FFFFFF
+  btnSecondaryPress: '#262626',
+  accent: '#317AF7',            // id_color_emphasize 深色档
+  accentHover: '#5291FF',       // id_color_activated 深色档
+  accentPressed: '#0A59F7',     // 官方强调色浅色档，比深色档更沉
+  success: '#5BA854',           // id_color_connected 深色档
+  warning: '#DB6B42',           // id_color_alert 深色档
+  danger: '#D94838',            // id_color_warning 深色档
+  deleteRed: '#D94838',
+  termBg: '#000000',
+  termFg: '#DBDBDB',
+  inputBg: '#191919',
+  btnNeutral: '#262626',
+};
+
 /** 主题 key → 调色板（未知 key 回退原有） */
 export function paletteOf(key: string): UiPalette {
   if (key === PALETTE_APPLE.key) {
@@ -176,6 +273,12 @@ export function paletteOf(key: string): UiPalette {
   }
   if (key === PALETTE_APPLE_LIQUID.key) {
     return PALETTE_APPLE_LIQUID;
+  }
+  if (key === PALETTE_HARMONY_LIGHT.key) {
+    return PALETTE_HARMONY_LIGHT;
+  }
+  if (key === PALETTE_HARMONY_DARK.key) {
+    return PALETTE_HARMONY_DARK;
   }
   return PALETTE_ORIGINAL;
 }

@@ -1471,8 +1471,10 @@ export struct UIPrefsDialog {
                             .fontSize(FONT_XS)
                             .fontColor(COL_FG_DIM)
                             .maxLines(2)
+                          // liquidGlass 是「玻璃 + 镜面高光」的统称，Apple 与鸿蒙两族都在用，
+                          // 徽标取材质中性表述，不绑到某一族的叫法上
                           Text(t.source + (t.supportsWallpaper ? ' · 支持壁纸' : ' · 不使用壁纸')
-                            + (t.liquidGlass ? ' · 液态玻璃' : ''))
+                            + (t.liquidGlass ? ' · 玻璃表面' : ''))
                             .fontSize(FONT_XS)
                             .fontColor(COL_FG_DIM)
                         }

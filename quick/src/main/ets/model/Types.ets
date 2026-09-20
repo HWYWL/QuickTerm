@@ -75,6 +75,16 @@ export const TERM_THEMES: TermTheme[] = [
   // 故深色档整体再压深一档、前景取更冷的近黑（#0b1220），保证白玻璃上依旧锐利；
   // 亮色档不追高亮度，克制在能看清的区间，避免彩色底上「亮色反而糊」。
   { key: 'apple-liquid-light', name: 'Apple Liquid Glass', fg: '#0b1220', ansi16: ['#0b1220', '#b3161f', '#0f7a36', '#8a5a00', '#0a6fd6', '#7b3399', '#0a6a7d', '#6b7789', '#4a5666', '#cf3038', '#149146', '#a86f00', '#0a84ff', '#9440b8', '#0d8398', '#0b1220'] },
+  // 与 model/AppTheme.ets 的 harmony-light 外观主题配套（鸿蒙沉浸光感 · 浅色）。
+  // 直接取 HarmonyOS 系统资源：常规档用 id_color_palette* 与 id_color_emphasize，
+  // 亮色档用 id_color_palette_aux*（官方给定的「同色相更浅一档」），
+  // 0/7/8 号位取文本色的三档灰（规范里没有纯黑/纯白的终端语义，文本色最贴切），
+  // 15 号位（亮白）在浅色底上不可见，按浅色终端惯例回落成最深的一级文本色。
+  { key: 'harmony-light', name: 'HarmonyOS Light', fg: '#181819', ansi16: ['#181819', '#E84026', '#64BB5C', '#F9A01E', '#0A59F7', '#AC49F5', '#46B1E3', '#606162', '#919293', '#E87361', '#92C48D', '#F9BC64', '#317AF7', '#C386F0', '#86C5E3', '#181819'] },
+  // 与 model/AppTheme.ets 的 harmony-dark 外观主题配套（鸿蒙沉浸光感 · 深色）。
+  // 全部取系统资源的深色档：palette8/4/10/6/2 与 emphasize/connected，亮色档同样用 aux*；
+  // 0 号位在纯黑底上取 20% 白（#333333，即深色分隔线）才看得见，7 号位取一级文本深色档。
+  { key: 'harmony-dark', name: 'HarmonyOS Dark', fg: '#DBDBDB', ansi16: ['#333333', '#D94838', '#5BA854', '#E08C3A', '#317AF7', '#8C55C2', '#4796C4', '#DBDBDB', '#666666', '#E87361', '#92C48D', '#F9BC64', '#5291FF', '#C386F0', '#86C5E3', '#FFFFFF'] },
 ];
 
 let activeTheme: TermTheme = TERM_THEMES[0];
