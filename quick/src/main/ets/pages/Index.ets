@@ -84,7 +84,8 @@ import { HttpStream } from '../model/cloud/HttpUtil';
 
 // ── 协议类型 / 常量 / 列表数据源（MVVM 整改 P0 从本文件抽出）────────────────
 import { DOMAIN, RDP_SIDE_W, AI_FLUSH_MS,
-  CONNECT_TIMEOUT_MS, CONNECT_TIMEOUT_MSG } from '../common/AppConstants';
+  CONNECT_TIMEOUT_MS, CONNECT_TIMEOUT_MSG, CONNECT_CONFIG_INVALID_MSG,
+  MAX_PROXY_JUMP_DEPTH } from '../common/AppConstants';
 import { SftpEntryDataSource, SFTP_LIST_CACHED, SFTP_MATCH_LIMIT,
   SFTP_IMAGE_EXTS, SFTP_TEXT_EXTS, SFTP_BINARY_EXTS, SFTP_TEXT_BASENAMES,
   SFTP_IMAGE_MAX_BYTES, SFTP_IMAGE_MAX_SIDE,
@@ -801,9 +802,10 @@ struct Index {
         this.loadWallpaperPixelMap(); // 重启后异步恢复自定义壁纸
       }
       // 主机在线探测：侧栏红绿点（超时 3s，逐条 EVT_PROBE 回报）
-      if (this.sessions.length > 0) {
-        const list = this.sessions.map((s: Session): string => s.host + ':' + s.port).join(',');
-        testNapi.probeHosts(list);
+      // 跳板机会话不可直连，不参与探测（其状态由连接结果驱动）
+      const probeList = this.probeTargetList();
+      if (probeList.length > 0) {
+        testNapi.probeHosts(probeList);
       }
       // 传输记录启动即加载：设置-下载分类无需先点文件模块「记录」
       this.loadTransfers();
@@ -1304,11 +1306,20 @@ struct Index {
     if (proto === 'ssh') {
       const cfg = this.buildSshConfig(s, tab.id);
       if (cfg === null) {
-        this.getUIContext().getPromptAction().showToast({ message: '私钥读取失败，请检查私钥路径' });
+        // 私钥读取失败 / 跳板机配置无效：立即失败并撤掉看门狗。
+        // 否则 20 秒后会被看门狗翻成含糊的「连接超时」，掩盖真实原因。
+        this.clearConnectWatchdog(tab.id);
         tab.status = '连接失败';
         if (tab.id === this.activeTabId) {
           this.status = tab.status;
         }
+        this.tabs = this.tabs.slice();
+        if (this.showConnecting) {
+          this.showConnecting = false;
+          this.connectFailMsg = CONNECT_CONFIG_INVALID_MSG;
+          this.showConnectFail = true;
+        }
+        this.getUIContext().getPromptAction().showToast({ message: CONNECT_CONFIG_INVALID_MSG });
         return;
       }
       hilog.info(DOMAIN, 'quickcore', 'connect auth=%{public}s host=%{public}s user=%{public}s',
@@ -1384,6 +1395,8 @@ struct Index {
         }
       }
       tab.status = '连接失败';
+      // 跳板机会话：超时即视为不可用（它们没有别的探测途径）
+      this.markJumpSessionOnline(tab.session, false);
       if (tab.id === this.activeTabId) {
         this.status = tab.status;
       }
@@ -1413,6 +1426,36 @@ struct Index {
     }
   }
 
+  /**
+   * 需要 TCP 直连探测的会话（"host:port,..."）。跳板机会话必须排除：
+   * 目标机本身就不可直连（只能在跳板机上访问），直连探测必然失败，
+   * 会把「能连上」的会话错标成离线小红点。
+   */
+  private probeTargetList(): string {
+    return this.sessions
+      .filter((s: Session): boolean => s.jumpSessionId.length === 0)
+      .map((s: Session): string => s.host + ':' + s.port)
+      .join(',');
+  }
+
+  /**
+   * 跳板机会话的在线状态改由「最近一次连接结果」驱动（没有可用的探测路径）。
+   * 非跳板机会话不做处理：它们的红绿点仍由 TCP 探测决定，避免登录密码错等
+   * 「主机在线但认证失败」的情况把点误染成红色。
+   */
+  private markJumpSessionOnline(session: Session | null, ok: boolean): void {
+    if (!session || session.jumpSessionId.length === 0) {
+      return;
+    }
+    const next = ok ? 1 : 0;
+    if (session.online === next) {
+      return;
+    }
+    session.online = next;
+    this.sessions = this.sessions.slice();
+    this.saveAll();
+  }
+
   // 读取私钥文件内容：.enc 后缀解密为内存明文，否则直接读原文（PEM）。
   // 失败返回 ''（调用方负责提示）。
   loadKeyData(keyPath: string): string {
@@ -1436,8 +1479,21 @@ struct Index {
     }
   }
 
-  // 构造 quickterm SshConfig（含认证信息）；key 认证读私钥失败返回 null（调用方负责提示）
+  // 构造 quickterm SshConfig（含认证信息与跳板机链）；key 认证读私钥失败、
+  // 或跳板机配置不可用（缺失 / 非 SSH / 成环 / 超深）返回 null（调用方负责提示）
   buildSshConfig(s: Session, connectionId: string): QuickSshConfig | null {
+    const cfg = this.buildSshConfigBase(s, connectionId);
+    if (cfg === null) {
+      return null;
+    }
+    if (!this.attachProxyJump(cfg, s, new Set<string>(), 0)) {
+      return null;
+    }
+    return cfg;
+  }
+
+  // 会话自身字段（不含跳板机）；key 认证读私钥失败返回 null
+  private buildSshConfigBase(s: Session, connectionId: string): QuickSshConfig | null {
     let auth: QuickAuth;
     if (s.auth === 'key') {
       const keyData = this.loadKeyData(s.keyPath);
@@ -1469,6 +1525,43 @@ struct Index {
       };
     }
     return cfg;
+  }
+
+  /**
+   * 把会话配置的跳板机（jumpSessionId）展开为嵌套 proxy_jump 下发原生层。
+   *
+   * 历史遗留：jumpSessionId 一直只做 UI 与持久化，从未随连接配置下发，原生层收到的
+   * 永远是「直连目标机」的配置。目标机不可直连、只能经跳板机访问时，TCP 连接会一直
+   * 卡到前端 20 秒看门狗超时，表现为「连接失败」且没有任何有用的错误。
+   *
+   * visited + 深度双保险兜住环路（A→B→A）与超长链，避免无限递归；
+   * 原生层只接受 SSH 跳板机，非 SSH / 找不到会话一律视为配置错误返回 false，
+   * 宁可明确报错也不静默直连（静默直连既连不上，还绕过了堡垒机，是安全隐患）。
+   */
+  private attachProxyJump(cfg: QuickSshConfig, s: Session,
+    visited: Set<string>, depth: number): boolean {
+    if (s.jumpSessionId.length === 0) {
+      return true;
+    }
+    if (depth >= MAX_PROXY_JUMP_DEPTH || visited.has(s.id)) {
+      return false;
+    }
+    const jump = this.sessions.find((c: Session): boolean => c.id === s.jumpSessionId);
+    if (jump === undefined || (jump.proto || 'ssh') !== 'ssh') {
+      return false;
+    }
+    const jumpCfg = this.buildSshConfigBase(jump, jump.id);
+    if (jumpCfg === null) {
+      return false;
+    }
+    visited.add(s.id);
+    const nestedOk = this.attachProxyJump(jumpCfg, jump, visited, depth + 1);
+    visited.delete(s.id);
+    if (!nestedOk) {
+      return false;
+    }
+    cfg.proxy_jump = jumpCfg;
+    return true;
   }
 
   // 构造 quickterm Telnet 配置（snake_case）
@@ -4943,6 +5036,10 @@ struct Index {
         const r = JSON.parse(probeStr) as ProbeResult;
         let changed = false;
         this.sessions.forEach((s: Session): void => {
+          // 跳板机会话不参与直连探测（见 probeTargetList），探测结果也不能落到它们头上
+          if (s.jumpSessionId.length > 0) {
+            return;
+          }
           if (s.host === r.host && parseInt(s.port || '22') === r.port && s.online !== (r.ok ? 1 : 0)) {
             s.online = r.ok ? 1 : 0;
             changed = true;
@@ -5049,6 +5146,8 @@ struct Index {
       this.clearConnectWatchdog(tab.id);
       this.showConnecting = false;
       this.showConnectFail = false;
+      // 连接成功即视为在线：跳板机会话无法直连探测，这是它唯一的绿点来源
+      this.markJumpSessionOnline(tab.session, true);
       // 设置中开启「连接后自动录制」时，连接成功立即开录
       this.maybeAutoStartRecording(tab);
       // 连接后自动采集一次详细系统信息：填充运行状态栏的硬件架构/操作系统
@@ -5111,6 +5210,8 @@ struct Index {
       if (!tab.connected) {
         // 连接失败：Rust 侧通常已写下失败原因，按需转写一次诊断日志
         this.scheduleDiagDump();
+        // 跳板机会话：连接失败即标记为不可用（它们没有别的探测途径）
+        this.markJumpSessionOnline(tab.session, false);
       }
       // 系统信息采集失败（lspci/hostname 卡死等）：复位弹窗 loading
       if (this.sysInfo.loading) {
@@ -5156,6 +5257,8 @@ struct Index {
         this.showConnecting = false;
         this.connectFailMsg = '连接被远端关闭';
         this.showConnectFail = true;
+        // 连接期断开 = 本次连接失败（跳板机会话据此标红）
+        this.markJumpSessionOnline(tab.session, false);
       } else if (this.batchRunning) {
         this.updateBatchResult(tab.id, tab.sessionId, 'fail');
       }
@@ -5306,7 +5409,7 @@ struct Index {
     }
     const cfg = this.buildSshConfig(s, t.id);
     if (cfg === null) {
-      this.getUIContext().getPromptAction().showToast({ message: '私钥读取失败，请检查私钥路径' });
+      this.getUIContext().getPromptAction().showToast({ message: CONNECT_CONFIG_INVALID_MSG });
       return;
     }
     const tunnelId = util.generateRandomUUID(true);
@@ -5414,6 +5517,11 @@ struct Index {
           encoding: 'UTF-8',
           connection_id: 'test:' + Date.now(),
         };
+        // 经跳板机访问的会话必须带着 proxy_jump 测试，否则直连目标机必然测不通
+        if (!this.attachProxyJump(cfg, s, new Set<string>(), 0)) {
+          this.finishTest('跳板机配置无效，请检查跳板机会话（须为 SSH，且不可成环）', false);
+          return;
+        }
         testNapi.quickCreateSession(JSON.stringify(cfg));
       } else if (proto === 'telnet') {
         const cfg: QuickTelnetConfig = {
@@ -5492,9 +5600,9 @@ struct Index {
     this.extraGroups = extraGroups;
     this.collapsedGroups = collapsed;
     this.saveAllSilent();
-    if (this.sessions.length > 0) {
-      const list = this.sessions.map((s: Session): string => s.host + ':' + s.port).join(',');
-      testNapi.probeHosts(list);
+    const probeList = this.probeTargetList();
+    if (probeList.length > 0) {
+      testNapi.probeHosts(probeList);
     }
   };
 
@@ -12338,9 +12446,9 @@ struct Index {
               },
             onBatchExec: (): void => {
               // 打开弹窗时主动重探测一次，确保离线标红状态最新
-              if (this.sessions.length > 0) {
-                const list = this.sessions.map((s: Session): string => s.host + ':' + s.port).join(',');
-                testNapi.probeHosts(list);
+              const probeList = this.probeTargetList();
+              if (probeList.length > 0) {
+                testNapi.probeHosts(probeList);
               }
               this.showBatchExec = true;
             },

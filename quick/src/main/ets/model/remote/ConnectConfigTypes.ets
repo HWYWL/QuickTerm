@@ -34,6 +34,9 @@ export interface QuickSshConfig {
   reconnect_tmux?: boolean;             // 连接后自动附着远端 tmux 会话
   reconnect_tmux_session?: string;      // tmux 会话名，空串 = 使用会话名称
   post_login?: QuickPostLogin;          // 登录后自动执行一次命令（不传 = 不执行）
+  // 跳板机（ProxyJump）：嵌套同构配置，对应原生 SshConfig.proxy_jump。
+  // 目标机不可直连、只能经跳板机访问时必须下发，否则会退化成直连并一直超时。
+  proxy_jump?: QuickSshConfig;
 }
 
 /** quickterm Telnet 配置（QuickTerm TelnetSessionConfig JSON，snake_case 字段） */

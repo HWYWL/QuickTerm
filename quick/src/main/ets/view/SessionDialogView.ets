@@ -592,8 +592,11 @@ export struct SessionDialogView {
 
   // ── 高级折叠区（字符集 / 代理 / 跳板机 / shell 集成 / 端口转发，默认折叠）──
   jumpCandidates(): Session[] {
+    // 跳板机只能是 SSH 会话：原生层靠它开 direct-tcpip 通道，其余协议无法做跳板；
+    // 同时排除自身，避免把会话设成自己的跳板机（会成环）。
     return this.sessions.filter((s: Session): boolean =>
-      !(this.isEditing && this.editing !== null && s.id === this.editing.id));
+      (s.proto || 'ssh') === 'ssh'
+        && !(this.isEditing && this.editing !== null && s.id === this.editing.id));
   }
 
   jumpLabel(): string {

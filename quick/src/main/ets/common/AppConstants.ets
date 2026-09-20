@@ -30,3 +30,16 @@ export const AI_FLUSH_MS: number = 200;
  */
 export const CONNECT_TIMEOUT_MS: number = 20000;
 export const CONNECT_TIMEOUT_MSG: string = '连接超时：20 秒内未能建立连接';
+
+/**
+ * 会话配置无法下发原生层时的提示：私钥读取失败，或跳板机配置不可用
+ * （跳板机会话被删除 / 非 SSH / 成环）。这类问题必须立刻失败，不能拖到看门狗超时。
+ */
+export const CONNECT_CONFIG_INVALID_MSG: string = '会话配置无效：请检查私钥路径与跳板机设置';
+
+/**
+ * 跳板机（ProxyJump）链的最大跳数。
+ * 原生层按嵌套 proxy_jump 递归建链，这里兜住配置错误（环路 / 超长链）导致的无限递归。
+ * 取值与 OpenSSH 的实际容忍度对齐，正常运维链路远达不到。
+ */
+export const MAX_PROXY_JUMP_DEPTH: number = 9;
