@@ -189,6 +189,24 @@ export struct UIPrefsDialog {
       '|' + r.ignoreCase.toString() + '|' + r.enabled.toString();
   }
 
+  // 是否「所有规则都开着」（预设 + 自定义一起看）。全开/全关这一个按钮的文案与动作
+  // 都由它决定：全开 → 显示「一键全关」（点 = 全关）；否则 → 显示「一键全开」（点 = 全开）。
+  // 部分开着也算「没全开」，点一下把所有规则打开 —— 比反过来更符合直觉。
+  // 长度判空是防御：规则列表为空时 every 会返回 true，那时显示「一键全关」是错的。
+  private allHlRulesOn(): boolean {
+    return this.highlightRules.length > 0
+      && this.highlightRules.every((r: HighlightRule): boolean => r.enabled);
+  }
+
+  private toggleAllHlRules(): void {
+    const on = !this.allHlRulesOn();
+    this.highlightRules = this.highlightRules.map((r: HighlightRule): HighlightRule => {
+      return { id: r.id, name: r.name, pattern: r.pattern, color: r.color,
+        ignoreCase: r.ignoreCase, enabled: on, builtin: r.builtin };
+    });
+    this.onSaveHlRules();
+  }
+
   private uiPrefItems: UIPrefItem[] = [
     { icon: $r('sys.symbol.textformat'), label: '字体' },
     { icon: $r('sys.symbol.keyboard'), label: '输入' },
@@ -1509,100 +1527,103 @@ export struct UIPrefsDialog {
               .width('100%')
               .scrollBar(BarState.Auto)
             } else if (this.uiPrefSel === 6) {
-              // 文本高亮分类：预设规则 + 自定义规则
-              Column({ space: SP_XL }) {
-                Text('文本高亮')
-                  .fontSize(FONT_S)
-                  .fontColor(COL_FG)
-                Text('按规则自动为终端文本着色（IP、日志级别、时间戳等），规则随偏好保存。')
-                  .fontSize(FONT_XS)
-                  .fontColor(COL_FG_DIM)
-                  .margin({ top: 3 })
-
-                Column() {
+              // 文本高亮分类：预设规则 + 自定义规则。
+              // 必须包 Scroll：预设规则已有 12 条（见 Types.defaultHighlightRules），
+              // 在常见窗口高度下必然超出内容区 —— 本页与其它分类一样是「可滚动长列表」。
+              Scroll() {
+                Column({ space: SP_XL }) {
                   Row() {
-                    Text('预设规则')
+                    Text('文本高亮')
                       .fontSize(FONT_S)
                       .fontColor(COL_FG)
                       .layoutWeight(1)
-                    Text('一键全关')
+                    // 一个按钮承担两个方向：文案随「是否所有规则都开着」翻转 ——
+                    // 全开时显示「一键全关」（点它 = 全关），否则显示「一键全开」
+                    Text(this.allHlRulesOn() ? '一键全关' : '一键全开')
                       .fontSize(FONT_XS)
                       .fontColor(COL_ACCENT)
                       .onClick((): void => {
-                        this.highlightRules = this.highlightRules.map((r: HighlightRule): HighlightRule =>
-                          r.builtin ? { id: r.id, name: r.name, pattern: r.pattern, color: r.color,
-                            ignoreCase: r.ignoreCase, enabled: false, builtin: true } : r);
-                        this.onSaveHlRules();
+                        this.toggleAllHlRules();
                       })
-                    }
+                  }
                   .width('100%')
-                  Text('覆盖 IP、URL、日志等级、时间和路径')
+                  .alignItems(VerticalAlign.Center)
+                  Text('按规则自动为终端文本着色（IP、日志级别、时间、文件权限与大小等），规则随偏好保存。')
                     .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+
+                  Column() {
+                    Row() {
+                      Text('预设规则')
+                        .fontSize(FONT_S)
+                        .fontColor(COL_FG)
+                        .layoutWeight(1)
+                      }
                     .width('100%')
-                    .margin({ top: 2 })
-                  }
-                .width('100%')
-                .alignItems(HorizontalAlign.Start)
-
-                Column({ space: SP_S }) {
-                  ForEach(this.highlightRules.filter((r: HighlightRule): boolean => r.builtin),
-                    (r: HighlightRule): void => {
-                      this.hlRuleCardBuilder(r)
-                    }, (r: HighlightRule): string => this.hlRuleKey(r))
-                  }
-                .width('100%')
-
-                Row() {
-                  Text('自定义规则')
-                    .fontSize(FONT_S)
-                    .fontColor(COL_FG)
-                    .layoutWeight(1)
-                  Text('一键全开')
-                    .fontSize(FONT_XS)
-                    .fontColor(COL_ACCENT)
-                    .onClick((): void => {
-                      this.highlightRules = this.highlightRules.map((r: HighlightRule): HighlightRule =>
-                        !r.builtin ? { id: r.id, name: r.name, pattern: r.pattern, color: r.color,
-                          ignoreCase: r.ignoreCase, enabled: true, builtin: false } : r);
-                      this.onSaveHlRules();
-                    })
-                  }
-                .width('100%')
-                .alignItems(VerticalAlign.Center)
-
-                Column() {
-                  Row({ space: SP_S }) {
-                    SymbolGlyph($r('sys.symbol.plus_circle'))
-                      .fontSize(18)
-                      .fontColor([T_TEXT_SECONDARY])
-                    Text('添加规则')
+                    Text('覆盖 IP 与端口、日志等级、文件权限、时间、链接、文件大小、shell 语法与数字')
                       .fontSize(FONT_XS)
-                      .fontColor(T_TEXT_SECONDARY)
+                      .fontColor(COL_FG_DIM)
+                      .width('100%')
+                      .margin({ top: 2 })
                     }
                   .width('100%')
-                  .height(44)
-                  .justifyContent(FlexAlign.Center)
-                  .borderRadius(RAD_XS)
-                  .border({ width: 1, color: T_BORDER_STRONG })
-                  .onClick((): void => {
-                    this.hlEditId = '';
-                    this.hlName = '';
-                    this.hlPattern = '';
-                    this.hlColor = '#FF5555';
-                    this.hlIgnoreCase = true;
-                    this.showHlDialog = true;
-                  })
-                  ForEach(this.highlightRules.filter((r: HighlightRule): boolean => !r.builtin),
-                    (r: HighlightRule): void => {
-                      this.hlRuleCardBuilder(r)
-                    }, (r: HighlightRule): string => this.hlRuleKey(r))
+                  .alignItems(HorizontalAlign.Start)
+
+                  Column({ space: SP_S }) {
+                    ForEach(this.highlightRules.filter((r: HighlightRule): boolean => r.builtin),
+                      (r: HighlightRule): void => {
+                        this.hlRuleCardBuilder(r)
+                      }, (r: HighlightRule): string => this.hlRuleKey(r))
+                    }
+                  .width('100%')
+
+                  Row() {
+                    Text('自定义规则')
+                      .fontSize(FONT_S)
+                      .fontColor(COL_FG)
+                      .layoutWeight(1)
+                    }
+                  .width('100%')
+                  .alignItems(VerticalAlign.Center)
+
+                  Column() {
+                    Row({ space: SP_S }) {
+                      SymbolGlyph($r('sys.symbol.plus_circle'))
+                        .fontSize(18)
+                        .fontColor([T_TEXT_SECONDARY])
+                      Text('添加规则')
+                        .fontSize(FONT_XS)
+                        .fontColor(T_TEXT_SECONDARY)
+                      }
+                    .width('100%')
+                    .height(44)
+                    .justifyContent(FlexAlign.Center)
+                    .borderRadius(RAD_XS)
+                    .border({ width: 1, color: T_BORDER_STRONG })
+                    .onClick((): void => {
+                      this.hlEditId = '';
+                      this.hlName = '';
+                      this.hlPattern = '';
+                      this.hlColor = '#FF5555';
+                      this.hlIgnoreCase = true;
+                      this.showHlDialog = true;
+                    })
+                    ForEach(this.highlightRules.filter((r: HighlightRule): boolean => !r.builtin),
+                      (r: HighlightRule): void => {
+                        this.hlRuleCardBuilder(r)
+                      }, (r: HighlightRule): string => this.hlRuleKey(r))
+                    }
+                  .width('100%')
+                  .alignItems(HorizontalAlign.Start)
                   }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
-                }
+              }
+              .align(Alignment.Top)
+              .layoutWeight(1)
               .width('100%')
-              .alignItems(HorizontalAlign.Start)
+              .scrollBar(BarState.Auto)
             } else if (this.uiPrefSel === 7) {
               // 快捷键分类（原独立弹窗内容并入设置页）
               Scroll() {

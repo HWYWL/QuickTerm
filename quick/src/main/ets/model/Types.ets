@@ -143,22 +143,81 @@ export interface HighlightRule {
   builtin: boolean;    // 预设规则（不可删除，可改色/开关）
 }
 
-// 预设规则（覆盖 IP / 日志级别 / 时间戳）
+// 预设规则的版本号。**每次改动 defaultHighlightRules 的预设集都必须 +1** ——
+// 规则是持久化在偏好里的（Index.loadTermPrefs 优先读落盘那份），
+// 只改预设表对老用户完全不生效，必须靠这个版本号触发一次性迁移。
+export const HL_RULES_REV: number = 2;
+
+/**
+ * 把偏好里存着的规则升级到当前预设版本。
+ *
+ * 语义：预设规则以**新表为准**（名称 / 正则 / 颜色 / 大小写全部换成新的），但保留用户在
+ * 旧版里对这些规则的**开关状态** —— 关掉的那几条不该在升级后被重新打开。
+ * 自定义规则原样保留，排在预设之后。
+ *
+ * 敢覆盖预设的正则与名称，是因为它们是内置规则的「官方定义」，改版正是它们存在的意义；
+ * 代价是：用户若在旧版改过某条内置规则的正则/颜色，那次修改会随升级被覆盖。
+ * 这比「新预设永远不生效」要好 —— 后者会让改预设这件事失去意义。
+ */
+export function migrateHighlightRules(saved: HighlightRule[]): HighlightRule[] {
+  const custom = saved.filter((r: HighlightRule): boolean => !r.builtin);
+  const merged: HighlightRule[] = defaultHighlightRules().map((r: HighlightRule): HighlightRule => {
+    const prev = saved.find((s: HighlightRule): boolean => s.builtin && s.id === r.id);
+    if (prev === undefined) {
+      return r;
+    }
+    return { id: r.id, name: r.name, pattern: r.pattern, color: r.color,
+      ignoreCase: r.ignoreCase, enabled: prev.enabled, builtin: true };
+  });
+  return merged.concat(custom);
+}
+
+/**
+ * 预设规则（覆盖 IP/端口、日志级别、文件权限、时间、链接、文件大小、shell 语法、数字）。
+ *
+ * ⚠️ 数组顺序**就是优先级**：computeHighlights 对重叠区间「先命中优先」，所以越具体的
+ * 规则必须排得越靠前。数字规则最泛（几乎每行日志都有数字），必须垫底 —— 否则它会把
+ * 文件大小里的 "1.5"、时间里的 "12:34:56" 整段先吃掉，那两条规则就再也命不中了。
+ *
+ * 改动此表时记得把 HL_RULES_REV 加一。
+ */
 export function defaultHighlightRules(): HighlightRule[] {
   const mk = (id: string, name: string, pattern: string, color: string,
     ignoreCase: boolean): HighlightRule => {
     return { id: id, name: name, pattern: pattern, color: color, ignoreCase: ignoreCase,
       enabled: true, builtin: true };
   };
-  const ipv4 = '\\b(?:25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.(?:25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.(?:25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.(?:25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\b';
-  const ts = '\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:?\\d{2})?|\\b\\d{2}:\\d{2}:\\d{2}\\b';
+  const ip = '(\\d+\\.){3}\\d+(:\\d+)?';
+  // 权限位：ls -l 首列的 drwxr-xr-x / -rw-r--r-- / lrwxrwxrwx …
+  const perm = '(d|-|l|b|c|p|s)((r|-)(w|-)(x|-)){3}';
+  // 时间：syslog 的 "Sep 20 12:34:56" / ISO 的 2026-09-20T12:34:56 / 裸的 12:34(:56)
+  const ts = '(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d{1,2}\\s+(\\d{4}|\\d{2}:\\d{2}(:\\d{2})?)'
+    + '|\\d{2}:\\d{2}(:\\d{2})?'
+    + '|\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}';
+  // 文件大小：5M / 5MB / 5MiB / 1.5G。ignoreCase 让它连小写的 kb/mb 一起匹配
+  const size = '\\b\\d+(\\.\\d+)?[KMGTP]i?B?\\b';
+  // 链接：Gruber 式 URL 正则的简化版，尾字符类用来甩掉句尾标点。
+  // 字符类里的单引号写成 \x27：这段正则同时含 " 和 ` ，只有单引号能当字符串定界符，
+  // 而单引号本身又不能直接出现 —— 用等价的 \x27 绕开，正则语义不变。
+  const url = 'https?:[/]{2}[^\\s"\\x27!*(){}|\\\\\\^<>`]*[^\\s"\\x27:,.!?{}|\\\\\\^~\\[\\]`()<>]';
+  const kw = '\\b(if|then|else|elif|fi|case|esac|for|select|while|until|do|done|in|function|time|coproc)\\b';
+  const builtin = '\\b(echo|ls|cd|pwd|touch|mkdir|rm|rmdir|mv|cp|cat|more|less|head|tail|grep'
+    + '|find|man|info|whatis|whereis|which|type|help)\\b';
+  const num = '\\b\\d+(\\.\\d+)?\\b';
   return [
-    mk('hl-ipv4', 'IPv4 地址', ipv4, '#58A6FF', false),
     mk('hl-error', 'ERROR 日志', '\\b(?:ERROR|FATAL|CRITICAL|FAIL(?:ED|URE)?)\\b', '#FF5555', true),
     mk('hl-warn', 'WARN 日志', '\\bWARN(?:ING)?\\b', '#E5C07B', true),
     mk('hl-info', 'INFO 日志', '\\bINFO\\b', '#3FB950', true),
     mk('hl-debug', 'DEBUG 日志', '\\bDEBUG\\b', '#8B949E', true),
-    mk('hl-ts', '时间戳', ts, '#BC8CFF', false),
+    mk('hl-perm', '文件权限', perm, '#56D4DD', false),
+    mk('hl-ts', '时间', ts, '#BC8CFF', false),
+    mk('hl-ipv4', 'IP地址与端口号', ip, '#58A6FF', false),
+    mk('hl-url', '链接', url, '#A5D6FF', true),
+    mk('hl-size', '文件大小', size, '#F0883E', true),
+    mk('hl-kw', 'Shell 关键词', kw, '#F778BA', true),
+    mk('hl-builtin', '内置命令', builtin, '#7EE787', true),
+    // 垫底：最泛的规则，只兜其他规则没覆盖到的数字
+    mk('hl-num', '数字', num, '#79C0FF', false),
   ];
 }
 

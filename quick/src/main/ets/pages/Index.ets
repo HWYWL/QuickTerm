@@ -27,7 +27,7 @@ import { TermTab, RdpState, SysNetRow, SysFsRow, ProcRow, TunnelInfo,
   CausalityReport } from '../model/TermTab';
 import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCounter, idxToColor,
   setTermThemeByKey, hasTermTheme, termFgColor, HighlightRule, HlSpan,
-  defaultHighlightRules, computeHighlights,
+  defaultHighlightRules, migrateHighlightRules, HL_RULES_REV, computeHighlights,
   ShortcutRowData, ShortcutGroup, UIPrefItem,
   QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpItem, QuickOtpPrompt, TransferItem, Snippet } from '../model/Types';
 import { VtTerminal } from '../model/VtTerminal';
@@ -804,10 +804,20 @@ struct Index {
           }
       } else {
         this.highlightRules = defaultHighlightRules();
-        try {
-          this.uiPrefs.put('highlightRules', JSON.stringify(this.highlightRules));
-        } catch (e) {
-          }
+      }
+      // 预设规则改版迁移：规则是持久化的，只改 Types.defaultHighlightRules 对老用户
+      // 不生效（上面优先读的就是落盘那份）。rev 落后时按新预设表重建内置规则，同时保留
+      // 用户对各条的开关状态与全部自定义规则（见 migrateHighlightRules）。
+      // 迁移后**必须 flush**：否则 hlRulesRev 不落盘，每次启动都重来一遍，
+      // 会把用户对内置规则的改名/改色/改正则一次次抹掉。
+      try {
+        if (this.uiPrefs.getNumber('hlRulesRev', 1) < HL_RULES_REV) {
+          this.highlightRules = migrateHighlightRules(this.highlightRules);
+        }
+        this.uiPrefs.put('highlightRules', JSON.stringify(this.highlightRules));
+        this.uiPrefs.put('hlRulesRev', HL_RULES_REV);
+        this.uiPrefs.flush();
+      } catch (e) {
       }
       // 三栏折叠状态持久化（默认都展开显示）
       this.sidebarCollapsed = this.uiPrefs.getBool('sidebarCollapsed', false);
