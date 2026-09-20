@@ -26,7 +26,7 @@ import { TermTab, RdpState, SysNetRow, SysFsRow, ProcRow, TunnelInfo,
   DockerContainerRow, DockerComposeProjectRow, DockerComposeServiceRow,
   CausalityReport } from '../model/TermTab';
 import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCounter, idxToColor,
-  setTermThemeByKey, termFgColor, HighlightRule, HlSpan,
+  setTermThemeByKey, hasTermTheme, termFgColor, HighlightRule, HlSpan,
   defaultHighlightRules, computeHighlights,
   ShortcutRowData, ShortcutGroup, UIPrefItem,
   QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpItem, QuickOtpPrompt, TransferItem, Snippet } from '../model/Types';
@@ -763,6 +763,16 @@ struct Index {
       this.dockOpacity = this.dockOpacityPref;
       this.appThemeKey = this.uiPrefs.getString('appThemeKey', APP_THEME_DEFAULT);
       this.termThemeKey = this.uiPrefs.getString('termThemeKey', 'github-dark');
+      // 落盘的终端配色 key 可能已失效 —— 外观主题被移除时，它的配套终端配色会一起删掉。
+      // 此时**不能**让 setTermThemeByKey 退回 TERM_THEMES[0]：那一套（GitHub Dark，
+      // 浅灰前景）是为深色终端选的，而 appThemeKey 失效后会落到默认主题（鸿蒙浅色玻璃），
+      // 结果是「浅灰字压在浅色底上」看不清。改由当前外观主题自带的终端配色决定。
+      if (!hasTermTheme(this.termThemeKey)) {
+        const themeTerm = appThemeOf(this.appThemeKey).termThemeKey;
+        if (hasTermTheme(themeTerm)) {
+          this.termThemeKey = themeTerm;
+        }
+      }
       setTermThemeByKey(this.termThemeKey);
       this.notifyOnDone = this.uiPrefs.getBool('notifyOnDone', true);
       // 监控阈值告警（设置面板「通知」分类）：三项默认都是 90%

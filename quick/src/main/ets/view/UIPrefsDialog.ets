@@ -761,7 +761,7 @@ export struct UIPrefsDialog {
                   Text('壁纸')
                     .fontSize(FONT_S)
                     .fontColor(COL_FG)
-                  Text('当前主题不使用壁纸，因此没有壁纸、遮罩与透明度设置。')
+                  Text('当前主题不使用壁纸，如需调整壁纸、遮罩与透明度设置请切回【百搭】主题。')
                     .fontSize(FONT_XS)
                     .fontColor(COL_FG_DIM)
                     .margin({ top: 3 })

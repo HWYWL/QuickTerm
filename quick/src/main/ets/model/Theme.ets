@@ -410,52 +410,6 @@ export const PALETTE_HC: UiPalette = {
   btnNeutral: '#333333',
 };
 
-/**
- * 像素风 —— 取 PICO-8 的 16 色官方调色板（fantasy console，色板公开且固定）。
- *
- * PICO-8 的 16 色天然分成「暗 8 色 + 亮 8 色」两组，正好一对一同构到 ANSI 的
- * 0-7 / 8-15 两排，所以终端配色可以原样照搬、一个数都不用改（见 Types.ets 的 pixel）。
- *
- *   #000000 黑 · #1D2B53 深蓝 · #7E2553 暗紫 · #008751 深绿
- *   #AB5236 棕 · #5F574F 暗灰 · #C2C3C7 浅灰 · #FFF1E8 白
- *   #FF004D 红 · #FFA300 橙 · #FFEC27 黄 · #00E436 绿
- *   #29ADFF 蓝 · #83769C 薰衣草 · #FF77A8 粉 · #FFCCAA 桃
- *
- * 表面用 #1D2B53（PICO-8 最经典的游戏背景深蓝），根背景与终端底用 #000000。
- * 强调色取棕 #AB5236 而非更抢眼的红 #FF004D / 蓝 #29ADFF：后者配写死的白字只有
- * 3.9:1 与 2.5:1，而 #AB5236 有 5.2:1。accentHover 是它同色相提亮的派生值，
- * accentPressed 用官方暗紫 #7E2553。
- */
-export const PALETTE_PIXEL: UiPalette = {
-  key: 'pixel',
-  bgRoot: '#000000',
-  bgPanel: '#1D2B53',
-  bgPanelAlt: '#1D2B53',
-  bgElevated: '#1D2B53',
-  bgHover: '#5F574F',           // 暗灰
-  bgActive: '#7E2553',          // 暗紫
-  tabActiveBg: '#1D2B53',
-  tabActiveBorder: '#C2C3C7',
-  borderSubtle: '#5F574F',
-  borderStrong: '#C2C3C7',
-  textPrimary: '#FFF1E8',       // 白
-  textSecondary: '#C2C3C7',     // 浅灰
-  textMuted: '#83769C',         // 薰衣草
-  btnSecondary: '#1D2B53',
-  btnSecondaryPress: '#5F574F',
-  accent: '#AB5236',            // 棕（配白字 5.2:1）
-  accentHover: '#C4643F',       // 派生：同色相提亮
-  accentPressed: '#7E2553',     // 暗紫
-  success: '#00E436',
-  warning: '#FFEC27',
-  danger: '#FF004D',
-  deleteRed: '#FF004D',
-  termBg: '#000000',            // 自铺黑底：ANSI 1 号位是 #1D2B53，压在同色表面上会消失
-  termFg: '#FFF1E8',
-  inputBg: '#1D2B53',
-  btnNeutral: '#5F574F',
-};
-
 /** 主题 key → 调色板（未知 key 回退默认） */
 export function paletteOf(key: string): UiPalette {
   if (key === PALETTE_APPLE.key) {
@@ -478,9 +432,6 @@ export function paletteOf(key: string): UiPalette {
   }
   if (key === PALETTE_HC.key) {
     return PALETTE_HC;
-  }
-  if (key === PALETTE_PIXEL.key) {
-    return PALETTE_PIXEL;
   }
   return PALETTE_ORIGINAL;
 }
@@ -581,8 +532,8 @@ export function applyUiPalette(key: string): void {
   // ── 圆角与按钮形状也随主题走 ────────────────────────────────────────────
   // 与颜色同一套机制：RAD_* / BTN_TYPE 都是 export let，这里重新赋值后由调用方
   // 递增 themeVer 触发整棵子树重建，各组件重新 build 时读到的就是新值。
-  // 形态是主题身份的一半 —— Win98 的双圈浮雕、XP 的柔和小圆角、像素风与高对比的
-  // 硬直角：只换色值都会退化成「同一套圆角 + 不同配色」，读不出是哪一家。
+  // 形态是主题身份的一半 —— Win98 的双圈浮雕、XP 的柔和小圆角、高对比的硬直角：
+  // 只换色值都会退化成「同一套圆角 + 不同配色」，读不出是哪一家。
   const r = radiusScaleOfTheme(p.key);
   RAD_XS = r.xs;
   RAD_S = r.s;
@@ -681,7 +632,6 @@ export let BTN_TYPE: ButtonType = ButtonType.ROUNDED_RECTANGLE;
  * 主要由「奶油面色 + 蓝渐变标题栏 + #7F9DB9 输入框描边 + 蓝色选中」承担。
  *
  * 无障碍高对比 —— 描边即边界，不用圆角这种低对比的柔化手段，用 Normal。
- * 像素风 —— 硬直角是像素美术的基本约束（低分辨率下没有抗锯齿），用 Normal。
  *
  * 其余（默认 / 鸿蒙）—— 维持 ArkUI 默认的圆角矩形，即改动前的观感。
  */
@@ -689,8 +639,7 @@ function btnTypeOfTheme(key: string): ButtonType {
   if (key === PALETTE_APPLE.key || key === PALETTE_APPLE_LIQUID.key) {
     return ButtonType.Capsule;
   }
-  if (key === PALETTE_WIN98.key || key === PALETTE_WINXP.key
-    || key === PALETTE_HC.key || key === PALETTE_PIXEL.key) {
+  if (key === PALETTE_WIN98.key || key === PALETTE_WINXP.key || key === PALETTE_HC.key) {
     return ButtonType.Normal;
   }
   return ButtonType.ROUNDED_RECTANGLE;
@@ -711,14 +660,13 @@ interface RadiusScale {
  *
  * 默认档（6/8/12/16/24/999）＝ 改动前的观感，未列出的主题一律用它。
  *
- * Windows 98 / 高对比 / 像素风 → 全量清零。三者的理由不同但结论一致：
- *   Win98 是 3D 控件时代没有圆角；高对比主题不用圆角这种低对比柔化手段；
- *   像素风的硬直角是低分辨率美术的基本约束。
+ * Windows 98 / 高对比 → 全量清零。两者理由不同但结论一致：
+ *   Win98 是 3D 控件时代没有圆角；高对比主题不用圆角这种低对比柔化手段。
  * Windows XP → Luna 的柔和小圆角（窗口角 6、按钮 3 量级）。RAD_FULL 也压到 8，
  *   因为 XP 里没有胶囊形态：活动栏底座、圆形状态点都该收敛成小圆角矩形。
  */
 function radiusScaleOfTheme(key: string): RadiusScale {
-  if (key === PALETTE_WIN98.key || key === PALETTE_HC.key || key === PALETTE_PIXEL.key) {
+  if (key === PALETTE_WIN98.key || key === PALETTE_HC.key) {
     return { xs: 0, s: 0, m: 0, l: 0, xl: 0, full: 0 };
   }
   if (key === PALETTE_WINXP.key) {

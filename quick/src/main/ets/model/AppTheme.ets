@@ -345,25 +345,6 @@ export const APP_THEMES: AppTheme[] = [
     // 复用仓库里已有的高对比终端配色，不新增一套
     termThemeKey: 'quick-high-contrast',
   },
-  {
-    key: 'pixel',
-    name: '像素风',
-    desc: 'PICO-8 官方 16 色 + 硬直角平涂，无渐变无投影；终端配色同一套色板。',
-    source: 'PICO-8 调色板',
-    canvas: '#000000',
-    surface: '#1D2B53',         // PICO-8 深蓝，最经典的游戏背景色
-    panel: '#1D2B53',
-    sidebar: '#1D2B53',
-    ladder: ['#000000', '#1D2B53', '#5F574F', '#C2C3C7'],
-    supportsWallpaper: false,
-    frosted: false,
-    liquidGlass: false,
-    chrome: '',
-    // 自铺黑底：ANSI 1 号位就是 #1D2B53，压在同色表面上会整片消失
-    solidTerminal: true,
-    backdrop: null,
-    termThemeKey: 'pixel',
-  },
 ];
 
 /** 按 key 取主题（未匹配时回退应用默认主题，保证调用方拿到的一定是合法主题） */

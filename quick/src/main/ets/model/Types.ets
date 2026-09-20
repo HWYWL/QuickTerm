@@ -90,10 +90,6 @@ export const TERM_THEMES: TermTheme[] = [
   // color schemes）：一是避免与 Win98 主题的终端配色逐字节重复（选哪个都看不出区别
   // 就没意义了），二是 Campbell 本就是 VGA 的官方现代化后继、同样有出处。
   { key: 'winxp', name: 'Windows Console (Campbell)', fg: '#CCCCCC', ansi16: ['#0C0C0C', '#C50F1F', '#13A10E', '#C19C00', '#0037DA', '#881798', '#3A96DD', '#CCCCCC', '#767676', '#E74856', '#16C60C', '#F9F1A5', '#3B78FF', '#B4009E', '#61D6D6', '#F2F2F2'] },
-  // 与 model/AppTheme.ets 的 pixel 外观主题配套。PICO-8 的 16 色官方调色板原样照搬，
-  // 一个数都没改 —— 这套色板天生就是「暗 8 色 + 亮 8 色」两排，与 ANSI 的
-  // 0-7 / 8-15 结构一一同构，连顺序都不用重排。前景取它的白 #FFF1E8。
-  { key: 'pixel', name: 'PICO-8', fg: '#FFF1E8', ansi16: ['#000000', '#1D2B53', '#7E2553', '#008751', '#AB5236', '#5F574F', '#C2C3C7', '#FFF1E8', '#FF004D', '#FFA300', '#FFEC27', '#00E436', '#29ADFF', '#83769C', '#FF77A8', '#FFCCAA'] },
 ];
 
 let activeTheme: TermTheme = TERM_THEMES[0];
@@ -102,6 +98,13 @@ let activeTheme: TermTheme = TERM_THEMES[0];
 export function setTermThemeByKey(key: string): void {
   const found = TERM_THEMES.find((t: TermTheme): boolean => t.key === key);
   activeTheme = found ?? TERM_THEMES[0];
+}
+
+// 终端配色 key 是否有效。给「落盘的 key 已随外观主题被移除」这种迁移场景用 ——
+// 那种情况下 setTermThemeByKey 会静默退回 TERM_THEMES[0]，而那一套未必配得上
+// 当前外观主题（见 Index.loadTermPrefs 的注释）。
+export function hasTermTheme(key: string): boolean {
+  return TERM_THEMES.some((t: TermTheme): boolean => t.key === key);
 }
 
 // 当前主题的默认前景色（画布默认文字色）
