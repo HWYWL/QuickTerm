@@ -83,8 +83,8 @@ export struct DialogShell {
   @StorageProp('dialogPanel') themePanel: string = T_BG_ELEVATED;
   // 液态玻璃主题（1 = 开）：描边换成半透明白（玻璃边缘受光）、投影转冷调
   @StorageProp('themeLiquidGlass') themeLiquidGlass: number = 0;
-  // 立体浮雕主题（Windows 98，1 = 开）：双圈凹凸描边 + 深蓝渐变标题栏
-  @StorageProp('themeBevel') themeBevel: number = 0;
+  // 窗口装饰风格：'' / 'win98' / 'xp' / 'hc'（取值见 AppTheme 的 chrome 字段）
+  @StorageProp('themeChrome') themeChrome: string = '';
   // 分享截图用：置 true 时面板底色完全透明 —— componentSnapshot 单独渲染节点时
   // 会把半透明底色渲染成不透明，弹窗透明度偏好在截图里失效；
   // 玻璃层改由分享图按同一 alpha 自己合成（见 DashboardDialog.captureShareImage）
@@ -106,6 +106,51 @@ export struct DialogShell {
   // 面板宽度：数值优先，否则用占比（窄窗口兜底）
   private panelW(): number | string {
     return this.panelWidth > 0 ? this.panelWidth : this.widthRatio;
+  }
+
+  // ── 装饰风格（chrome）的三个语义判断，避免属性链里堆 && / ?: ─────────────
+  // 已有标题栏着色的两档：Win98 深蓝、XP Luna 蓝。两者都是「标题栏染色 + 白字加粗」，
+  // 差别只在渐变两端色，故合成一个判断 + 一个取色函数。
+  private chromeTitles(): boolean {
+    return this.themeChrome === 'win98' || this.themeChrome === 'xp';
+  }
+
+  // 标题栏渐变；（Win98: #000080 → #1084D0，XP Luna: #0054E3 → #3F8CF3）
+  private titleBarGradient(): LinearGradientOptions {
+    if (this.themeChrome === 'xp') {
+      return { angle: 90, colors: [['#0054E3', 0], ['#3F8CF3', 1]] };
+    }
+    return { angle: 90, colors: [['#000080', 0], ['#1084D0', 1]] };
+  }
+
+  // 无装饰档：透明渐变占位。ArkUI 属性链没法整段省略，用 alpha 0 的同色渐变
+  // 当「什么都不画」，这样不会盖掉下面面板自己的底色与毛玻璃。
+  private noGradient(): LinearGradientOptions {
+    return { angle: 90, colors: [['#00000000', 0], ['#00000000', 1]] };
+  }
+
+  // 面板描边（内圈）
+  private panelBorder(): BorderOptions {
+    if (this.themeChrome === 'win98') {
+      // 抬升浮雕的内圈：上/左白高光，下/右灰阴影
+      return { width: 1,
+        color: { top: '#FFFFFF', left: '#FFFFFF', bottom: '#808080', right: '#808080' } };
+    }
+    if (this.themeChrome === 'hc') {
+      // 高对比：2px 纯白实边。border 画在组件内部，加宽不改变外框尺寸
+      return { width: 2, color: '#FFFFFF' };
+    }
+    return { width: 1, color: this.themeLiquidGlass === 1 ? '#B3FFFFFF' : T_BORDER_STRONG };
+  }
+
+  // 面板描边（Win98 浮浮雕的外圈）。用 outline 而不是第二层 border：outline 画在
+  // 边框外侧且**不占布局** —— 换成 border 会让卡片比其它主题宽出 2vp，破坏宽度档位。
+  private panelOutline(): OutlineOptions {
+    if (this.themeChrome === 'win98') {
+      return { width: 1, style: OutlineStyle.SOLID, radius: 0,
+        color: { top: '#DFDFDF', left: '#DFDFDF', bottom: '#000000', right: '#000000' } };
+    }
+    return { width: 0, style: OutlineStyle.SOLID, radius: 0, color: '#00000000' };
   }
 
   build() {
@@ -130,9 +175,9 @@ export struct DialogShell {
           Row() {
             Text(this.title)
               .fontSize(FONT_L)
-              // Win98 活动窗口：标题白字加粗（深蓝底上必须换白，否则读不出来）
-              .fontColor(this.themeBevel === 1 ? '#FFFFFF' : T_TEXT_PRIMARY)
-              .fontWeight(this.themeBevel === 1 ? FontWeight.Bold : FontWeight.Medium)
+              // Win98 / XP 活动窗口：标题白字加粗（深蓝底上必须换白，否则读不出来）
+              .fontColor(this.chromeTitles() ? '#FFFFFF' : T_TEXT_PRIMARY)
+              .fontWeight(this.chromeTitles() ? FontWeight.Bold : FontWeight.Medium)
               .layoutWeight(1)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -143,7 +188,7 @@ export struct DialogShell {
                 icon: $r('sys.symbol.xmark'),
                 glyph: 15,
                 box: 28,
-                tint: this.themeBevel === 1 ? '#FFFFFF' : T_TEXT_MUTED,
+                tint: this.chromeTitles() ? '#FFFFFF' : T_TEXT_MUTED,
                 // 视觉盒 28 → 热区 40，向标题栏内侧扩展不与其他可点元素重叠
                 padX: 6,
                 padY: 6,
@@ -157,14 +202,10 @@ export struct DialogShell {
           .width('100%')
           .alignItems(VerticalAlign.Center)
           .padding({ left: SP_L, right: SP_S, top: SP_M, bottom: SP_S })
-          // Win98 活动窗口标题栏：深蓝 → 亮蓝（#000080 → #1084D0）横向渐变。
-          // 非浮雕主题走全透明渐变 —— ArkUI 的属性链没法整段省略，用 alpha 0 的
-          // 同色渐变当「什么都不画」，这样不会盖掉下面面板自己的底色/毛玻璃。
-          .linearGradient(this.themeBevel === 1
-            ? { angle: 90, colors: [['#000080', 0], ['#1084D0', 1]] }
-            : { angle: 90, colors: [['#00000000', 0], ['#00000000', 1]] })
+          // 活动窗口标题栏的横向渐变（Win98 深蓝 / XP Luna 蓝）；无装饰档走透明占位
+          .linearGradient(this.chromeTitles() ? this.titleBarGradient() : this.noGradient())
           .border({ width: { bottom: 1 },
-            color: this.themeBevel === 1 ? '#808080' : T_BORDER_SUBTLE })
+            color: this.themeChrome === 'win98' ? '#808080' : T_BORDER_SUBTLE })
         }
         this.content()
       }
@@ -187,19 +228,9 @@ export struct DialogShell {
       .borderRadius(DIALOG_RADIUS)
       // 组件 id：供调用方按 id 取组件（截图等），默认值见 panelId 声明
       .id(this.panelId)
-      // 描边分三条路：
-      //   Win98  = 双圈浮雕（内圈：上/左白、下/右灰；外圈见下面的 outline）
-      //   液态玻璃 = 1px 半透明白（玻璃边缘的镜面高光）
-      //   其余     = 常规强描边
-      .border(this.themeBevel === 1
-        ? { width: 1, color: { top: '#FFFFFF', left: '#FFFFFF', bottom: '#808080', right: '#808080' } }
-        : { width: 1, color: this.themeLiquidGlass === 1 ? '#B3FFFFFF' : T_BORDER_STRONG })
-      // Win98 浮雕的外圈：上/左浅高光，下/右纯黑。用 outline 是因为它画在边框外侧
-      // 且**不占布局**——若换成第二层 border，卡片会比其它主题宽出 2vp，破坏现有弹窗宽度档位。
-      .outline(this.themeBevel === 1
-        ? { width: 1, style: OutlineStyle.SOLID, radius: 0,
-            color: { top: '#DFDFDF', left: '#DFDFDF', bottom: '#000000', right: '#000000' } }
-        : { width: 0, style: OutlineStyle.SOLID, radius: 0, color: '#00000000' })
+      // 描边：Win98 双圈浮雕 / 高对比 2px 白 / 液态玻璃镜面高光 / 其余常规强描边
+      .border(this.panelBorder())
+      .outline(this.panelOutline())
       // 液态玻璃的投影取冷调：玻璃浮在彩色氛围底上，纯黑影会显脏
       .shadow(this.themeLiquidGlass === 1
         ? { radius: RAD_L, color: withAlpha('#1a3a6b', 34), offsetX: 0, offsetY: SP_S }

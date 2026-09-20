@@ -314,6 +314,148 @@ export const PALETTE_WIN98: UiPalette = {
   btnNeutral: '#C0C0C0',
 };
 
+/**
+ * Windows XP（Luna）—— 取 XP 的 SystemColors 与 Luna 视觉样式色值：
+ *   COLOR_3DFACE        #ECE9D8 → 根背景 / 面板 / 按钮面（XP 的奶油面色，辨识度最高的一笔）
+ *   COLOR_WINDOW        #FFFFFF → 客户区 / 输入框
+ *   COLOR_WINDOWTEXT    #000000 → 一级文字
+ *   COLOR_GRAYTEXT        #808080 → 三级文字（禁用灰）
+ *   COLOR_3DSHADOW      #ACA899 → 按下态
+ *   COLOR_HIGHLIGHT     #316AC5 → accent（XP 的选中蓝，比 Win9x 的 #000080 亮而柔）
+ *   Luna 活动标题栏渐变   #0054E3 → #3F8CF3（accentHover 取下端深蓝，accentPressed 取窗口框深蓝）
+ *   Luna 窗口外框         #003C74 → borderStrong
+ *   XP 扁平输入框边框     #7F9DB9 → borderSubtle / 活动标签描边（这一条是 XP 最好认的细节之一）
+ *   Luna 开始按钮绿       #3C9A00 → success
+ *
+ * 语义色不在 XP 的 SystemColors 里（那套只有系统控件色），取 XP 错误/警告图标一族：
+ * 红 #CC0000、琥珀 #C97A00。
+ * bgHover / bgActive 规范未给独立档位，按面色 ±8% 明度派生，不引入新色相。
+ *
+ * 注意 accent 被约束为「配白字可读」：库里 85+ 处按钮写死了 fontColor(Color.White) 配
+ * 强调色底，所以强调色必须够深。XP 的 #316AC5 配白字约 5.3:1，达标。
+ */
+export const PALETTE_WINXP: UiPalette = {
+  key: 'winxp',
+  bgRoot: '#ECE9D8',            // COLOR_3DFACE
+  bgPanel: '#ECE9D8',
+  bgPanelAlt: '#ECE9D8',
+  bgElevated: '#ECE9D8',
+  bgHover: '#F5F3E8',           // 面色提亮一档（派生）
+  bgActive: '#D6D2C0',          // 面色压暗一档（派生）
+  tabActiveBg: '#FFFFFF',
+  tabActiveBorder: '#7F9DB9',   // XP 扁平输入框边框
+  borderSubtle: '#7F9DB9',
+  borderStrong: '#003C74',      // Luna 窗口外框深蓝
+  textPrimary: '#000000',
+  textSecondary: '#333333',
+  textMuted: '#808080',         // COLOR_GRAYTEXT
+  btnSecondary: '#ECE9D8',
+  btnSecondaryPress: '#D6D2C0',
+  accent: '#316AC5',            // COLOR_HIGHLIGHT（配白字 5.3:1）
+  accentHover: '#0054E3',       // Luna 活动标题栏左端
+  accentPressed: '#003C74',     // Luna 窗口外框
+  success: '#3C9A00',           // Luna 开始按钮绿
+  warning: '#C97A00',
+  danger: '#CC0000',
+  deleteRed: '#CC0000',
+  termBg: '#000000',            // XP 自带控制台是黑底（配 solidTerminal）
+  termFg: '#CCCCCC',
+  inputBg: '#FFFFFF',
+  btnNeutral: '#D6D2C0',
+};
+
+/**
+ * 无障碍高对比 —— 目标不是好看，是「弱视 / 强光环境下也能读」。
+ *
+ * 取值规则与其它主题相反：不做层级柔化，全部拉到最大对比。
+ *   表面一律纯黑 #000000，文字一律接近纯白（三级文字也保持 ≥14:1，不靠降透明度弱化层级）
+ *   描边用纯白（1px 白线在纯黑上是全库最清晰的边界）
+ *   圆角清零、按钮 Normal —— 圆角与投影都会削弱边界对比度
+ *   警告黄 #FFD400、成功绿 #00E676、危险红 #FF5252，三个都是高亮档而非深色档
+ *   悬停/按下用中性灰阶（#333333 / #595959），靠明度差而非色相差表达状态
+ *
+ * accent 仍受「配白字可读」约束，故不取高对比惯例里的亮黄（#FFD400 配白字只有 1.2:1）,
+ * 而取深蓝 #0B5FFF（配白字 5.2:1）；黄色留给 warning —— 那个位置的字色由主题控制，
+ * 不经过写死的白字路径。
+ *
+ * 终端配色复用仓库里已有的 quick-high-contrast（见 AppTheme 的 termThemeKey），不新增。
+ */
+export const PALETTE_HC: UiPalette = {
+  key: 'hc',
+  bgRoot: '#000000',
+  bgPanel: '#000000',
+  bgPanelAlt: '#000000',
+  bgElevated: '#000000',
+  bgHover: '#333333',
+  bgActive: '#595959',
+  tabActiveBg: '#000000',
+  tabActiveBorder: '#FFFFFF',
+  borderSubtle: '#FFFFFF',
+  borderStrong: '#FFFFFF',
+  textPrimary: '#FFFFFF',
+  textSecondary: '#F2F2F2',
+  textMuted: '#D9D9D9',         // 三级文字仍有 14:1，不是「弱化」而是「略弱」
+  btnSecondary: '#262626',
+  btnSecondaryPress: '#4D4D4D',
+  accent: '#0B5FFF',            // 配白字 5.2:1
+  accentHover: '#2E7BFF',
+  accentPressed: '#0047CC',
+  success: '#00E676',
+  warning: '#FFD400',
+  danger: '#FF5252',
+  deleteRed: '#FF5252',
+  termBg: '#000000',
+  termFg: '#FFFFFF',
+  inputBg: '#000000',
+  btnNeutral: '#333333',
+};
+
+/**
+ * 像素风 —— 取 PICO-8 的 16 色官方调色板（fantasy console，色板公开且固定）。
+ *
+ * PICO-8 的 16 色天然分成「暗 8 色 + 亮 8 色」两组，正好一对一同构到 ANSI 的
+ * 0-7 / 8-15 两排，所以终端配色可以原样照搬、一个数都不用改（见 Types.ets 的 pixel）。
+ *
+ *   #000000 黑 · #1D2B53 深蓝 · #7E2553 暗紫 · #008751 深绿
+ *   #AB5236 棕 · #5F574F 暗灰 · #C2C3C7 浅灰 · #FFF1E8 白
+ *   #FF004D 红 · #FFA300 橙 · #FFEC27 黄 · #00E436 绿
+ *   #29ADFF 蓝 · #83769C 薰衣草 · #FF77A8 粉 · #FFCCAA 桃
+ *
+ * 表面用 #1D2B53（PICO-8 最经典的游戏背景深蓝），根背景与终端底用 #000000。
+ * 强调色取棕 #AB5236 而非更抢眼的红 #FF004D / 蓝 #29ADFF：后者配写死的白字只有
+ * 3.9:1 与 2.5:1，而 #AB5236 有 5.2:1。accentHover 是它同色相提亮的派生值，
+ * accentPressed 用官方暗紫 #7E2553。
+ */
+export const PALETTE_PIXEL: UiPalette = {
+  key: 'pixel',
+  bgRoot: '#000000',
+  bgPanel: '#1D2B53',
+  bgPanelAlt: '#1D2B53',
+  bgElevated: '#1D2B53',
+  bgHover: '#5F574F',           // 暗灰
+  bgActive: '#7E2553',          // 暗紫
+  tabActiveBg: '#1D2B53',
+  tabActiveBorder: '#C2C3C7',
+  borderSubtle: '#5F574F',
+  borderStrong: '#C2C3C7',
+  textPrimary: '#FFF1E8',       // 白
+  textSecondary: '#C2C3C7',     // 浅灰
+  textMuted: '#83769C',         // 薰衣草
+  btnSecondary: '#1D2B53',
+  btnSecondaryPress: '#5F574F',
+  accent: '#AB5236',            // 棕（配白字 5.2:1）
+  accentHover: '#C4643F',       // 派生：同色相提亮
+  accentPressed: '#7E2553',     // 暗紫
+  success: '#00E436',
+  warning: '#FFEC27',
+  danger: '#FF004D',
+  deleteRed: '#FF004D',
+  termBg: '#000000',            // 自铺黑底：ANSI 1 号位是 #1D2B53，压在同色表面上会消失
+  termFg: '#FFF1E8',
+  inputBg: '#1D2B53',
+  btnNeutral: '#5F574F',
+};
+
 /** 主题 key → 调色板（未知 key 回退默认） */
 export function paletteOf(key: string): UiPalette {
   if (key === PALETTE_APPLE.key) {
@@ -330,6 +472,15 @@ export function paletteOf(key: string): UiPalette {
   }
   if (key === PALETTE_WIN98.key) {
     return PALETTE_WIN98;
+  }
+  if (key === PALETTE_WINXP.key) {
+    return PALETTE_WINXP;
+  }
+  if (key === PALETTE_HC.key) {
+    return PALETTE_HC;
+  }
+  if (key === PALETTE_PIXEL.key) {
+    return PALETTE_PIXEL;
   }
   return PALETTE_ORIGINAL;
 }
@@ -427,20 +578,19 @@ export function applyUiPalette(key: string): void {
   COL_RED = T_DANGER;
   COL_TERM_FG = T_TERM_FG;
 
-  // ── 圆角也随主题走 ──────────────────────────────────────────────────────
-  // 与颜色同一套机制：RAD_* 都是 export let，这里重新赋值后由调用方递增
-  // themeVer 触发整棵子树重建，各组件重新 build 时读到的就是新半径。
-  // 目前只有 Windows 98 用它 —— 那套 UI 的辨识度一半在「直角」，
-  // 光换色值会变成「灰色圆角风」，不是 Win98。
-  const square = p.key === PALETTE_WIN98.key;
-  RAD_XS = square ? 0 : 6;
-  RAD_S = square ? 0 : 8;
-  RAD_M = square ? 0 : 12;
-  RAD_L = square ? 0 : 16;
-  RAD_XL = square ? 0 : 24;
-  RAD_FULL = square ? 0 : 999;
+  // ── 圆角与按钮形状也随主题走 ────────────────────────────────────────────
+  // 与颜色同一套机制：RAD_* / BTN_TYPE 都是 export let，这里重新赋值后由调用方
+  // 递增 themeVer 触发整棵子树重建，各组件重新 build 时读到的就是新值。
+  // 形态是主题身份的一半 —— Win98 的双圈浮雕、XP 的柔和小圆角、像素风与高对比的
+  // 硬直角：只换色值都会退化成「同一套圆角 + 不同配色」，读不出是哪一家。
+  const r = radiusScaleOfTheme(p.key);
+  RAD_XS = r.xs;
+  RAD_S = r.s;
+  RAD_M = r.m;
+  RAD_L = r.l;
+  RAD_XL = r.xl;
+  RAD_FULL = r.full;
   DIALOG_RADIUS = RAD_M;
-  // 按钮形状（按主题查表，各家族出处见 btnTypeOfTheme 的注释）
   BTN_TYPE = btnTypeOfTheme(p.key);
 }
 
@@ -522,16 +672,59 @@ export let BTN_TYPE: ButtonType = ButtonType.ROUNDED_RECTANGLE;
  *
  * Windows 98 —— 3D 控件时代的按钮没有圆角，用 Normal（无圆角）。
  *
- * 其余（默认）—— 维持 ArkUI 默认的圆角矩形，即改动前的观感。
+ * Windows XP —— XP 的按钮实际是 ≈3px 小圆角（Luna 的柔和感），但 ArkUI 只有四档类型
+ * （Capsule / Circle / Normal / ROUNDED_RECTANGLE），没有「小圆角」这一档：ROUNDED_RECTANGLE
+ * 在 controlSize=NORMAL 下是 20vp，28vp 高的按钮上会被裁成胶囊，比 3px 错得更远。
+ * 要精确到 3px 得给 60+ 个 Button 站点逐个写 borderRadius，且 SDK 明确要求它必须写在
+ * .border() 之后（否则被 border 样式里的默认圆角覆盖），逐个站的插入位置都得甄别。
+ * 取舍：用 Normal（0px）。3px 与 0px 在 24~34vp 的按钮上肉眼几乎不可辨，而 XP 的辨识度
+ * 主要由「奶油面色 + 蓝渐变标题栏 + #7F9DB9 输入框描边 + 蓝色选中」承担。
+ *
+ * 无障碍高对比 —— 描边即边界，不用圆角这种低对比的柔化手段，用 Normal。
+ * 像素风 —— 硬直角是像素美术的基本约束（低分辨率下没有抗锯齿），用 Normal。
+ *
+ * 其余（默认 / 鸿蒙）—— 维持 ArkUI 默认的圆角矩形，即改动前的观感。
  */
 function btnTypeOfTheme(key: string): ButtonType {
   if (key === PALETTE_APPLE.key || key === PALETTE_APPLE_LIQUID.key) {
     return ButtonType.Capsule;
   }
-  if (key === PALETTE_WIN98.key) {
+  if (key === PALETTE_WIN98.key || key === PALETTE_WINXP.key
+    || key === PALETTE_HC.key || key === PALETTE_PIXEL.key) {
     return ButtonType.Normal;
   }
   return ButtonType.ROUNDED_RECTANGLE;
+}
+
+/** 一套圆角档位（对应 UiPalette 的主题身份） */
+interface RadiusScale {
+  xs: number;
+  s: number;
+  m: number;
+  l: number;
+  xl: number;
+  full: number;
+}
+
+/**
+ * 各主题的圆角档位。
+ *
+ * 默认档（6/8/12/16/24/999）＝ 改动前的观感，未列出的主题一律用它。
+ *
+ * Windows 98 / 高对比 / 像素风 → 全量清零。三者的理由不同但结论一致：
+ *   Win98 是 3D 控件时代没有圆角；高对比主题不用圆角这种低对比柔化手段；
+ *   像素风的硬直角是低分辨率美术的基本约束。
+ * Windows XP → Luna 的柔和小圆角（窗口角 6、按钮 3 量级）。RAD_FULL 也压到 8，
+ *   因为 XP 里没有胶囊形态：活动栏底座、圆形状态点都该收敛成小圆角矩形。
+ */
+function radiusScaleOfTheme(key: string): RadiusScale {
+  if (key === PALETTE_WIN98.key || key === PALETTE_HC.key || key === PALETTE_PIXEL.key) {
+    return { xs: 0, s: 0, m: 0, l: 0, xl: 0, full: 0 };
+  }
+  if (key === PALETTE_WINXP.key) {
+    return { xs: 3, s: 4, m: 6, l: 8, xl: 12, full: 8 };
+  }
+  return { xs: 6, s: 8, m: 12, l: 16, xl: 24, full: 999 };
 }
 
 // ── 字阶（对齐系统，替代 11/12/13）───────────────────────────────────────

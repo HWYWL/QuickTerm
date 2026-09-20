@@ -55,13 +55,20 @@ export interface AppTheme {
    */
   liquidGlass: boolean;
   /**
-   * 立体浮雕主题（Windows 98）：直角 + 双圈凹凸描边，不投影。
-   * 与其它标记不同，它会同时改变**形态** —— applyUiPalette 把全应用圆角清零，
-   * DialogShell / ActivityBar 再按 AppStorage 的 `themeBevel` 画浮雕边与深蓝标题栏。
-   * 单独一个标记的原因：Win98 的辨识度一半来自直角与凹凸边，只换色值会变成
-   * 「灰色圆角风」，读不出是 Win98。
+   * 窗口装饰风格。DialogShell / ActivityBar 按 AppStorage 的 `themeChrome` 取值画
+   * 标题栏与描边；全应用圆角由 model/Theme.ets 的 radiusScaleOfTheme 另管。
+   * 取值：
+   *   ''      = 无装饰（默认：面板描边走 T_BORDER_STRONG，标题栏不着色）
+   *   'win98' = 双圈凹凸浮雕 + 深蓝渐变标题栏 + 白字加粗，且不投影
+   *   'xp'    = Luna 蓝渐变标题栏 + 白字加粗，无浮雕
+   *   'hc'    = 2px 纯白描边（高对比主题用描边而不是色彩表达边界）
+   *
+   * 用字符串而不是几个 bool：这几档互斥，且每加一个主题就多一种组合，
+   * bool 会迅速退化成「同时为 true 时谁赢」的隐含规则。
+   * 装饰风格之所以要单独成项：同色值下 Win98 的凹凸边与 XP 的蓝标题栏是这两套
+   * UI 的辨识核心，只换色值会变成「同一套扁平圆角 + 不同配色」。
    */
-  beveled: boolean;
+  chrome: string;
   /**
    * 终端画布是否自铺不透明底色（T_TERM_BG）。
    *
@@ -190,7 +197,7 @@ export const APP_THEMES: AppTheme[] = [
     supportsWallpaper: true,
     frosted: false,
     liquidGlass: false,
-    beveled: false,
+    chrome: '',
     solidTerminal: false,
     backdrop: null,
     // 必须显式给出终端配色，不能留空。留空 =「不动终端配色」（见 applyAppTheme 里
@@ -216,7 +223,7 @@ export const APP_THEMES: AppTheme[] = [
     supportsWallpaper: false,
     frosted: true,
     liquidGlass: true,
-    beveled: false,
+    chrome: '',
     solidTerminal: false,
     backdrop: HARMONY_LIGHT_BACKDROP,
     termThemeKey: 'harmony-light',
@@ -234,7 +241,7 @@ export const APP_THEMES: AppTheme[] = [
     supportsWallpaper: false,
     frosted: true,
     liquidGlass: true,
-    beveled: false,
+    chrome: '',
     solidTerminal: false,
     backdrop: HARMONY_DARK_BACKDROP,
     termThemeKey: 'harmony-dark',
@@ -252,7 +259,7 @@ export const APP_THEMES: AppTheme[] = [
     supportsWallpaper: false,
     frosted: true,
     liquidGlass: false,
-    beveled: false,
+    chrome: '',
     solidTerminal: false,
     backdrop: APPLE_BACKDROP,
     termThemeKey: 'apple-light',
@@ -270,7 +277,7 @@ export const APP_THEMES: AppTheme[] = [
     supportsWallpaper: false,
     frosted: true,
     liquidGlass: true,
-    beveled: false,
+    chrome: '',
     solidTerminal: false,
     backdrop: APPLE_LIQUID_BACKDROP,
     termThemeKey: 'apple-liquid-light',
@@ -291,12 +298,71 @@ export const APP_THEMES: AppTheme[] = [
     supportsWallpaper: false,
     frosted: false,
     liquidGlass: false,
-    beveled: true,
+    chrome: 'win98',
     // 终端画布自铺黑底：本主题的面色是 #C0C0C0，与终端前景色同值，
     // 不铺黑底的话终端内容会「浅灰字画在浅灰底上」而几乎不可见
     solidTerminal: true,
     backdrop: null,
     termThemeKey: 'win98',
+  },
+  {
+    key: 'winxp',
+    name: 'Windows XP',
+    desc: 'Luna 奶油面色 + 蓝渐变标题栏 + 柔和小圆角；控制台仍是黑底。',
+    source: '经典 UI / SystemColors + Luna',
+    canvas: '#ECE9D8',          // COLOR_3DFACE
+    surface: '#ECE9D8',
+    panel: '#ECE9D8',
+    sidebar: '#ECE9D8',
+    // 预览色块：面色 → 客户区白 → XP 输入框边框 → Luna 窗口外框
+    ladder: ['#ECE9D8', '#FFFFFF', '#7F9DB9', '#003C74'],
+    supportsWallpaper: false,
+    frosted: false,
+    liquidGlass: false,
+    chrome: 'xp',
+    // XP 的控制台是黑底，而面色是浅奶油色 —— 与 Win98 同一处坑（见下方 win98 的说明）
+    solidTerminal: true,
+    backdrop: null,
+    termThemeKey: 'winxp',
+  },
+  {
+    key: 'hc',
+    name: '无障碍高对比',
+    desc: '纯黑表面 + 近纯白文字 + 纯白描边；无圆角无投影，对比拉到最大。',
+    source: '无障碍规范（Windows HC Black 一族）',
+    canvas: '#000000',
+    surface: '#000000',
+    panel: '#000000',
+    sidebar: '#000000',
+    ladder: ['#000000', '#333333', '#FFFFFF', '#FFD400'],
+    supportsWallpaper: false,
+    frosted: false,
+    liquidGlass: false,
+    chrome: 'hc',
+    // 表面本身就是纯黑，终端画布透出的就是黑底，不需要自铺
+    solidTerminal: false,
+    backdrop: null,
+    // 复用仓库里已有的高对比终端配色，不新增一套
+    termThemeKey: 'quick-high-contrast',
+  },
+  {
+    key: 'pixel',
+    name: '像素风',
+    desc: 'PICO-8 官方 16 色 + 硬直角平涂，无渐变无投影；终端配色同一套色板。',
+    source: 'PICO-8 调色板',
+    canvas: '#000000',
+    surface: '#1D2B53',         // PICO-8 深蓝，最经典的游戏背景色
+    panel: '#1D2B53',
+    sidebar: '#1D2B53',
+    ladder: ['#000000', '#1D2B53', '#5F574F', '#C2C3C7'],
+    supportsWallpaper: false,
+    frosted: false,
+    liquidGlass: false,
+    chrome: '',
+    // 自铺黑底：ANSI 1 号位就是 #1D2B53，压在同色表面上会整片消失
+    solidTerminal: true,
+    backdrop: null,
+    termThemeKey: 'pixel',
   },
 ];
 

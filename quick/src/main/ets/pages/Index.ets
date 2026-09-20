@@ -678,9 +678,9 @@ struct Index {
       AppStorage.setOrCreate('themeFrosted', theme.frosted ? 1 : 0);
       // 液态玻璃开关：Index / DialogShell / ActivityBar 三处表面据此叠加镜面高光
       AppStorage.setOrCreate('themeLiquidGlass', theme.liquidGlass ? 1 : 0);
-      // 浮雕开关：DialogShell / ActivityBar 据此画 Win98 的凹凸边与深蓝标题栏
-      // （全应用圆角清零在 applyUiPalette 里，不经这里）
-      AppStorage.setOrCreate('themeBevel', theme.beveled ? 1 : 0);
+      // 窗口装饰风格：DialogShell / ActivityBar 据此画标题栏与描边（'' / 'win98' / 'xp' / 'hc'）
+      // 全应用圆角与按钮形状在 applyUiPalette 里，不经这里
+      AppStorage.setOrCreate('themeChrome', theme.chrome);
       return;
     }
 
@@ -731,7 +731,7 @@ struct Index {
     AppStorage.setOrCreate('themeOwnsSurfaces', 0);
     AppStorage.setOrCreate('themeFrosted', 0);
     AppStorage.setOrCreate('themeLiquidGlass', 0);
-    AppStorage.setOrCreate('themeBevel', 0);
+    AppStorage.setOrCreate('themeChrome', '');
   }
 
   // 当前壁纸是否为图片类（遮罩滑条仅图片壁纸时生效；纯色壁纸无需遮罩）

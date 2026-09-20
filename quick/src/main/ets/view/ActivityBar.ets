@@ -62,9 +62,9 @@ export struct ActivityBar {
   @StorageProp('themeFrosted') themeFrosted: number = 0;
   // 液态玻璃主题（1 = 开）：在磨砂基础上再叠半透明白描边（玻璃受光的镜面高光）
   @StorageProp('themeLiquidGlass') themeLiquidGlass: number = 0;
-  // 立体浮雕主题（Windows 98，1 = 开）：底座画凹凸边、不投影。
-  // 直角由 applyUiPalette 把 RAD_FULL 清零实现（底座与各图标项用的都是 RAD_FULL）
-  @StorageProp('themeBevel') themeBevel: number = 0;
+  // 窗口装饰风格（'' / 'win98' / 'xp' / 'hc'）：决定底座的描边画法。
+  // 形态（直角 / 小圆角）由 applyUiPalette 的圆角档位实现，不经这里
+  @StorageProp('themeChrome') themeChrome: string = '';
 
   // 功能项：数组顺序即栏内自上而下的顺序
   // 容器（Docker）已移到标题栏工具栏、资产图标右侧：它是低频的「按需查看」，
@@ -139,6 +139,39 @@ export struct ActivityBar {
     .bindTips(this.collapsed ? '展开侧栏' : '收起侧栏')
   }
 
+  // ── 装饰风格（chrome）的描边 / 投影取值，档位含义见 AppTheme 的 chrome 字段 ──
+  private dockBorder(): BorderOptions {
+    if (this.themeChrome === 'win98') {
+      // 内圈浮雕：上/左白高光，下/右灰阴影
+      return { width: 1,
+        color: { top: '#FFFFFF', left: '#FFFFFF', bottom: '#808080', right: '#808080' } };
+    }
+    if (this.themeChrome === 'xp') {
+      // Luna 工具条：上/左亮蓝高光 + 下/右深蓝阴影，凹凸比 Win98 浅一档
+      return { width: 1,
+        color: { top: '#6A9BE8', left: '#6A9BE8', bottom: '#003C74', right: '#003C74' } };
+    }
+    if (this.themeChrome === 'hc') {
+      // 高对比：2px 纯白描边（border 画在组件内部，加宽不改外框尺寸）
+      return { width: 2, color: '#FFFFFF' };
+    }
+    return { width: this.themeLiquidGlass === 1 ? 1 : 0,
+      color: this.themeLiquidGlass === 1 ? '#B3FFFFFF' : '#00000000' };
+  }
+
+  private dockOutline(): OutlineOptions {
+    if (this.themeChrome === 'win98') {
+      return { width: 1, style: OutlineStyle.SOLID, radius: 0,
+        color: { top: '#DFDFDF', left: '#DFDFDF', bottom: '#000000', right: '#000000' } };
+    }
+    return { width: 0, style: OutlineStyle.SOLID, radius: 0, color: '#00000000' };
+  }
+
+  // Win98 靠凹凸边、高对比靠描边表达层级，都不加投影
+  private dockShadowRadius(): number {
+    return (this.themeChrome === 'win98' || this.themeChrome === 'hc') ? 0 : RAD_M;
+  }
+
   build() {
     // 外轨：透明占位 + 四周留白，把底座「托」起来
     Column() {
@@ -168,24 +201,15 @@ export struct ActivityBar {
       .backgroundColor(withAlpha(this.themeDockBase, this.dockOpacity))
       // 磨砂主题：底座对背后氛围层做背景模糊（与内容层/弹窗同一套磨砂规则）
       .backdropBlur(this.themeFrosted === 1 ? (this.themeLiquidGlass === 1 ? 34 : 28) : 0)
-      // 描边分三条路：
-      //   Win98   = 内圈浮雕（上/左白、下/右灰），外圈见下面的 outline
-      //   液态玻璃 = 半透明白描边（玻璃边缘受光的镜面高光）
-      //   其余     = 不描边（不留 1px 占位）
-      .border(this.themeBevel === 1
-        ? { width: 1, color: { top: '#FFFFFF', left: '#FFFFFF', bottom: '#808080', right: '#808080' } }
-        : (this.themeLiquidGlass === 1
-          ? { width: 1, color: '#B3FFFFFF' }
-          : { width: 0, color: '#00000000' }))
+      // 描边：Win98 内圈浮雕 / XP Luna 轻浮雕（上左亮、下右暗）/ 高对比 2px 白 /
+      // 液态玻璃镜面高光 / 其余不描边（不留 1px 占位）
+      .border(this.dockBorder())
       // Win98 浮雕的外圈（与 DialogShell 同一套画法：outline 画在边框外且不占布局）
-      .outline(this.themeBevel === 1
-        ? { width: 1, style: OutlineStyle.SOLID, radius: 0,
-            color: { top: '#DFDFDF', left: '#DFDFDF', bottom: '#000000', right: '#000000' } }
-        : { width: 0, style: OutlineStyle.SOLID, radius: 0, color: '#00000000' })
+      .outline(this.dockOutline())
       // 投影：液态玻璃取冷调（玻璃浮在彩色氛围底上，纯黑影显脏）；
-      // Win98 完全不投影 —— 那套 UI 的层级靠凹凸边表达，加阴影就不像了
+      // Win98 靠凹凸边表达层级、高对比靠描边，两者都不加阴影
       .shadow({
-        radius: this.themeBevel === 1 ? 0 : RAD_M,
+        radius: this.dockShadowRadius(),
         color: this.themeLiquidGlass === 1 ? withAlpha('#1a3a6b', 38) : withAlpha('#000000', 45),
         offsetX: 0, offsetY: SP_XS
       })

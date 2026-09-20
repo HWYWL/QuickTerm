@@ -85,6 +85,15 @@ export const TERM_THEMES: TermTheme[] = [
   // 一个数都没改 —— 这套色板本身就是当年那台机器的色板，不存在「取色」问题，
   // 前景沿用经典控制台的浅灰 #C0C0C0（即 VGA 7 号位）。
   { key: 'win98', name: 'Windows 98 Console', fg: '#C0C0C0', ansi16: ['#000000', '#800000', '#008000', '#808000', '#000080', '#800080', '#008080', '#C0C0C0', '#808080', '#FF0000', '#00FF00', '#FFFF00', '#0000FF', '#FF00FF', '#00FFFF', '#FFFFFF'] },
+  // 与 model/AppTheme.ets 的 winxp 外观主题配套。XP 自带的控制台用的也是上面那套 VGA 板
+  // （同一个 conhost），但这里改用微软官方文档化的 Campbell 方案（Windows Console
+  // color schemes）：一是避免与 Win98 主题的终端配色逐字节重复（选哪个都看不出区别
+  // 就没意义了），二是 Campbell 本就是 VGA 的官方现代化后继、同样有出处。
+  { key: 'winxp', name: 'Windows Console (Campbell)', fg: '#CCCCCC', ansi16: ['#0C0C0C', '#C50F1F', '#13A10E', '#C19C00', '#0037DA', '#881798', '#3A96DD', '#CCCCCC', '#767676', '#E74856', '#16C60C', '#F9F1A5', '#3B78FF', '#B4009E', '#61D6D6', '#F2F2F2'] },
+  // 与 model/AppTheme.ets 的 pixel 外观主题配套。PICO-8 的 16 色官方调色板原样照搬，
+  // 一个数都没改 —— 这套色板天生就是「暗 8 色 + 亮 8 色」两排，与 ANSI 的
+  // 0-7 / 8-15 结构一一同构，连顺序都不用重排。前景取它的白 #FFF1E8。
+  { key: 'pixel', name: 'PICO-8', fg: '#FFF1E8', ansi16: ['#000000', '#1D2B53', '#7E2553', '#008751', '#AB5236', '#5F574F', '#C2C3C7', '#FFF1E8', '#FF004D', '#FFA300', '#FFEC27', '#00E436', '#29ADFF', '#83769C', '#FF77A8', '#FFCCAA'] },
 ];
 
 let activeTheme: TermTheme = TERM_THEMES[0];
