@@ -18,12 +18,10 @@ import {
   CloudSyncEngine, SyncOutcome, SyncPayload, MERGE_LOCAL, MERGE_REMOTE, MERGE_UNION,
 } from '../model/cloud/CloudSyncEngine';
 
-const COL_FG: string = T_TEXT_PRIMARY;
-const COL_FG_DIM: string = T_TEXT_MUTED;
-const COL_ACCENT: string = T_ACCENT;
-const COL_GREEN: string = T_SUCCESS;
-const COL_RED: string = T_DANGER;
-const COL_BORDER: string = T_BORDER_STRONG;
+// 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
+import { T_TEXT_PRIMARY as COL_FG, T_TEXT_MUTED as COL_FG_DIM,
+  T_ACCENT as COL_ACCENT, T_SUCCESS as COL_GREEN, T_DANGER as COL_RED,
+  T_BORDER_STRONG as COL_BORDER } from '../model/Theme';
 
 function fmtTime(ms: number): string {
   if (ms <= 0) {

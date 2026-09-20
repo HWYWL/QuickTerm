@@ -34,12 +34,15 @@ import { VtTerminal } from '../model/VtTerminal';
 import { SyntaxHighlighter, HlToken } from '../model/SyntaxHighlighter';
 import { FormatUtil } from '../model/FormatUtil';
 import { KeyEncoder } from '../model/KeyEncoder';
-import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL_ALT, T_BG_ELEVATED,
+import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED,
   T_BORDER_SUBTLE, T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
   T_BTN_SECONDARY, T_INPUT_BG, T_BTN_NEUTRAL, DIALOG_W_S, DIALOG_MASK, withAlpha,
-  DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_SCROLL, SP_S, SP_XS, SP_M, SP_XL, SP_L } from '../model/Theme';
-import { WallpaperGlow, wallpaperPresetOf, migrateWallpaperId, WALLPAPER_MASK_IMAGE } from '../model/Wallpaper';
+  DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_SCROLL, SP_S, SP_XS, SP_M, SP_XL, SP_L,
+  applyUiPalette } from '../model/Theme';
+import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, migrateWallpaperId,
+  WALLPAPER_MASK_IMAGE } from '../model/Wallpaper';
+import { APP_THEME_DEFAULT, appThemeOf } from '../model/AppTheme';
 import { DialogShell } from '../view/DialogShell';
 import { WelcomeView } from '../view/WelcomeView';
 import { ActivityBar, ACT_SESSION, ACT_FILES, ACT_MONITOR, ACT_DOCKER,
@@ -164,6 +167,9 @@ function shQuoteLocal(value: string): string {
 @Entry
 @Component
 struct Index {
+  // 主题重绘触发：颜色 token 是 export let（见 model/Theme.ets 头部），
+  // 必须靠这个观察值变化才能重建本组件、从而重新读到新色值
+  @StorageProp('themeVer') themeVer: number = 0;
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private context: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
@@ -289,7 +295,7 @@ struct Index {
   @State showUIPrefs: boolean = false;
   // SSH 密钥管理弹窗（顶部工具栏钥匙按钮入口）
   @State showKeys: boolean = false;
-  // 设置弹窗打开时定位到的分类（-1 = 默认「字体」；侧栏 AI 面板的「设置」置为 9 = AI 助手）
+  // 设置弹窗打开时定位到的分类（-1 = 默认「字体」；侧栏 AI 面板的「设置」置为 11 = AI 助手）
   @State uiPrefSel: number = -1;
   // AI 助手（终端选中内容 → 大模型）
   private aiSettings: AiSettings = new AiSettings();
@@ -511,11 +517,21 @@ struct Index {
   @State customWallpaperPath: string = '';     // 自定义壁纸（应用沙箱路径）
   @State wallpaperDominant: string = '#1b1d23'; // 壁纸平均主色（沉浸式蒙层基色）
   @State wallpaperPixelMap: image.PixelMap | null = null; // 自定义壁纸像素图（重启后异步加载）
+  // 外观主题（设置 → 主题）：决定根背景 / 内容区 / 弹窗面板 / 侧栏的表面色。
+  // 只有「原有」主题（快照 APP_THEME_DEFAULT）使用壁纸体系与遮罩/透明度设置；
+  // 其余主题固定不透明表面，壁纸不渲染、设置页也不展示那几项。
+  @State appThemeKey: string = APP_THEME_DEFAULT;
+  // 用户真实的面板/活动栏透明度偏好：非壁纸主题下界面强制不透明（100），
+  // 偏好值暂存在这里并照常落盘，切回「原有」主题时原样恢复。
+  private dialogOpacityPref: number = 30;
+  private dockOpacityPref: number = 65;
   // 壁纸蒙层色：内容三栏的半透明底色（有壁纸时壁纸从其下透出）
   @StorageProp('wallpaperTint') wallpaperTint: string = T_BG_ROOT;
   // 弹窗面板/侧栏色（跟随壁纸主色派生；由 syncWallpaperTint 写入）
   @StorageProp('dialogPanel') dialogPanel: string = COL_PANEL;
   @StorageProp('dialogSidebar') dialogSidebar: string = COL_SIDEBAR;
+  // 根背景色（原有主题 = T_BG_ROOT；其余主题 = 该主题的 canvas）
+  @StorageProp('themeRootBg') themeRootBg: string = T_BG_ROOT;
   private uiPrefs: UiPrefsRepository = new UiPrefsRepository();
 
   // 壁纸蒙层色写入 AppStorage（沉浸式适配壁纸颜色）：
@@ -563,7 +579,87 @@ struct Index {
   // 与 PasteConfirmDialog / MonitorDialog / FilePropsDialog 三处重复，P2 收敛为一份）。
   // 面板本身的不透明度合成已移进 DialogShell；这里只服务浮层菜单与终端搜索栏。
 
+  // 壁纸体系是否生效：仅「原有」主题支持（其余主题不使用壁纸/遮罩/透明度）
+  themeHasWallpaper(): boolean {
+    return appThemeOf(this.appThemeKey).supportsWallpaper;
+  }
+
+  // 磨砂主题：表面半透明 + backdrop-blur（DESIGN.md 的 backdrop-filter 规则）
+  themeFrosted(): boolean {
+    return appThemeOf(this.appThemeKey).frosted;
+  }
+
+  // 主题自带的氛围背景层；无则 null（磨砂必须靠它才看得见效果）
+  themeBackdrop(): WallpaperPreset | null {
+    return appThemeOf(this.appThemeKey).backdrop;
+  }
+
+  private themeBackdropStops(): Array<[ResourceColor, number]> {
+    const p = this.themeBackdrop();
+    return p !== null ? p.stops : [['#f5f5f7', 0], ['#ffffff', 1]];
+  }
+
+  private themeBackdropGlows(): WallpaperGlow[] {
+    const p = this.themeBackdrop();
+    return p !== null ? p.glows : [];
+  }
+
+  /**
+   * 应用外观主题：处理透明度与终端配色，再刷新表面阶梯色。
+   *
+   * 非壁纸主题（如 Raycast）：面板/活动栏透明度强制 100 —— 该主题的 DESIGN.md
+   * 把层级建立在「表面阶梯」而非阴影/透明上；用户原有的透明度偏好保留在
+   * dialogOpacityPref / dockOpacityPref，切回「原有」主题时原样恢复。
+   */
+  applyAppTheme(syncTermPalette: boolean = true): void {
+    const theme = appThemeOf(this.appThemeKey);
+    // 1) 重设颜色 token（model/Theme.ets 的 export let，实时绑定生效）
+    // 2) 递增 themeVer → 所有声明了该观察值的组件重建，从而重新读到新色值
+    applyUiPalette(this.appThemeKey);
+    if (theme.supportsWallpaper) {
+      this.dialogOpacity = this.dialogOpacityPref;
+      this.dockOpacity = this.dockOpacityPref;
+    } else if (theme.frosted) {
+      // 磨砂主题：面板留在 DESIGN.md 的「80% 半透明 + backdrop-blur」上
+      this.dialogOpacity = 82;
+      this.dockOpacity = 82;
+    } else {
+      this.dialogOpacity = 100;
+      this.dockOpacity = 100;
+    }
+    AppStorage.setOrCreate('themeVer', this.themeVer + 1);
+    // 主题自带终端配色：一并切换（之后仍可在「渲染 → 配色方案」里单独改）。
+    // 启动恢复时不覆盖：用户可能已经把终端配色单独调过，落盘的 termThemeKey 更权威。
+    if (syncTermPalette && theme.termThemeKey.length > 0) {
+      this.termThemeKey = theme.termThemeKey;
+      setTermThemeByKey(theme.termThemeKey);
+    }
+    this.syncWallpaperTint();
+  }
+
   private syncWallpaperTint(): void {
+    const theme = appThemeOf(this.appThemeKey);
+    // 非壁纸主题：表面色直接取主题的表面阶梯，不透明、不参与遮罩/透明度
+    if (!theme.supportsWallpaper) {
+      // 磨砂主题：内容层/面板保持半透明（背后氛围层透出 + backdrop-blur 成磨砂玻璃）；
+      // 其余主题固定不透明表面。
+      const surfaceA = theme.frosted ? 78 : 100;
+      const panelA = theme.frosted ? 82 : 100;
+      AppStorage.setOrCreate('wallpaperTint', withAlpha(theme.surface, surfaceA));
+      AppStorage.setOrCreate('dialogPanel', theme.panel);
+      AppStorage.setOrCreate('dialogSidebar', theme.sidebar);
+      AppStorage.setOrCreate('dialogOpacity', panelA);
+      AppStorage.setOrCreate('dockOpacity', panelA);
+      AppStorage.setOrCreate('themeRootBg', theme.canvas);
+      // 活动栏底座色 + 「主题接管表面」标记：前者让 dock 跟着换色，
+      // 后者让 DialogShell 忽略各弹窗传进来的固定面板色（那批弹窗传的是内置常数）
+      AppStorage.setOrCreate('themeDockBase', theme.sidebar);
+      AppStorage.setOrCreate('themeOwnsSurfaces', 1);
+      // 磨砂开关：活动栏需要它决定要不要做背景模糊
+      AppStorage.setOrCreate('themeFrosted', theme.frosted ? 1 : 0);
+      return;
+    }
+
     let tint = T_BG_ROOT;
     const a = Math.round((100 - Math.min(100, Math.max(0, this.wallpaperOpacity))) * 2.55)
       .toString(16).padStart(2, '0');
@@ -604,6 +700,12 @@ struct Index {
     AppStorage.setOrCreate('dialogOpacity', this.dialogOpacity);
     // dock 活动栏不透明度：独立设置项（不再与弹窗透明度绑定）
     AppStorage.setOrCreate('dockOpacity', this.dockOpacity);
+    // 根背景：原有主题固定用根色（壁纸透出由内容区蒙层负责）
+    AppStorage.setOrCreate('themeRootBg', T_BG_ROOT);
+    // 活动栏底座色：原有主题保持历史值；主题接管标记清零（弹窗仍用各自传入的面板色）
+    AppStorage.setOrCreate('themeDockBase', T_BG_PANEL);
+    AppStorage.setOrCreate('themeOwnsSurfaces', 0);
+    AppStorage.setOrCreate('themeFrosted', 0);
   }
 
   // 当前壁纸是否为图片类（遮罩滑条仅图片壁纸时生效；纯色壁纸无需遮罩）
@@ -627,8 +729,13 @@ struct Index {
       // 旧纯色预设 id（light/dark/fantasy/ms）迁移为新的渐变预设
       this.wallpaper = migrateWallpaperId(savedWallpaper);
       this.wallpaperOpacity = this.uiPrefs.getNumber('wallpaperOpacity', 48);
-      this.dialogOpacity = this.uiPrefs.getNumber('dialogOpacity', 30);
-      this.dockOpacity = this.uiPrefs.getNumber('dockOpacity', 65);
+      // 面板/活动栏透明度：先落到「用户偏好」字段，实际生效值由 applyAppTheme 决定
+      // （非壁纸主题下会被强制为 100）
+      this.dialogOpacityPref = this.uiPrefs.getNumber('dialogOpacity', 30);
+      this.dockOpacityPref = this.uiPrefs.getNumber('dockOpacity', 65);
+      this.dialogOpacity = this.dialogOpacityPref;
+      this.dockOpacity = this.dockOpacityPref;
+      this.appThemeKey = this.uiPrefs.getString('appThemeKey', APP_THEME_DEFAULT);
       this.termThemeKey = this.uiPrefs.getString('termThemeKey', 'github-dark');
       setTermThemeByKey(this.termThemeKey);
       this.notifyOnDone = this.uiPrefs.getBool('notifyOnDone', true);
@@ -681,8 +788,9 @@ struct Index {
       this.containerMonitorEnabled = this.uiPrefs.getBool('containerMonitor', false);
       this.sftpCollapsed = this.uiPrefs.getBool('sftpCollapsed', false);
       this.customWallpaperPath = this.uiPrefs.getString('customWallpaperPath', '');
-      // 壁纸恢复完成后再刷新蒙层/弹窗派生色（否则启动时蒙层为不透明根色，壁纸被盖住）
-      this.syncWallpaperTint();
+      // 外观偏好恢复完成后再应用主题（内部会刷新蒙层/弹窗派生色，否则启动时
+      // 蒙层为不透明根色，壁纸被盖住）。不覆盖已落盘的终端配色。
+      this.applyAppTheme(false);
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'loadTermPrefs err: %{public}s', JSON.stringify(e));
     }
@@ -703,8 +811,15 @@ struct Index {
       this.uiPrefs.put('rendererFps', this.rendererFps);
       this.uiPrefs.put('wallpaper', this.wallpaper);
       this.uiPrefs.put('wallpaperOpacity', this.wallpaperOpacity);
-      this.uiPrefs.put('dialogOpacity', this.dialogOpacity);
-      this.uiPrefs.put('dockOpacity', this.dockOpacity);
+      // 透明度落盘的是「用户偏好」而非当前生效值：非壁纸主题下生效值被强制为
+      // 100（设置页也不展示该项），把 100 写回去会让用户切回原有主题时丢掉原偏好。
+      if (this.themeHasWallpaper()) {
+        this.dialogOpacityPref = this.dialogOpacity;
+        this.dockOpacityPref = this.dockOpacity;
+      }
+      this.uiPrefs.put('dialogOpacity', this.dialogOpacityPref);
+      this.uiPrefs.put('dockOpacity', this.dockOpacityPref);
+      this.uiPrefs.put('appThemeKey', this.appThemeKey);
       this.uiPrefs.put('termThemeKey', this.termThemeKey);
       this.uiPrefs.put('notifyOnDone', this.notifyOnDone);
       this.uiPrefs.put('alertEnabled', this.alertEnabled);
@@ -8518,7 +8633,7 @@ struct Index {
 
   // 打开设置并直接定位到「AI 助手」分类（省去用户在分类列表里翻找）
   private openAiSettings(): void {
-    this.uiPrefSel = 10;
+    this.uiPrefSel = 11;
     this.showUIPrefs = true;
   }
 
@@ -12167,52 +12282,89 @@ struct Index {
     .height('100%')
   }
 
-  build() {
+  // 主题氛围背景层：与壁纸层同构（线性渐变 + 弥散光晕），但取主题自带的 preset。
+  // 同样刻意不接参数、内部直读 this.appThemeKey（@Builder 的值参数不响应式）。
+  @Builder
+  themeBackdropLayer() {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .linearGradient({ angle: 160, colors: this.themeBackdropStops() })
+      ForEach(this.themeBackdropGlows(), (g: WallpaperGlow) => {
+        Column()
+          .width(g.size + '%')
+          .height(g.size + '%')
+          .borderRadius('50%')
+          .radialGradient({
+            center: ['50%', '50%'],
+            radius: '50%',
+            colors: [[this.glowHex(g, '2E'), 0], [this.glowHex(g, '12'), 0.55],
+              [this.glowHex(g, '00'), 1]]
+          })
+          .position({ x: (g.x - g.size / 2) + '%', y: (g.y - g.size / 2) + '%' })
+      }, (g: WallpaperGlow): string => this.appThemeKey + g.color + g.x)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // 根内容整体抽成 @Builder：build() 需要一个「可整体换分支」的入口，
+  // 供主题切换时销毁重建（缘由见 build 的注释）。
+  @Builder
+  appBody() {
     Stack() {
       // 壁纸层（全窗口底层：内置图片 / 自定义图片）。根 Stack 无 padding，
-      // 壁纸天然覆盖含状态栏的全窗口；内容区自带状态栏避让
-      if (this.wallpaper === 'img:ms') {
-        Image($r('app.media.wallpaper_ms'))
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-      } else if (this.wallpaper === 'img:miku') {
-        Image($r('app.media.wallpaper_miku'))
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-      } else if (this.wallpaper === 'img:miku_cp') {
-        Image($r('app.media.wallpaper_miku_cyberpunk'))
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-      } else if (this.wallpaper === 'img:ms_cyan') {
-        Image($r('app.media.wallpaper_ms_cyan'))
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-      } else if (this.wallpaper === 'img:ms_purple') {
-        Image($r('app.media.wallpaper_ms_purple'))
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-      } else if (this.wallpaper === 'img:win') {
-        Image($r('app.media.wallpaper_windows'))
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-      } else if (this.wallpaper === 'custom' && this.wallpaperPixelMap !== null) {
-        Image(this.wallpaperPixelMap)
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-      } else if (this.wallpaper === 'custom' && this.customWallpaperPath !== '') {
-        Image('file://' + this.customWallpaperPath)
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-      } else if (wallpaperPresetOf(this.wallpaper) !== null) {
-        this.gradientWallpaperLayer()
+      // 壁纸天然覆盖含状态栏的全窗口；内容区自带状态栏避让。
+      // 仅「原有」主题渲染该层：其余主题的表面固定不透明，壁纸不得参与渲染
+      // （留存的壁纸选择仍保留，切回原有主题即恢复）。
+      if (this.themeHasWallpaper()) {
+        if (this.wallpaper === 'img:ms') {
+          Image($r('app.media.wallpaper_ms'))
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+        } else if (this.wallpaper === 'img:miku') {
+          Image($r('app.media.wallpaper_miku'))
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+        } else if (this.wallpaper === 'img:miku_cp') {
+          Image($r('app.media.wallpaper_miku_cyberpunk'))
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+        } else if (this.wallpaper === 'img:ms_cyan') {
+          Image($r('app.media.wallpaper_ms_cyan'))
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+        } else if (this.wallpaper === 'img:ms_purple') {
+          Image($r('app.media.wallpaper_ms_purple'))
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+        } else if (this.wallpaper === 'img:win') {
+          Image($r('app.media.wallpaper_windows'))
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+        } else if (this.wallpaper === 'custom' && this.wallpaperPixelMap !== null) {
+          Image(this.wallpaperPixelMap)
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+        } else if (this.wallpaper === 'custom' && this.customWallpaperPath !== '') {
+          Image('file://' + this.customWallpaperPath)
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+        } else if (wallpaperPresetOf(this.wallpaper) !== null) {
+          this.gradientWallpaperLayer()
+        }
+      } else if (this.themeBackdrop() !== null) {
+        // 主题自带氛围层（磨砂主题）：垫在内容之下，供内容层/弹窗的 backdrop-blur 取样
+        this.themeBackdropLayer()
       }
       // 全屏沉浸后内容整体避开状态栏；蒙层色 = 根色+alpha(遮罩%)，壁纸从其下透出
       // 三栏布局（对应桌面版 app.slint）：左快速连接侧栏 / 中标签+终端+SFTP / 右运行状态
@@ -12522,6 +12674,8 @@ struct Index {
       .height('100%')
       // 壁纸蒙层：有壁纸时为半透明根色（壁纸从其下透出），无壁纸时不透明
       .backgroundColor(this.wallpaperTint)
+      // 磨砂主题：内容层对背后的氛围层做背景模糊（DESIGN.md 的 backdrop-filter blur）
+      .backdropBlur(this.themeFrosted() ? 28 : 0)
       .padding({ top: this.topAvoidVp })
 
       if (this.showSessionDialog) {
@@ -12876,6 +13030,10 @@ struct Index {
           wallpaper: $wallpaper,
           wallpaperOpacity: $wallpaperOpacity,
           termThemeKey: $termThemeKey,
+          appThemeKey: $appThemeKey,
+          onApplyAppTheme: (): void => {
+            this.applyAppTheme();
+          },
           monitorCollapsed: $monitorCollapsed,
           accelMonitorEnabled: $accelMonitorEnabled,
           containerMonitorEnabled: $containerMonitorEnabled,
@@ -13194,12 +13352,38 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    // 有壁纸时根背景透明（壁纸层铺在 Stack 最底），蒙层色由内容 Row 提供
-    .backgroundColor(this.wallpaper === 'none' ? T_BG_ROOT : Color.Transparent)
+    // 有壁纸时根背景透明（壁纸层铺在 Stack 最底），蒙层色由内容 Row 提供；
+    // 无壁纸 / 非壁纸主题时用主题根背景色（原有主题 = T_BG_ROOT，其余 = 主题 canvas）
+    .backgroundColor(this.themeHasWallpaper() && this.wallpaper !== 'none'
+      ? Color.Transparent : this.themeRootBg)
     .onAreaChange((_o: Area, n: Area): void => {
       // 常驻记录窗口 vp 尺寸：右键菜单位置钳制与手势坐标换算（首开即可用）
       this.menuAreaW = n.width as number;
       this.menuAreaH = n.height as number;
     })
+  }
+
+  /**
+   * 主题切换靠「换分支」把整棵子树销毁重建。
+   *
+   * 颜色 token 是 export let（见 model/Theme.ets 头部），组件只有在**重新 build** 时
+   * 才会读到新值；而 ArkUI 的重绘依赖是「build 里真正读过某个状态」才建立的 ——
+   * 只在组件里声明 @StorageProp('themeVer') 却不读它，切主题时该组件根本不会重建，
+   * 界面就停在旧色（浅色主题下表现为「有的面板已经是浅色，边框/文字却还是深色旧值」）。
+   *
+   * 这里让 build 真读一次 themeVer：既让本组件重建，也让下面这个条件翻转。
+   * 两个分支内容相同但属于不同分支节点，翻转 = 销毁重建整棵子树，所有组件随之
+   * 重新 build，一次性拿到新调色板。切主题是低频操作，重建代价可以接受。
+   */
+  build() {
+    Column() {
+      if (this.themeVer % 2 === 0) {
+        this.appBody()
+      } else {
+        this.appBody()
+      }
+    }
+    .width('100%')
+    .height('100%')
   }
 }

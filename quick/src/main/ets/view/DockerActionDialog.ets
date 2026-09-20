@@ -12,8 +12,8 @@ import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, T_DANGER,
 import { DockerContainerRow } from '../model/TermTab';
 import { DialogShell } from './DialogShell';
 
-const COL_FG: string = T_TEXT_PRIMARY;
-const COL_FG_DIM: string = T_TEXT_MUTED;
+// 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
+import { T_TEXT_PRIMARY as COL_FG, T_TEXT_MUTED as COL_FG_DIM } from '../model/Theme';
 
 interface DockerActionItem {
   key: string;

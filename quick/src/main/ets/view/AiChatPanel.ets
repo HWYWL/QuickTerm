@@ -13,12 +13,11 @@ import { T_BG_ELEVATED, T_BG_PANEL, T_BORDER_SUBTLE, T_TEXT_PRIMARY, T_TEXT_SECO
   T_TEXT_MUTED, T_ACCENT, T_DANGER, T_TERM_BG, FONT_XS, RAD_XS, SP_XS, SP_S, SP_M, SP_L } from '../model/Theme';
 import { AiTurn } from '../model/ai/AiTypes';
 
-const COL_FG: string = T_TEXT_PRIMARY;
-const COL_FG_SECONDARY: string = T_TEXT_SECONDARY;
-const COL_FG_DIM: string = T_TEXT_MUTED;
-const COL_ACCENT: string = T_ACCENT;
-const COL_RED: string = T_DANGER;
-const COL_PANEL: string = T_BG_PANEL;
+// 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换；
+// 本地 `const COL_X = T_X` 是模块加载时快照，切主题不会跟着变。
+import { T_TEXT_PRIMARY as COL_FG, T_TEXT_SECONDARY as COL_FG_SECONDARY,
+  T_TEXT_MUTED as COL_FG_DIM, T_ACCENT as COL_ACCENT, T_DANGER as COL_RED,
+  T_BG_PANEL as COL_PANEL } from '../model/Theme';
 
 // 流式过程中最多渲染的尾部字符数（见文件头第 1 条）
 const STREAM_TAIL_CHARS: number = 3000;

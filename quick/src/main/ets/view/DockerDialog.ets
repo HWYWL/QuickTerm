@@ -14,10 +14,9 @@ import { TermTab, DockerContainerRow, DockerImageRow, DockerVolumeRow,
   DockerKeyValueRow, DockerPortRow } from '../model/TermTab';
 import { DialogShell } from './DialogShell';
 
-const COL_FG: string = T_TEXT_PRIMARY;
-const COL_FG_DIM: string = T_TEXT_MUTED;
-const COL_BORDER: string = T_BORDER_SUBTLE;
-const COL_PANEL: string = T_BG_ELEVATED;
+// 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
+import { T_TEXT_PRIMARY as COL_FG, T_TEXT_MUTED as COL_FG_DIM,
+  T_BORDER_SUBTLE as COL_BORDER, T_BG_ELEVATED as COL_PANEL } from '../model/Theme';
 
 // 页签顺序即下标，Index.ets 用同一组常量做初始页
 export enum DockerTab {

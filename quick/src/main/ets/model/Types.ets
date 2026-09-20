@@ -61,6 +61,15 @@ export const TERM_THEMES: TermTheme[] = [
   { key: 'rose-pine-dawn', name: 'Rosé Pine Dawn', fg: '#575279', ansi16: ['#575279', '#9f4a61', '#35717a', '#9a6200', '#3d7699', '#7b6098', '#286983', '#797593', '#797593', '#8f3f56', '#35717a', '#805000', '#326985', '#6f548a', '#1f5e75', '#575279'] },
   { key: 'nord-light', name: 'Nord Light', fg: '#2e3440', ansi16: ['#2e3440', '#9f4f59', '#3f7a38', '#8a5b00', '#4e6f96', '#76566f', '#3c6f7d', '#4c566a', '#4c566a', '#8d424b', '#346b2e', '#734b00', '#405f82', '#76566f', '#3c6f7d', '#2e3440'] },
   { key: 'one-light', name: 'One Light', fg: '#383a42', ansi16: ['#383a42', '#b74137', '#367d35', '#8d5c00', '#2f65de', '#a626a4', '#0184bc', '#696c77', '#696c77', '#b74137', '#367d35', '#8d5c00', '#2f65de', '#8f1f8d', '#006f9e', '#383a42'] },
+  // 与 model/AppTheme.ets 的 raycast 外观主题配套：色板取自 awesome-design-md 的
+  // raycast/DESIGN.md —— 黑/白取自 canvas 与 body，红/绿/黄/蓝用其 accent-*，
+  // 品红与青为同亮度补色（该文档的饱和色只用于扩展图标插图，终端正是这类「插图表层」）；
+  // 亮色档整体提亮一档，保持与暗色档的对比。
+  { key: 'raycast', name: 'Raycast', fg: '#cdcdcd', ansi16: ['#07080a', '#ff6161', '#59d499', '#ffc533', '#57c1ff', '#c48cff', '#5ce1e6', '#cdcdcd', '#6a6b6c', '#ff8a8a', '#7ee0b3', '#ffd666', '#8ad2ff', '#d8b4ff', '#8eeef2', '#f4f4f6'] },
+  // 与 model/AppTheme.ets 的 apple 外观主题配套（浅色磨砂）：黑/白取自 ink+body，
+  // 红/绿/黄/蓝取 Apple 的语义色（深色档保证在白色底上的对比度），
+  // 亮色档整体提亮一档。刻意避开 Action Blue 之外的第二个品牌色。
+  { key: 'apple-light', name: 'Apple Light', fg: '#1d1d1f', ansi16: ['#1d1d1f', '#c9252d', '#1d8a3f', '#a86a00', '#0066cc', '#8f3fa8', '#0b7285', '#7a7a7a', '#555555', '#d9484f', '#28a04c', '#bf7c00', '#2997ff', '#a855c4', '#0f8fa3', '#1d1d1f'] },
 ];
 
 let activeTheme: TermTheme = TERM_THEMES[0];

@@ -5,10 +5,9 @@ import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCE
   SP_L, SP_M, SP_XS, SP_S } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 
-const COL_FG: string = T_TEXT_PRIMARY;
-const COL_FG_DIM: string = T_TEXT_MUTED;
-const COL_ACCENT: string = T_ACCENT;
-const COL_PANEL: string = T_BG_ELEVATED;
+// 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
+import { T_TEXT_PRIMARY as COL_FG, T_TEXT_MUTED as COL_FG_DIM,
+  T_ACCENT as COL_ACCENT, T_BG_ELEVATED as COL_PANEL } from '../model/Theme';
 
 @Component
 export struct HlRuleDialog {

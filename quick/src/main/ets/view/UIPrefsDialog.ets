@@ -15,16 +15,13 @@ import { SyncPayload } from '../model/cloud/CloudSyncEngine';
 import { DialogShell } from './DialogShell';
 import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, WALLPAPER_PRESETS,
   WALLPAPER_MASK_GRADIENT, WALLPAPER_MASK_IMAGE } from '../model/Wallpaper';
+import { AppTheme, APP_THEMES, appThemeOf } from '../model/AppTheme';
 
-const COL_BG: string = T_TERM_BG;
-const COL_SIDEBAR: string = T_BG_PANEL_ALT;
-const COL_PANEL: string = T_BG_ELEVATED;
-const COL_BORDER: string = T_BORDER_SUBTLE;
-const COL_FG: string = T_TEXT_PRIMARY;
-const COL_FG_DIM: string = T_TEXT_MUTED;
-const COL_ACCENT: string = T_ACCENT;
-const COL_GREEN: string = T_SUCCESS;
-const COL_RED: string = T_DANGER;
+// 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
+import { T_TERM_BG as COL_BG, T_BG_PANEL_ALT as COL_SIDEBAR,
+  T_BG_ELEVATED as COL_PANEL, T_BORDER_SUBTLE as COL_BORDER,
+  T_TEXT_PRIMARY as COL_FG, T_TEXT_MUTED as COL_FG_DIM,
+  T_ACCENT as COL_ACCENT, T_SUCCESS as COL_GREEN, T_DANGER as COL_RED } from '../model/Theme';
 // 分类切换时右侧内容区的入场位移（vp）：新分类从列表移动方向的那一侧滑入
 const PREF_PAGE_SLIDE: number = 8;
 // 左侧分类行高（vp）：选中高亮条靠它算纵向落点，改行高时必须同步这里
@@ -53,6 +50,9 @@ export struct UIPrefsDialog {
   @Link wallpaper: string;
   @Link wallpaperOpacity: number;
   @Link termThemeKey: string;
+  // 外观主题 key（设置 → 主题）。只有「原有」主题支持壁纸/遮罩/透明度，
+  // 其余主题的「壁纸」分类只显示一行说明，不展示那几项设置。
+  @Link appThemeKey: string;
   @Link monitorCollapsed: boolean;
   // ── 监控采集开关（设置 → 侧栏分类）──────────────────────────────────
   // 这两个开关决定「采不采」而非「画不画」：关掉后对应探测整轮都不发，
@@ -90,6 +90,8 @@ export struct UIPrefsDialog {
   onPickWallpaper: () => void = (): void => {};
   onSaveHlRules: () => void = (): void => {};
   onSyncWallpaperTint: () => void = (): void => {};
+  // 切换外观主题（父组件负责：强制/恢复透明度 + 重算表面阶梯色 + 落盘）
+  onApplyAppTheme: () => void = (): void => {};
   // ── 会话同步（设置 → 会话同步分类，由父组件提供数据与回写）────────────
   provideSyncPayload: () => SyncPayload = (): SyncPayload => {
     return { sessions: [], extraGroups: [], collapsedGroups: [] };
@@ -108,7 +110,7 @@ export struct UIPrefsDialog {
   @State prefShift: number = 0;
   @State cursorPickerOpen: boolean = false;
   @StorageProp('dialogPanel') dialogPanel: string = COL_PANEL;
-  // 打开时定位到的分类（-1 = 默认「字体」）。侧栏 AI 面板的「设置」入口传 9（AI 助手），
+  // 打开时定位到的分类（-1 = 默认「字体」）。侧栏 AI 面板的「设置」入口传 11（AI 助手），
   // 省去用户在分类列表里翻找；从别处打开时不传，走默认分类。
   @Prop initialPrefSel: number = -1;
 
@@ -148,6 +150,27 @@ export struct UIPrefsDialog {
     return p !== null ? p.label : wpId;
   }
 
+  // 当前外观主题；仅它支持壁纸/遮罩/透明度（其余主题固定不透明表面）
+  private activeTheme(): AppTheme {
+    return appThemeOf(this.appThemeKey);
+  }
+
+  private themeSupportsWallpaper(): boolean {
+    return this.activeTheme().supportsWallpaper;
+  }
+
+  // 切主题：写回 key 后交由父组件应用（强制/恢复透明度、重算表面色、切终端配色），
+  // 再落盘并重绘终端（ANSI 色板可能随主题变了）
+  private selectAppTheme(key: string): void {
+    if (key === this.appThemeKey) {
+      return;
+    }
+    this.appThemeKey = key;
+    this.onApplyAppTheme();
+    this.onSaveTermPrefs();
+    this.onDraw();
+  }
+
   // 选中一张壁纸，并把该类的默认遮罩一并写回：
   //   渐变预设 → 100%（渐变整体透出），图片壁纸 → 50%（保住面板/终端文字可读性）。
   // 遮罩随后仍可手动调；下次换壁纸时会再次回到该默认值。
@@ -172,6 +195,7 @@ export struct UIPrefsDialog {
     { icon: $r('sys.symbol.eye'), label: '渲染' },
     { icon: $r('sys.symbol.exclamationmark_circle'), label: '通知' },
     { icon: $r('sys.symbol.paintbrush'), label: '壁纸' },
+    { icon: $r('sys.symbol.paintbrush'), label: '主题' },
     { icon: $r('sys.symbol.paintbrush'), label: '文本高亮' },
     { icon: $r('sys.symbol.keyboard'), label: '快捷键' },
     { icon: $r('sys.symbol.square_grid_2x2'), label: '侧栏' },
@@ -729,8 +753,48 @@ export struct UIPrefsDialog {
             } else if (this.uiPrefSel === 0) {
               // 字体分类
               this.fontPrefsContent()
+            } else if (this.uiPrefSel === 4 && !this.themeSupportsWallpaper()) {
+              // 非「原有」主题不使用壁纸体系：整页只留说明，
+              // 不展示壁纸选择 / 遮罩 / 弹窗与活动栏透明度（对该主题没有意义）
+              Column({ space: SP_M }) {
+                Column() {
+                  Text('壁纸')
+                    .fontSize(FONT_S)
+                    .fontColor(COL_FG)
+                  Text('当前主题不使用壁纸，因此没有壁纸、遮罩与透明度设置。')
+                    .fontSize(FONT_XS)
+                    .fontColor(COL_FG_DIM)
+                    .margin({ top: 3 })
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+
+                Text('「' + this.activeTheme().name + '」固定使用不透明的表面阶梯：')
+                  .fontSize(FONT_XS)
+                  .fontColor(T_TEXT_SECONDARY)
+                  .width('100%')
+                Row({ space: 2 }) {
+                  ForEach(this.activeTheme().ladder, (c: string): void => {
+                    Column()
+                      .layoutWeight(1)
+                      .height(28)
+                      .backgroundColor(c)
+                  }, (c: string): string => c)
+                }
+                .width('100%')
+                .borderRadius(RAD_XS)
+                .clip(true)
+                .border({ width: 1, color: T_BORDER_STRONG })
+
+                Text('切回「原有」主题即可继续使用壁纸、遮罩与透明度设置。')
+                  .fontSize(FONT_XS)
+                  .fontColor(COL_FG_DIM)
+                  .width('100%')
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
             } else if (this.uiPrefSel === 4) {
-              // 壁纸分类：图片（内置 / 自定义）与纯色两类
+              // 壁纸分类（仅「原有」主题）：图片（内置 / 自定义）与纯色两类
               Scroll() {
                 Column({ space: SP_L }) {
                 Column() {
@@ -1364,6 +1428,81 @@ export struct UIPrefsDialog {
               .width('100%')
               .scrollBar(BarState.Auto)
             } else if (this.uiPrefSel === 5) {
+              // 主题分类：整体外观的表面色（根背景 / 内容区 / 弹窗面板 / 侧栏）。
+              // 卡片上的 4 个色块即该主题的表面阶梯（canvas → surface → elevated → card）。
+              Scroll() {
+                Column({ space: SP_L }) {
+                  Column() {
+                    Text('主题')
+                      .fontSize(FONT_S)
+                      .fontColor(COL_FG)
+                    Text('整体外观的表面色。除「原有」外的主题固定使用不透明表面，不支持壁纸、遮罩与面板透明度。')
+                      .fontSize(FONT_XS)
+                      .fontColor(COL_FG_DIM)
+                      .margin({ top: 3 })
+                  }
+                  .width('100%')
+                  .alignItems(HorizontalAlign.Start)
+
+                  Column({ space: SP_S }) {
+                    // 键里带上选中态：ForEach 复用旧卡片时，只靠 key 不变的话
+                    // 边框/选中勾不会跟着 appThemeKey 重画
+                    ForEach(APP_THEMES, (t: AppTheme): void => {
+                      Row({ space: SP_M }) {
+                        Row({ space: 2 }) {
+                          ForEach(t.ladder, (c: string): void => {
+                            Column()
+                              .width(13)
+                              .height(18)
+                              .backgroundColor(c)
+                          }, (c: string): string => c)
+                        }
+                        .padding(3)
+                        .borderRadius(RAD_XS)
+                        .backgroundColor(T_BG_ROOT)
+                        .border({ width: 1, color: T_BORDER_STRONG })
+                        Column({ space: 2 }) {
+                          Text(t.name)
+                            .fontSize(FONT_S)
+                            .fontColor(this.appThemeKey === t.key ? COL_FG : T_TEXT_SECONDARY)
+                          Text(t.desc)
+                            .fontSize(FONT_XS)
+                            .fontColor(COL_FG_DIM)
+                            .maxLines(2)
+                          Text(t.source + (t.supportsWallpaper ? ' · 支持壁纸' : ' · 不使用壁纸'))
+                            .fontSize(FONT_XS)
+                            .fontColor(COL_FG_DIM)
+                        }
+                        .layoutWeight(1)
+                        .alignItems(HorizontalAlign.Start)
+                        if (this.appThemeKey === t.key) {
+                          Text('✓')
+                            .fontSize(FONT_XS)
+                            .fontColor(COL_ACCENT)
+                        }
+                      }
+                      .width('100%')
+                      .padding(SP_M)
+                      .borderRadius(RAD_S)
+                      .border({ width: 1, color: this.appThemeKey === t.key ? COL_ACCENT : T_BORDER_STRONG })
+                      .backgroundColor(this.appThemeKey === t.key ? '#4a90e233' : Color.Transparent)
+                      .alignItems(VerticalAlign.Top)
+                      .onClick((): void => {
+                        this.selectAppTheme(t.key);
+                      })
+                    }, (t: AppTheme): string =>
+                      t.key + '|' + (this.appThemeKey === t.key ? '1' : '0'))
+                  }
+                  .width('100%')
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+              }
+              .align(Alignment.Top)
+              .layoutWeight(1)
+              .width('100%')
+              .scrollBar(BarState.Auto)
+            } else if (this.uiPrefSel === 6) {
               // 文本高亮分类：预设规则 + 自定义规则
               Column({ space: SP_XL }) {
                 Text('文本高亮')
@@ -1458,7 +1597,7 @@ export struct UIPrefsDialog {
                 }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
-            } else if (this.uiPrefSel === 6) {
+            } else if (this.uiPrefSel === 7) {
               // 快捷键分类（原独立弹窗内容并入设置页）
               Scroll() {
                 Column() {
@@ -1480,7 +1619,7 @@ export struct UIPrefsDialog {
               .layoutWeight(1)
               .width('100%')
               .scrollBar(BarState.Auto)
-            } else if (this.uiPrefSel === 7) {
+            } else if (this.uiPrefSel === 8) {
               // 侧栏分类：快速连接 / 运行状态 / 文件系统的显示与隐藏
               Column({ space: SP_XL }) {
                 Column() {
@@ -1616,7 +1755,7 @@ export struct UIPrefsDialog {
                 }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
-            } else if (this.uiPrefSel === 8) {
+            } else if (this.uiPrefSel === 9) {
               // 录制分类：启停时机、落盘格式、轮转策略与路径模板
               Scroll() {
                 Column({ space: SP_L }) {
@@ -1821,24 +1960,24 @@ export struct UIPrefsDialog {
               .layoutWeight(1)
               .width('100%')
               .scrollBar(BarState.Auto)
-            } else if (this.uiPrefSel === 9) {
+            } else if (this.uiPrefSel === 10) {
               // 会话同步：主密码 / 远端通道 / 上传拉取 / 冲突 / 历史
               CloudSyncPanel({
                 providePayload: this.provideSyncPayload,
                 onApplySessions: this.onApplySyncedSessions,
                 onUnlocked: this.onSyncUnlocked,
               })
-            } else if (this.uiPrefSel === 10) {
+            } else if (this.uiPrefSel === 11) {
               // AI 助手：服务商 / 模型 / 密钥 / 终端动作 / 参数 / 历史
               AiPanel()
-            } else if (this.uiPrefSel === 11) {
+            } else if (this.uiPrefSel === 12) {
               // 下载分类：内容与文件模块传输记录一致
               Column() {
                 this.transferBody()
                 }
               .layoutWeight(1)
               .width('100%')
-            } else if (this.uiPrefSel === 12) {
+            } else if (this.uiPrefSel === 13) {
               // 关于分类：内容与关于弹窗一致
               Scroll() {
                 Column() {

@@ -2,11 +2,10 @@
 // 这类弹窗由原生事件驱动，数据由父组件传入、动作走回调。
 import { T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
   T_BG_ELEVATED, FONT_XS, FONT_S, RAD_XS, T_DANGER, SP_S, SP_XL, SP_L } from '../model/Theme';
+// 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
+import { T_TEXT_PRIMARY as COL_FG, T_BG_ELEVATED as COL_PANEL } from '../model/Theme';
 import { QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpPrompt } from '../model/Types';
 import { DialogShell } from './DialogShell';
-
-const COL_FG: string = '#c9d1d9';
-const COL_PANEL: string = T_BG_ELEVATED;
 
 @Component
 export struct QuickHostKeyDialog {

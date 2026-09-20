@@ -14,14 +14,11 @@ import {
 import { AiStore } from '../model/ai/AiStore';
 import { AiClient } from '../model/ai/AiClient';
 
-const COL_FG: string = T_TEXT_PRIMARY;
-const COL_FG_DIM: string = T_TEXT_MUTED;
-const COL_FG_SECONDARY: string = T_TEXT_SECONDARY;
-const COL_ACCENT: string = T_ACCENT;
-const COL_GREEN: string = T_SUCCESS;
-const COL_RED: string = T_DANGER;
-const COL_BORDER: string = T_BORDER_SUBTLE;
-const COL_BORDER_STRONG: string = T_BORDER_STRONG;
+// 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
+import { T_TEXT_PRIMARY as COL_FG, T_TEXT_MUTED as COL_FG_DIM,
+  T_TEXT_SECONDARY as COL_FG_SECONDARY, T_ACCENT as COL_ACCENT,
+  T_SUCCESS as COL_GREEN, T_DANGER as COL_RED,
+  T_BORDER_SUBTLE as COL_BORDER, T_BORDER_STRONG as COL_BORDER_STRONG } from '../model/Theme';
 
 const CTX_MIN: number = 20;
 const CTX_MAX: number = 2000;

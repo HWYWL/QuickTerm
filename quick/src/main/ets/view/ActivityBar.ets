@@ -56,6 +56,10 @@ export struct ActivityBar {
   @State hoverKey: string = '';
   // 底座不透明度：设置里「dock 活动栏透明度」的 AppStorage 副本，滑条一动这里跟着变
   @StorageProp('dockOpacity') dockOpacity: number = 65;
+  // 底座底色：原有主题 = T_BG_PANEL（历史外观）；非壁纸主题 = 该主题的侧栏表面色
+  @StorageProp('themeDockBase') themeDockBase: string = T_BG_PANEL;
+  // 磨砂主题（1 = 开）：底座对背后的氛围层做背景模糊
+  @StorageProp('themeFrosted') themeFrosted: number = 0;
 
   // 功能项：数组顺序即栏内自上而下的顺序
   // 容器（Docker）已移到标题栏工具栏、资产图标右侧：它是低频的「按需查看」，
@@ -156,7 +160,9 @@ export struct ActivityBar {
       .layoutWeight(1)
       .padding({ top: SP_S, bottom: SP_S })
       .borderRadius(RAD_FULL)
-      .backgroundColor(withAlpha(T_BG_PANEL, this.dockOpacity))
+      .backgroundColor(withAlpha(this.themeDockBase, this.dockOpacity))
+      // 磨砂主题：底座对背后氛围层做背景模糊（与内容层/弹窗同一套磨砂规则）
+      .backdropBlur(this.themeFrosted === 1 ? 28 : 0)
       .shadow({ radius: RAD_M, color: withAlpha('#000000', 45), offsetX: 0, offsetY: SP_XS })
     }
     .width(RAIL_W)

@@ -75,6 +75,12 @@ export struct DialogShell {
 
   // 面板素色，经 withAlpha 按 dialogOpacity 合成
   @Prop panelBase: string = T_BG_ELEVATED;
+  // 主题是否接管表面色（AppStorage: themeOwnsSurfaces，Index.syncWallpaperTint 写入）。
+  // 置 1（非「原有」主题）时忽略上面传入的 panelBase，统一取该主题的面板色 ——
+  // 有一批弹窗传的是内置常数 COL_PANEL，不这样覆盖它们会停在内置配色上，
+  // 与新主题的其余表面（内容区/侧栏/活动栏）不一致。
+  @StorageProp('themeOwnsSurfaces') themeOwnsSurfaces: number = 0;
+  @StorageProp('dialogPanel') themePanel: string = T_BG_ELEVATED;
   // 分享截图用：置 true 时面板底色完全透明 —— componentSnapshot 单独渲染节点时
   // 会把半透明底色渲染成不透明，弹窗透明度偏好在截图里失效；
   // 玻璃层改由分享图按同一 alpha 自己合成（见 DashboardDialog.captureShareImage）
@@ -163,7 +169,8 @@ export struct DialogShell {
       // 裁剪：内容区滚动时不得溢出圆角卡片（否则会渲染成直角、溢出到卡片外）
       .clip(true)
       .backgroundColor(this.panelGlassHidden ? Color.Transparent
-        : withAlpha(this.panelBase, this.dialogOpacity))
+        : withAlpha(this.themeOwnsSurfaces === 1 ? this.themePanel : this.panelBase,
+          this.dialogOpacity))
       .backdropBlur(this.panelBlurAmount)
       .borderRadius(DIALOG_RADIUS)
       // 组件 id：供调用方按 id 取组件（截图等），默认值见 panelId 声明

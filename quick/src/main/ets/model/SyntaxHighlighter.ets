@@ -2,6 +2,11 @@
 // 按扩展名选择注释风格 → 整体扫描出扁平 token 流 → 按行拆分。
 // 纯计算、无 @State 依赖，从 Index.ets 抽出以便独立复用与测试。
 import { T_TEXT_SECONDARY, T_ACCENT, T_SUCCESS, T_WARNING, T_TEXT_PRIMARY } from './Theme';
+// 高亮配色：以别名导入 token（export let + 实时绑定），随外观主题切换。
+// 不能写成 `const HL_COLOR_X = T_X` —— 那是模块加载时的一次性快照，切主题不跟随。
+import { T_TEXT_SECONDARY as HL_COLOR_COMMENT, T_ACCENT as HL_COLOR_KEYWORD,
+  T_SUCCESS as HL_COLOR_STRING, T_WARNING as HL_COLOR_NUMBER,
+  T_TEXT_PRIMARY as HL_COLOR_PLAIN } from './Theme';
 
 // 语法高亮 token（text 可含换行；按行拆分后不含）
 export interface HlToken {
@@ -9,13 +14,8 @@ export interface HlToken {
   color: string;
 }
 
-const HL_COLOR_COMMENT: string = T_TEXT_SECONDARY; // 注释 → muted
-const HL_COLOR_KEYWORD: string = T_ACCENT;         // 关键字 → primary
-const HL_COLOR_STRING: string = T_SUCCESS;         // 字符串 → success
-const HL_COLOR_NUMBER: string = T_WARNING;         // 数字/布尔 → warning
 const HL_COLOR_TYPE: string = '#79c0ff';           // 类型/类名
 const HL_COLOR_FUNC: string = '#58a6ff';           // 函数名
-const HL_COLOR_PLAIN: string = T_TEXT_PRIMARY;     // 普通文本
 
 // 关键字 / 类型用 Set 存放：scan 里每个标识符都要判定一次，
 // 数组 indexOf 是 O(词表长度)，一段几千 token 的文本会放大成几十万次比较。

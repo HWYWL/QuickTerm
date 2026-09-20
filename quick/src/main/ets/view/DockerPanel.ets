@@ -17,9 +17,9 @@ import { TermTab, DockerContainerRow, DockerImageRow, DockerVolumeRow,
   DockerComposeServiceContainerRow } from '../model/TermTab';
 import { DockerTab, containerColor, healthOf, healthText, statsText, containerKey } from './DockerDialog';
 
-const COL_FG: string = T_TEXT_PRIMARY;
-const COL_FG_DIM: string = T_TEXT_MUTED;
-const COL_BORDER: string = T_BORDER_SUBTLE;
+// 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
+import { T_TEXT_PRIMARY as COL_FG, T_TEXT_MUTED as COL_FG_DIM,
+  T_BORDER_SUBTLE as COL_BORDER } from '../model/Theme';
 
 // 页签顺序与 DockerTab 下标一一对应
 const TAB_LABELS: string[] = ['容器', '镜像', '卷', '网络', 'Compose'];

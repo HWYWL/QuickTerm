@@ -7,16 +7,10 @@ import { T_TERM_BG, T_TERM_FG, T_BG_PANEL_ALT, T_BG_ELEVATED,
   T_BORDER_SUBTLE, T_TEXT_PRIMARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_DANGER } from '../Theme';
 
-/** 深色主题别名（沿用旧渲染代码中的命名） */
-export const COL_BG = T_TERM_BG;
-export const COL_SIDEBAR = T_BG_PANEL_ALT;
-export const COL_PANEL = T_BG_ELEVATED;
-export const COL_BORDER = T_BORDER_SUBTLE;
-export const COL_FG = T_TEXT_PRIMARY;
-export const COL_FG_DIM = T_TEXT_MUTED;
-export const COL_ACCENT = T_ACCENT;
-export const COL_GREEN = T_SUCCESS;
-export const COL_RED = T_DANGER;
+/** 深色主题别名（沿用旧渲染代码中的命名）。改由 Theme 转出 ——
+ *  这些 token 是 export let，转出后仍随外观主题实时变化（本地 const 快照不跟）。 */
+export { COL_BG, COL_SIDEBAR, COL_PANEL, COL_BORDER, COL_FG, COL_FG_DIM,
+  COL_ACCENT, COL_GREEN, COL_RED } from '../Theme';
 
 /** 终端专用：默认前景 = theme.slint term-fg；画布内边距左 10px / 顶 8px */
 export const COL_TERM_FG = T_TERM_FG;

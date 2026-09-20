@@ -14,12 +14,10 @@ import { SysInfoState } from '../model/SysInfoState';
 import { SysCpuUsage, SysMemRow, SysSwapRow, SysNetRow, SysFsRow } from '../model/TermTab';
 import { DialogShell } from './DialogShell';
 
-const COL_FG: string = T_TEXT_PRIMARY;
-const COL_FG_DIM: string = T_TEXT_MUTED;
-const COL_ACCENT: string = T_ACCENT;
-const COL_GREEN: string = T_SUCCESS;
-const COL_BORDER: string = T_BORDER_SUBTLE;
-const COL_PANEL: string = T_BG_ELEVATED;
+// 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
+import { T_TEXT_PRIMARY as COL_FG, T_TEXT_MUTED as COL_FG_DIM,
+  T_ACCENT as COL_ACCENT, T_SUCCESS as COL_GREEN,
+  T_BORDER_SUBTLE as COL_BORDER, T_BG_ELEVATED as COL_PANEL } from '../model/Theme';
 
 // 面板宽度上限（vp）与原实现一致：比例宽 + 数值封顶
 const PANEL_MAX_W = 720;

@@ -5,11 +5,10 @@ import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_BORDER_STRONG, T_BORDER_SUBTLE, T_A
   T_DANGER, T_BG_PANEL, FONT_XS, FONT_S, RAD_XS, SP_M, SP_S } from '../model/Theme';
 import { AiCustomAction } from '../model/ai/AiTypes';
 
-const COL_FG: string = T_TEXT_PRIMARY;
-const COL_FG_DIM: string = T_TEXT_SECONDARY;
-const COL_RED: string = T_DANGER;
-const COL_BORDER: string = T_BORDER_SUBTLE;
-const COL_PANEL: string = T_BG_PANEL;
+// 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
+import { T_TEXT_PRIMARY as COL_FG, T_TEXT_SECONDARY as COL_FG_DIM,
+  T_DANGER as COL_RED, T_BORDER_SUBTLE as COL_BORDER,
+  T_BG_PANEL as COL_PANEL } from '../model/Theme';
 
 @Component
 export struct TermCtxMenu {
