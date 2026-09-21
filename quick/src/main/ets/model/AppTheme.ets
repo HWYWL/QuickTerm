@@ -90,6 +90,16 @@ export interface AppTheme {
   backdrop: WallpaperPreset | null;
   /** 选中该主题时一并切换的终端配色（TERM_THEMES 的 key；空串 = 不动终端配色） */
   termThemeKey: string;
+  /**
+   * 弹窗蒙层色（'#AARRGGBB'）。缺省（不写）= DIALOG_MASK，即历史值 #000000E6（九成黑）。
+   *
+   * 玻璃主题为什么必须换掉它：弹窗面板是「基准色 + dialogOpacity + **backdropBlur**」，
+   * 而模糊采样的是**它背后那一层** —— 蒙层若为九成黑，玻璃采样到的就是黑，面板随即
+   * 退化成一张灰卡片：氛围底一点蓝都透不上来，「玻璃」在弹窗里完全不成立。
+   * （实测症状：换主题后弹窗看不出变化，因为灰卡片 + 同一个蒙层与其它浅色玻璃主题同貌。）
+   * 玻璃主题应给一档很淡的**同色系**蒙层：模态的遮挡语义仍在，但氛围色能穿上来。
+   */
+  mask?: string;
 }
 
 /**
@@ -162,6 +172,30 @@ const HARMONY_DARK_BACKDROP: WallpaperPreset = {
     { color: '#46B1E3', x: 84, y: 20, size: 88 },
     { color: '#61CFBE', x: 64, y: 88, size: 94 },
     { color: '#564AF7', x: 12, y: 80, size: 80 },
+  ],
+};
+
+/**
+ * Windows 11 亚克力的氛围底：宝蓝渐变 + 四团浅蓝弥散光晕（参考图里那片蓝）。
+ *
+ * 取色逻辑与 Apple 那两层不同：Win11 的亚克力是「一片饱和的蓝上浮着白玻璃」——
+ * 底必须够饱、够蓝（玻璃才有东西可透），而玻璃本身取近白（见 PALETTE_WIN11），
+ * 于是面板在蓝底上呈现为一块**被提亮的冷白**，正是参考图里那些卡片的样子。
+ * 反过来若把底调淡，玻璃透出的就是灰白，观感立刻退化成普通浅色主题。
+ *
+ * 光晕一律取同色族的浅蓝（#CFE6FF 一族），**不掺第二色相**：亚克力的层次来自同一
+ * 色族的明度差；掺入粉 / 薄荷会立刻变成 iOS 的观感，读不出是哪一家。
+ */
+const WIN11_BACKDROP: WallpaperPreset = {
+  id: 'win11-acrylic',
+  label: 'Windows 11 亚克力',
+  base: '#3a7fd5',
+  stops: [['#79b8f5', 0], ['#3a7fd5', 0.5], ['#1b4f9c', 1]],
+  glows: [
+    { color: '#cfe6ff', x: 20, y: 14, size: 92 },
+    { color: '#8fc8ff', x: 84, y: 20, size: 86 },
+    { color: '#5aa2ea', x: 62, y: 82, size: 94 },
+    { color: '#eaf5ff', x: 12, y: 88, size: 74 },
   ],
 };
 
@@ -324,6 +358,36 @@ export const APP_THEMES: AppTheme[] = [
     solidTerminal: true,
     backdrop: null,
     termThemeKey: 'winxp',
+  },
+  {
+    key: 'win11-acrylic',
+    name: 'Windows 11 亚克力',
+    desc: '宝蓝氛围底 + 白色亚克力玻璃表面（backdrop-blur），Fluent 的 8/4 圆角与冷调描边；强调色取 Windows 蓝。',
+    // 与鸿蒙同理：Win11 在 awesome-design-md 里没有条目，故引 Fluent 的系统色
+    // （SystemAccentColor / System*Color 一族）作为取色出处，取值对照见
+    // model/Theme.ets 的 PALETTE_WIN11 注释。
+    source: 'Windows 11 / Fluent 系统色',
+    canvas: '#dbe7f8',          // 氛围底未覆盖到处（如强光下关掉氛围层）的兜底根色
+    surface: '#ffffff',         // 内容区 / 终端底：白玻璃（alpha 由 Index 压到 62）
+    // 面板 / 侧栏取**冷白**而非纯白：面板底色 = 「本项 + dialogOpacity + backdropBlur」，
+    // 取 #FFFFFF 就与鸿蒙主题逐字节相同，弹窗会看不出换过主题（缘由见 mask 的注释）
+    panel: '#eaf3fe',           // 弹窗面板：冷白玻璃（alpha 68），透出宝蓝氛围底
+    sidebar: '#e6f0fd',         // 侧栏 / 活动栏底座
+    // 阶梯预览：宝蓝根色 → 白玻璃 → 冷白面板 → 玻璃暗侧描边
+    ladder: ['#dbe7f8', '#ffffff', '#eaf3fe', '#8dabcf'],
+    // 蒙层换成 42% 的深宝蓝，替代默认的九成黑：玻璃要能采到氛围底的蓝，采样对象才不是
+    // 一块黑（缘由见 AppTheme.mask 的注释）。模态遮挡语义仍在，只是不再「黑屏」。
+    mask: '#6B0D3B73',
+    supportsWallpaper: false,
+    // 与 Apple 液态玻璃同一档玻璃强度：更透 + 半透明白高光描边（那圈白线正是
+    // 亚克力的边界表现），而不是普通磨砂
+    frosted: true,
+    liquidGlass: true,
+    chrome: '',
+    // 画布不自铺底色：终端底由透出的氛围层承担，这才是「玻璃」而不是「白板」
+    solidTerminal: false,
+    backdrop: WIN11_BACKDROP,
+    termThemeKey: 'win11-acrylic',
   },
   {
     key: 'hc',

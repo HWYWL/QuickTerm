@@ -90,6 +90,14 @@ export const TERM_THEMES: TermTheme[] = [
   // color schemes）：一是避免与 Win98 主题的终端配色逐字节重复（选哪个都看不出区别
   // 就没意义了），二是 Campbell 本就是 VGA 的官方现代化后继、同样有出处。
   { key: 'winxp', name: 'Windows Console (Campbell)', fg: '#CCCCCC', ansi16: ['#0C0C0C', '#C50F1F', '#13A10E', '#C19C00', '#0037DA', '#881798', '#3A96DD', '#CCCCCC', '#767676', '#E74856', '#16C60C', '#F9F1A5', '#3B78FF', '#B4009E', '#61D6D6', '#F2F2F2'] },
+  // 与 model/AppTheme.ets 的 win11-acrylic 外观主题配套（Windows 11 亚克力玻璃）。
+  // 深色档取自 Win11 / Fluent 的系统色（浅色主题档）：Success #0F7B0F、Caution #9D5D00、
+  // Critical #C42B1C、Communication blue #005FB8；紫 / 青取 Fluent 共享色板
+  // （#8764B8 / #038387，规范里没有终端语义色，共享色板是最近的一档）。
+  // 亮色档取同族更亮一档（#D13438 / #13A10E / #C19C00 / #0078D4 / #B146C2 / #00B7C3）。
+  // 0/15 号位取文本色 —— 浅底上「亮白」不可见，按浅色终端惯例回落成最深文本色；
+  // 7/8 号位取中性灰阶且 8 比 7 **更深**（浅色底上「亮」等于更看不清），与 apple-liquid-light 同法。
+  { key: 'win11-acrylic', name: 'Windows 11 Acrylic', fg: '#0f1b2d', ansi16: ['#0f1b2d', '#c42b1c', '#0f7b0f', '#9d5d00', '#005fb8', '#8764b8', '#038387', '#6b7a94', '#4f5f7a', '#d13438', '#13a10e', '#c19c00', '#0078d4', '#b146c2', '#00b7c3', '#0f1b2d'] },
 ];
 
 let activeTheme: TermTheme = TERM_THEMES[0];

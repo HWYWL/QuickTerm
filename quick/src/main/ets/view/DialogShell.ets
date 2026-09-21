@@ -85,6 +85,10 @@ export struct DialogShell {
   @StorageProp('themeLiquidGlass') themeLiquidGlass: number = 0;
   // 窗口装饰风格：'' / 'win98' / 'xp' / 'hc'（取值见 AppTheme 的 chrome 字段）
   @StorageProp('themeChrome') themeChrome: string = '';
+  // 弹窗蒙层色（Index.syncWallpaperTint 按主题写入；主题未指定时即历史值 #000000E6）。
+  // 玻璃主题会传一档同色系的淡蒙层 —— 面板的 backdropBlur 采样的正是蒙层这一层，
+  // 蒙层若是九成黑，面板就退化成灰卡片（缘由见 AppTheme.mask 的注释）
+  @StorageProp('themeMask') themeMask: string = DIALOG_MASK;
   // 分享截图用：置 true 时面板底色完全透明 —— componentSnapshot 单独渲染节点时
   // 会把半透明底色渲染成不透明，弹窗透明度偏好在截图里失效；
   // 玻璃层改由分享图按同一 alpha 自己合成（见 DashboardDialog.captureShareImage）
@@ -160,7 +164,7 @@ export struct DialogShell {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor(DIALOG_MASK)
+        .backgroundColor(this.themeMask)
         .onClick((): void => {
           if (this.maskClosable) {
             this.onClose();

@@ -365,6 +365,66 @@ export const PALETTE_WINXP: UiPalette = {
 };
 
 /**
+ * Windows 11（亚克力 / Acrylic）—— Win11「云母 + 亚克力」观感的**亮色玻璃**档。
+ *
+ * 玻璃的原理与 Apple 液态玻璃相同（半透明表面 + backdrop-blur + 彩色氛围底），
+ * 差别在**玻璃的颜色倾向与几何**：Apple 是中性近白 + 胶囊圆角；Win11 是**冷蓝调的近白**，
+ * 表面圆角 8 / 控件圆角 4（Fluent 的圆角档位），描边取冷蓝灰而非中性灰。
+ *
+ * 取色按 Windows 11 / Fluent 的系统色：
+ *   SystemAccentColor         #0078D4 → accentHover（悬停档）
+ *   Communication blue 深档   #005FB8 → accent（配白字 6.4:1，满足库内「白字按钮」的约束）
+ *   同族再深一档              #004E96 → accentPressed
+ *   SystemSuccessColor（浅色） #0F7B0F → success
+ *   SystemCautionColor（浅色） #9D5D00 → warning
+ *   SystemCriticalColor（浅色）#C42B1C → danger / deleteRed
+ * 紫 / 青不在系统色里，取 Fluent 共享色板（#8764B8 / #038387）。
+ *
+ * 表面取纯白：玻璃透出的蓝由氛围底 + 62% alpha 现算（见 Index.syncWallpaperTint），
+ * 面板色只提供「玻璃本身是什么颜色」，不掺氛围色。
+ * 文字取由系统中性色派生的**冷调近黑** #0f1b2d —— 理由同 apple-liquid：玻璃透出的蓝会让
+ * 纯黑发闷，略带蓝的近黑在彩色底上对比最稳。
+ * 描边取冷蓝灰：亚克力的边界靠「受光的那条白线」表现，那条线由 liquidGlass 标记叠加
+ * （#B3FFFFFF），这里的冷蓝灰是它的暗侧搭档 —— 一亮一暗成对，才像一块有厚度的玻璃。
+ *
+ * bgHover / bgActive 规范未给独立档位，按白面掺入 accent 的极低比例派生，不引入新色相。
+ */
+export const PALETTE_WIN11: UiPalette = {
+  key: 'win11-acrylic',
+  bgRoot: '#dbe7f8',            // 根背景兜底（氛围底未覆盖到处）
+  // 表面一律取**冷白**，不取 #FFFFFF —— 这是本主题与「鸿蒙沉浸光感」唯一必须拉开的地方：
+  // 那套的 panel / panelAlt 也是纯白，两者在侧栏卡片、列表行、输入框里会完全同色，
+  // 切主题时看上去「左右栏没变化」就是这么来的。亚克力的白本来就是冷白：表面带一点蓝，
+  // 与背后的宝蓝氛围底同调，才像同一块材料切下来的。注意背景的 alpha 另由
+  // liquidGlass / frosted 施加（Index.syncWallpaperTint），这里只定「玻璃本身是什么颜色」。
+  bgPanel: '#eff6fe',           // 面板 / 卡片基底
+  bgPanelAlt: '#e6f0fd',        // 侧栏（比面板再压一档，与卡片刻意分开）
+  bgElevated: '#f8fbff',        // 抬升面：最亮的一档，但仍不是纯白
+  bgHover: '#dceafa',           // 表面掺 accent 约 5%（派生）
+  bgActive: '#c8dcf6',
+  tabActiveBg: '#f8fbff',
+  tabActiveBorder: '#aac6e8',   // 冷蓝灰描边
+  borderSubtle: '#bcd0ea',
+  borderStrong: '#8dabcf',      // 暗侧描边（与 liquidGlass 的白高光成对）
+  textPrimary: '#0f1b2d',       // 冷调近黑（派生，理由见上）
+  textSecondary: '#33445f',
+  textMuted: '#5d6f8e',
+  btnSecondary: '#eaf3fe',
+  btnSecondaryPress: '#d6e6fa',
+  accent: '#005fb8',            // 配白字 6.4:1
+  accentHover: '#0078d4',       // SystemAccentColor
+  accentPressed: '#004e96',
+  success: '#0f7b0f',
+  warning: '#9d5d00',
+  danger: '#c42b1c',
+  deleteRed: '#c42b1c',
+  termBg: '#f6f9ff',
+  termFg: '#0f1b2d',
+  inputBg: '#ffffff',           // 输入框仍留纯白：打字时可读性优先于氛围
+  btnNeutral: '#dbe8fa',
+};
+
+/**
  * 无障碍高对比 —— 目标不是好看，是「弱视 / 强光环境下也能读」。
  *
  * 取值规则与其它主题相反：不做层级柔化，全部拉到最大对比。
@@ -429,6 +489,9 @@ export function paletteOf(key: string): UiPalette {
   }
   if (key === PALETTE_WINXP.key) {
     return PALETTE_WINXP;
+  }
+  if (key === PALETTE_WIN11.key) {
+    return PALETTE_WIN11;
   }
   if (key === PALETTE_HC.key) {
     return PALETTE_HC;
@@ -664,6 +727,8 @@ interface RadiusScale {
  *   Win98 是 3D 控件时代没有圆角；高对比主题不用圆角这种低对比柔化手段。
  * Windows XP → Luna 的柔和小圆角（窗口角 6、按钮 3 量级）。RAD_FULL 也压到 8，
  *   因为 XP 里没有胶囊形态：活动栏底座、圆形状态点都该收敛成小圆角矩形。
+ * Windows 11 → Fluent 的圆角档位：表面 8、控件 4（规范里 ElevatedCard/对话框用 8）。
+ *   比默认档更收敛，但保留胶囊 —— Win11 的圆形按钮/头像就是胶囊形态。
  */
 function radiusScaleOfTheme(key: string): RadiusScale {
   if (key === PALETTE_WIN98.key || key === PALETTE_HC.key) {
@@ -671,6 +736,9 @@ function radiusScaleOfTheme(key: string): RadiusScale {
   }
   if (key === PALETTE_WINXP.key) {
     return { xs: 3, s: 4, m: 6, l: 8, xl: 12, full: 8 };
+  }
+  if (key === PALETTE_WIN11.key) {
+    return { xs: 4, s: 6, m: 8, l: 12, xl: 16, full: 999 };
   }
   return { xs: 6, s: 8, m: 12, l: 16, xl: 24, full: 999 };
 }
