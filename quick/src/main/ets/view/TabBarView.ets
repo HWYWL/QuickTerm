@@ -9,6 +9,8 @@ import { TermTab } from '../model/TermTab';
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, RAD_XS, DUR_BASE, CURVE_STD, SP_S, SP_XS, SP_M } from '../model/Theme';
 import { PressableIcon, PressableImageIcon, hitRegion } from './Pressable';
+// 工具栏上的插件图标由「已固定」驱动，清单只有一份（model/Plugin.ets）
+import { PluginDef, PLUGIN_LIST } from '../model/Plugin';
 
 @Component
 export struct TabBarView {
@@ -19,20 +21,25 @@ export struct TabBarView {
   onSelect: (id: string) => void = (_id: string) => {};
   onClose: (id: string) => void = (_id: string) => {};
   onSettings: () => void = () => {};
-  onSnippets: () => void = () => {};
-  onKeys: () => void = () => {};
-  onDashboard: () => void = () => {};
-  // 容器管理（原先挂在最左侧功能栏，现移到工具栏资产图标右侧）
-  onDocker: () => void = () => {};
+  // 资产大盘 / 容器管理 / 命令片段 / SSH 密钥这四个插件的入口回调已合并成上面的
+  // onOpenPlugin（按插件 id 分派）—— 它们现在都只是「固定在工具栏上的一个插件图标」，
+  // 不再各占一个专用回调，新增可打开的插件才不用再改这里
   // 插件中心（原「批量命令执行」图标的位置）：批量命令执行、命令片段、SSH 密钥等
   // 都已收进插件中心，工具栏只留这一个统一入口
   onPlugins: () => void = () => {};
-  // 插件开关：被停用的插件连工具栏图标一起隐藏 —— 否则插件中心里的开关只是个装饰。
-  // 默认 true，老配置不变
-  @Prop dashboardEnabled: boolean = true;
-  @Prop dockerEnabled: boolean = true;
-  @Prop snippetsEnabled: boolean = true;
-  @Prop keysEnabled: boolean = true;
+  // 已固定到工具栏的插件 id（父组件按 PluginStore.pinnedIds() 算好：已固定 + 已启用 + 可打开）
+  @Prop pinnedPluginIds: string[] = [];
+  // 点工具栏上的插件图标：按 id 分派打开（父组件的 openPlugin）
+  onOpenPlugin: (id: string) => void = (_id: string): void => {};
+
+  // 工具栏上要显示哪些插件图标。顺序按插件清单，稳定不跳。
+  // **注意这里判的是「已固定」而不是「已启用」**：早先工具栏是四个写死的
+  // if (xxxEnabled)，于是「启用即出现」，与固定无关 —— 用户看到的就是
+  // 「一开启就自动固定、点取消也拿不掉」。现在启用只是让插件生效，
+  // 要不要在这一排露头由固定决定（PluginStore.pinnedIds 已经把停用的过滤掉了）
+  private pinnedPlugins(): PluginDef[] {
+    return PLUGIN_LIST.filter((p: PluginDef): boolean => this.pinnedPluginIds.includes(p.id));
+  }
   onContextMenu: (id: string, x: number, y: number) => void =
     (_id: string, _x: number, _y: number) => {};
   onReorder: (id: string, dir: number) => boolean = (_id: string, _dir: number): boolean => false;
@@ -213,55 +220,30 @@ export struct TabBarView {
         },
       })
 
-      // 服务器监控大盘按钮（聚合所有会话的在线状态与监控指标）
-      // 用自绘 SVG（app.media.ic_asset）而非系统符号：symbol.pc 只是一台显示器，
-      // 表达不了「资产」这层业务含义。走 PressableImageIcon 以共用同一套尺寸约定。
-      // 已纳入插件中心（默认开启），显隐由插件开关控制
-      if (this.dashboardEnabled) {
-        PressableImageIcon({
-          icon: $r('app.media.ic_asset'),
-          tip: '资产大盘',
-          onTap: (): void => {
-            this.onDashboard();
-          },
-        })
-      }
-
-      // 容器管理（Docker）：从最左侧功能栏挪来的 —— 它是低频的「按需查看」，
-      // 占着左侧常驻的一级入口不划算，放在资产右侧的手动操作区更合适。
-      // 已纳入插件中心（默认开启），显隐由插件开关控制
-      if (this.dockerEnabled) {
-        PressableImageIcon({
-          icon: $r('app.media.ic_docker'),
-          tip: '容器管理',
-          onTap: (): void => {
-            this.onDocker();
-          },
-        })
-      }
-
-      // 命令片段按钮（点击弹出片段面板：发送常用命令到当前终端）
-      // 由插件中心的开关键控制显隐（停用 → 入口一并收起，避免开关形同装饰）
-      if (this.snippetsEnabled) {
-        PressableIcon({
-          icon: $r('sys.symbol.keyboard'),
-          tip: '命令片段',
-          onTap: (): void => {
-            this.onSnippets();
-          },
-        })
-      }
-
-      // SSH 密钥管理按钮（生成 / 导入 / 查看公钥 / 装到服务器）
-      if (this.keysEnabled) {
-        PressableIcon({
-          icon: $r('sys.symbol.key'),
-          tip: 'SSH 密钥',
-          onTap: (): void => {
-            this.onKeys();
-          },
-        })
-      }
+      // 插件图标区：**由「已固定」驱动**（见 pinnedPlugins 的说明）。
+      // 图标两种资源二选一：自绘 SVG（app.media.*）走 PressableImageIcon，
+      // 系统符号（sys.symbol.*）走 PressableIcon —— 混用是运行期静默不显示。
+      // 于是「资产大盘 / 容器管理 / 命令片段 / SSH 密钥」以及原先在工具栏没有图标的
+      // 「批量命令执行」，都按用户是否固定来显隐；启用本身不再直接决定这一排
+      ForEach(this.pinnedPlugins(), (p: PluginDef): void => {
+        if (p.svg) {
+          PressableImageIcon({
+            icon: p.icon,
+            tip: p.name,
+            onTap: (): void => {
+              this.onOpenPlugin(p.id);
+            },
+          })
+        } else {
+          PressableIcon({
+            icon: p.icon,
+            tip: p.name,
+            onTap: (): void => {
+              this.onOpenPlugin(p.id);
+            },
+          })
+        }
+      }, (p: PluginDef): string => p.id)
 
       // 设置按钮（顶部工具栏齿轮；菜单由 Index 按本按钮窗口坐标自绘定位）
       PressableIcon({

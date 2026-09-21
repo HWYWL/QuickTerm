@@ -732,3 +732,24 @@ export function withAlpha(hex: string, opacityPct: number): string {
   const a = Math.round(p * 2.55).toString(16).padStart(2, '0');
   return '#' + a + hex.substring(1);
 }
+
+/**
+ * 把 top 按 t（0~1）的比例叠在 base 上，两个都是 '#RRGGBB'。
+ *
+ * 用途：一个单元格的可见颜色其实是「底色 + 字形墨迹」两层，条带/色块这类**按面积**取色的
+ * 地方不能只取其中一层 —— 只取底色会把「深底白字」整行画成黑的（正文看起来明明是白的），
+ * 只取字形色又会把「绿底黑字」画成黑的。这里按等宽字体大致的墨迹覆盖率把两层合成一色。
+ * 长度不是 '#RRGGBB' 的返回值直接取 top（防呆：调用方可能拿到空串或带 alpha 的色）。
+ */
+export function blendHex(base: string, top: string, t: number): string {
+  if (base.length < 7 || top.length < 7) {
+    return top;
+  }
+  const ratio = Math.min(1, Math.max(0, t));
+  const mix = (i: number): string => {
+    const a = parseInt(base.substring(i, i + 2), 16);
+    const b = parseInt(top.substring(i, i + 2), 16);
+    return Math.round(a + (b - a) * ratio).toString(16).padStart(2, '0');
+  };
+  return '#' + mix(1) + mix(3) + mix(5);
+}

@@ -38,7 +38,8 @@ import { KeyEncoder } from '../model/KeyEncoder';
 import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED,
   T_BORDER_SUBTLE, T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
-  T_BTN_SECONDARY, T_INPUT_BG, T_BTN_NEUTRAL, BTN_TYPE, DIALOG_W_S, DIALOG_MASK, withAlpha,
+  T_BTN_SECONDARY, T_INPUT_BG, T_BTN_NEUTRAL, BTN_TYPE, DIALOG_W_S, DIALOG_MASK,
+  withAlpha, blendHex,
   DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_SCROLL, SP_S, SP_XS, SP_M, SP_XL, SP_L,
   applyUiPalette } from '../model/Theme';
 import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, migrateWallpaperId,
@@ -82,8 +83,10 @@ import { AiResultDialog } from '../view/AiResultDialog';
 import { AiChatPanel } from '../view/AiChatPanel';
 import { PluginCenterDialog } from '../view/PluginCenterDialog';
 import { AiStore } from '../model/ai/AiStore';
-import { PluginStore, PLUGIN_PREF_KEY, PLUGIN_DASHBOARD, PLUGIN_DOCKER,
-  PLUGIN_BATCH_EXEC, PLUGIN_SNIPPETS, PLUGIN_SSH_KEYS, defaultEnabledIds } from '../model/Plugin';
+import { PluginStore, PLUGIN_PREF_KEY, PLUGIN_DASHBOARD, PLUGIN_DOCKER, PLUGIN_MINIMAP,
+  PLUGIN_BATCH_EXEC, PLUGIN_SNIPPETS, PLUGIN_SSH_KEYS, defaultEnabledIds,
+  defaultPinnedIds } from '../model/Plugin';
+import { minimapGrid, minimapLineAt, minimapLineOf, MinimapGrid } from '../model/LogMinimap';
 import { AiCustomAction, AiHistoryEntry, AiSettings, AiTurn, AI_MAX_CTX_TURNS,
   AI_TOOL_MAX_ROUNDS, aiToolDefs, AI_MONITOR_TOOL_NAME, AI_CONTAINERS_TOOL_NAME,
   AI_REMOTE_DIR_TOOL_NAME, enabledAiActions, findAiAction } from '../model/ai/AiTypes';
@@ -307,6 +310,10 @@ struct Index {
   // 初值取「全默认」而不是空数组：留空会让首帧与存储层的判断不一致（工具栏图标先按
   // 全停用渲染），且一旦读回失败就永久停在「全停用」，用户拨一下开关三个会一起亮
   @State pluginEnabledIds: string[] = defaultEnabledIds();
+  // 已固定到标题栏那一排的插件 id（真值同样在 pluginStore：已固定 + 已启用 + 可打开）。
+  // 初值取「全默认的固定项」而不是空数组，理由与 pluginEnabledIds 相同：留空会让首帧
+  // 少画图标、等读回存储后再补上，看起来就是一次闪动
+  @State pluginPinnedIds: string[] = defaultPinnedIds();
   // 设置弹窗打开时定位到的分类（-1 = 默认「字体」；侧栏 AI 面板的「设置」置为 11 = AI 助手）
   @State uiPrefSel: number = -1;
   // AI 助手（终端选中内容 → 大模型）
@@ -762,6 +769,9 @@ struct Index {
   private setPluginEnabled(id: string, on: boolean): void {
     this.pluginStore.setOn(id, on);
     this.pluginEnabledIds = this.pluginStore.enabledIds();
+    // 固定状态跟着重算：停用一个已固定的插件时，它必须立刻从图标栏上消失
+    // （过滤规则在 PluginStore.pinnedIds 里，这里只把结果镜像到 @State 触发重绘）
+    this.pluginPinnedIds = this.pluginStore.pinnedIds();
     if (this.uiPrefs.isReady()) {
       try {
         this.uiPrefs.put(PLUGIN_PREF_KEY, this.pluginStore.toJson());
@@ -774,6 +784,29 @@ struct Index {
     // 「已停用却还能用」的窗口，开关就显得自相矛盾
     if (!on) {
       this.closePluginSurfaces(id);
+    }
+  }
+
+  /**
+   * 固定 / 取消固定到左侧图标栏（插件中心方块上那颗按钮）。
+   *
+   * 与开关共用同一个持久化键、同一次 flush：固定与开关是同一件事的两面（未启用不能固定），
+   * 拆成两个键会出现「一个写了、另一个没落盘」的半截状态。
+   */
+  private setPluginPin(id: string, on: boolean): void {
+    this.pluginStore.setPinned(id, on);
+    this.pluginPinnedIds = this.pluginStore.pinnedIds();
+    // 诊断日志：插件中心那颗按钮是否真的走到了这里、以及算出的固定列表是什么。
+    // 排查「点了没反应」时先看这行 —— 没有它 = 点击回调没通；有它 = 问题在界面刷新
+    hilog.info(DOMAIN, 'quickcore', 'plugin pin %{public}s=%{public}s list=[%{public}s]',
+      id, on ? '1' : '0', this.pluginPinnedIds.join(','));
+    if (this.uiPrefs.isReady()) {
+      try {
+        this.uiPrefs.put(PLUGIN_PREF_KEY, this.pluginStore.toJson());
+        this.uiPrefs.flush();
+      } catch (e) {
+        hilog.error(DOMAIN, 'quickcore', 'save plugin pins err');
+      }
     }
   }
 
@@ -909,6 +942,8 @@ struct Index {
       // 缺了它 enabledIds() 就只能按默认值重算，表现为「拨一下开关三个插件一起亮」
       this.pluginStore.load(this.uiPrefs.getString(PLUGIN_PREF_KEY, ''));
       this.pluginEnabledIds = this.pluginStore.enabledIds();
+      // 图标栏上的固定项：同一份存储，读回时一并还原（少了这行，重启后固定全丢）
+      this.pluginPinnedIds = this.pluginStore.pinnedIds();
       // 三栏折叠状态持久化（默认都展开显示）
       this.sidebarCollapsed = this.uiPrefs.getBool('sidebarCollapsed', false);
       // 左侧功能栏停留页（默认「会话」）
@@ -6603,6 +6638,9 @@ struct Index {
   @State hlIgnoreCase: boolean = true;
   // 每行高亮区间缓存（parseScreen 时计算，draw 直接消费）
   private hlCache: HlSpan[][] = [];
+  // 迷你地图专用：行文本 → 高亮区间（含历史行，见 hlSpansOfLine）。
+  // 与 hlCache 分开是因为后者按实时屏行号索引，而条带画的是整个回滚缓冲
+  private minimapHlCache: Map<string, HlSpan[]> = new Map<string, HlSpan[]>();
 
   // ── 传输记录（preferences 持久化）──────────
   @State transfers: TransferItem[] = [];
@@ -8220,6 +8258,266 @@ struct Index {
     ctx.fillStyle = '#5A5A6A';
     ctx.fillText('-- 历史回看（新输出到达时保持位置，输入可返回实时） --',
       TERM_PAD_L, this.canvasH - 20);
+    // 迷你地图画在最后：要盖住上面那条滚动条（开启后由它的视口指示器接管）
+    this.drawMinimap(ctx);
+  }
+
+  // ── 日志迷你地图（插件 LOG_MINIMAP，panel 类，默认关闭）────────────────────
+  //
+  // 直接画在终端画布右缘的条带里，不另起 Canvas 组件：
+  //   1. 右缘本来就被滚动条占着（draw 末尾那 6vp），迷你地图是它的升级版 ——
+  //      自带视口指示器，开启后它本身就是滚动条，所以画在最后把它盖住即可；
+  //   2. 重绘天然跟随终端：draw() / drawHistoryView() 是仅有的两个出口，
+  //      新输出、划选、视口变化都会经过，不必额外订阅；
+  //   3. 不改终端布局 —— 把画布切窄会改变 PTY 列数、牵动全部换行，代价高得多。
+  //
+  // 条带宽度。刻意不按「每字符 1px」去反推（那要 ~80px、会盖掉 9 个字符）：
+  // 这款迷你地图要的是**颜色与版式**，不是看清字 —— 32px 下 80 列约 0.33px/字符，
+  // 字必然糊掉，但缩进形成的空白带、关键字与报错的颜色分布照样看得出来，
+  // 而这正是「一眼扫出哪段是错的、哪段是表格」所需要的信息。
+  // 代价：盖住右缘约 3~4 个字符宽（这也是它默认关闭的原因）。
+  //
+  // 这个数同时就是条带的横向比例尺（一格 = (宽度-6)/列数 px）。46 → 38 → 32 是照实机
+  // 观感一路收窄的：手机上 46vp 占屏宽约 13%，像一条粗边。收窄的代价是比例尺变小、
+  // 单格色块更细（1 格的色块已经不到 1 个物理像素，只剩一层淡淡的色痕），所以别再无脑
+  // 往下压；真要更清楚就得反过来加宽（一格一像素 = 列数 + 边距）。
+  private minimapW(): number {
+    return 32;
+  }
+
+  // 绘制与点击跳转共用的槽位几何。两处必须用同一份 —— 各算一套必然错位
+  private miniGrid(stripH: number): MinimapGrid {
+    return minimapGrid(this.frame.scrollMax + this.frame.rows, stripH);
+  }
+
+  // 一个色段在条带上的填充色；返回空串表示这一段不画。
+  //
+  // 取色的总原则：**取这一格在屏幕上实际铺出来的颜色**，而不是字形颜色。条带画的是面积，
+  // 看的也是面积 —— 这是「方块颜色要和日志颜色对得上」的全部依据。
+  private minimapSegFill(seg: ScreenSegment): string {
+    if (seg.cells <= 0) {
+      return '';
+    }
+    // 等宽字体在大字号下的墨迹覆盖率（经验值）：一个带底色的格子里，眼睛看到的是
+    // 「底色 + 约四成的前景色墨迹」，所以取色要按这个比例合，不能只取其中一层
+    const INK = 0.42;
+    const blank = seg.text.trim().length === 0;
+    // 不画的只有一种：**全空格且无底色的段**。终端上空格显示的是背景色（看不见），
+    // 画成色块会让每一行都成一条满宽亮条（行尾空格必然构成一个长段，几乎每行都有），
+    // 是假信号。带底色或反显的空格段在终端上确实看得见，照画。
+    if (blank && !seg.inverse && seg.bg.length === 0) {
+      return '';
+    }
+    // 反显（选中区域 / TUI 菜单 / vim 状态行）：整格拿前景色铺满，字形是原底色
+    if (seg.inverse) {
+      const fill = seg.fg.length > 0 ? seg.fg : termFgColor();
+      return blank || seg.bg.length === 0 ? fill : blendHex(fill, seg.bg, INK);
+    }
+    // 有底色的普通段：屏幕上同时有底色（铺满）与字形（叠在上面），按墨迹比例合成。
+    // 只取底色会把「深底白字」整行画成一块黑 —— 正文看着明明是白字、方块却黑了，
+    // 这是「颜色对不上」里最常见的一种（MOTD / TUI / 彩色标记大量使用显式底色）
+    if (seg.bg.length > 0) {
+      return blank ? seg.bg : blendHex(seg.bg, seg.fg.length > 0 ? seg.fg : termFgColor(), INK);
+    }
+    // 无底色：只有字形，取字形色（未上色时回退终端默认前景色）
+    return seg.fg.length > 0 ? seg.fg : termFgColor();
+  }
+
+  // 迷你地图用：任意一行（含历史行）的高亮区间。
+  // hlCache 只覆盖实时屏（frame.lines），而条带要画历史行。历史行只在尾部追加、内容稳定，
+  // 所以这里按**行文本**缓存 —— 命中率极高，正则每行只跑一次，刷屏/拖动时不再重跑。
+  // 缓存只在规则变化时整体作废（见 recomputeHl）。
+  private hlSpansOfLine(text: string): HlSpan[] {
+    if (this.highlightRules.length === 0 || text.length === 0) {
+      return [];
+    }
+    const hit: HlSpan[] | undefined = this.minimapHlCache.get(text);
+    if (hit !== undefined) {
+      return hit;
+    }
+    const spans: HlSpan[] = computeHighlights(text, this.highlightRules);
+    if (this.minimapHlCache.size > 800) {
+      this.minimapHlCache.clear();   // 上限兜底：再长的回滚也不会让缓存无限涨
+    }
+    this.minimapHlCache.set(text, spans);
+    return spans;
+  }
+
+  // 把一个色段按高亮区间切成若干色块铺进条带 —— 与 draw() 完全同一套规则
+  // （段范围与区间求交：交集用规则色，间隔用段自身的颜色）。
+  // 必须切：**高亮规则与 ANSI 段是两个互相独立的切分**。一段默认色的
+  // "ERROR: open failed" 里只有 "ERROR" 被规则染红，条带上就该是「一小块红 + 一段普通色」。
+  // 整段只取一个颜色，正是「方块颜色和日志颜色对不上」。
+  private drawMinimapSeg(ctx: CanvasRenderingContext2D, seg: ScreenSegment, spans: HlSpan[],
+    x0: number, y: number, kx: number, barH: number, innerW: number): boolean {
+    if (seg.cells <= 0) {
+      return false;
+    }
+    const base = this.minimapSegFill(seg);   // 段自身颜色（'' = 该段不画）
+    // 与 draw() 同一套偏移约定：段范围按 col 起、按 text.length 止
+    const segStart = seg.col;
+    const segEnd = segStart + seg.text.length;
+    if (spans.length === 0 || segEnd <= segStart) {
+      return this.minimapBlock(ctx, segStart, seg.cells, base, x0, y, kx, barH, innerW);
+    }
+    // 返回值 = 本段是否真落了方块，供调用方判断「整行都空」→ 补一个空行标记
+    let drew = false;
+    let cursor = segStart;
+    for (const h of spans) {
+      if (h.s >= segEnd) {
+        break;   // spans 已按起点排序，后面都在本段之后
+      }
+      if (h.e <= cursor) {
+        continue;
+      }
+      if (h.s > cursor) {
+        if (this.minimapBlock(ctx, cursor, h.s - cursor, base, x0, y, kx, barH, innerW)) {
+          drew = true;
+        }
+      }
+      const hs = Math.max(h.s, cursor);
+      const he = Math.min(h.e, segEnd);
+      if (he > hs) {
+        if (this.minimapBlock(ctx, hs, he - hs, h.color, x0, y, kx, barH, innerW)) {
+          drew = true;
+        }
+        cursor = he;
+      }
+    }
+    if (cursor < segEnd) {
+      if (this.minimapBlock(ctx, cursor, segEnd - cursor, base, x0, y, kx, barH, innerW)) {
+        drew = true;
+      }
+    }
+    return drew;
+  }
+
+  // 铺一个色块：from = 起始网格列，cells = 占几格。color 为空串表示不画。
+  // 返回是否真的落笔（供空行判断用）
+  private minimapBlock(ctx: CanvasRenderingContext2D, from: number, cells: number, color: string,
+    x0: number, y: number, kx: number, barH: number, innerW: number): boolean {
+    if (color.length === 0 || cells <= 0) {
+      return false;
+    }
+    const bx = from * kx;
+    if (bx > innerW) {
+      return false;   // 已经铺出条带，后面的看不见了（被 clip 裁掉）
+    }
+    ctx.fillStyle = color;
+    ctx.fillRect(x0 + 3 + bx, y, cells * kx, barH);
+    return true;
+  }
+
+  private drawMinimap(ctx: CanvasRenderingContext2D): void {
+    if (!this.pluginOn(PLUGIN_MINIMAP)) {
+      return;
+    }
+    const w = this.minimapW();
+    const x0 = this.canvasW - w;
+    const stripH = this.canvasH - TERM_PAD_T * 2;
+    if (x0 <= 0 || stripH <= 8 || this.frame.rows <= 0 || this.frame.cols <= 0) {
+      return;
+    }
+    const grid: MinimapGrid = this.miniGrid(stripH);
+    // activeTab.vt 可能为 null（会话尚未就绪）：与 drawHistoryView 用同一种写法
+    const vt = this.activeTab.vt;
+    const hist = vt !== null ? vt.getScrollback() : [];
+    // 底：**半透明**面板色。注意 withAlpha 的第二参是百分比 0~100（见 Theme.ets），
+    // 这里先前写的是 165 / 236 这种「0-255 尺度」的值，全被 clamp 成 100 ——
+    // 也就是说条带底其实是一块**实心色板**：既盖死右缘的正文，看着又像一根灰柱子。
+    // 这才是「丑」的主因，跟透明度调多少无关，是把单位写错了。
+    ctx.fillStyle = withAlpha(T_BG_PANEL, 78);
+    ctx.fillRect(x0, TERM_PAD_T, w, stripH);
+    // 左缘一条极淡的界线：把条带与正文分开，但不是实心硬边
+    ctx.fillStyle = withAlpha(T_BORDER_STRONG, 55);
+    ctx.fillRect(x0, TERM_PAD_T, 1, stripH);
+
+    // ── 缩略层：只画色块，**不画字** ──
+    // 这是本函数最要紧的一条性能约定。条带 38px 宽要装 80 列，每字符约 0.4px：
+    // 字形在这个尺度上一是根本认不出，二是 fillText 要在缩放矩阵下做字号光栅化 +
+    // 字形缓存查找，是整个迷你地图里最贵的调用（每帧最多几百个槽位 × 每行若干段）。
+    // 换成 fillRect 后没有任何字体成本，而真正有用的信息 —— 色段的位置与颜色
+    // （缩进版式、哪一段是红的）—— 完整保留。迷你地图看的是结构，不是字。
+    const innerW = w - 6;
+    // 色块高度：槽位高度的五成，再受三个约束夹住 —— 至少 1px（再细看不出）、
+    // 至少留 0.5px 缝（不留缝相邻行糊成一条色带）、**至多 3px**。
+    // 封顶那条是关键：缓冲很短时（刚登录，屏上只有 20 行）槽位高 = 条带高/20 ≈ 25px，
+    // 按比例就是一根 12px 厚的胖条，看着像断掉的条形码 —— 封顶后才是「一行一小块」
+    const barH = Math.max(1, Math.min(grid.linePx * 0.5, grid.linePx - 0.5, 3));
+    if (innerW > 4 && this.frame.cols > 0 && grid.total > 0) {
+      const kx = innerW / this.frame.cols;   // 网格列 → 条带横坐标
+      ctx.save();
+      // 裁到条带内：小数值累加可能越界 1px，不裁会溢到正文上
+      ctx.beginPath();
+      ctx.rect(x0 + 3, TERM_PAD_T, innerW, stripH);
+      ctx.clip();
+      // 一行的画法：**每个颜色块一个方块，宽度严格正比于它占的格数**
+      // （4 格绿 + 1 格红 + 3 格黑 + 2 格黄 → 四个宽度 4:1:3:2 的方块）。
+      // 「颜色块」= ANSI 段与高亮区间叠加后的切分（见 drawMinimapSeg）。
+      // 刻意不做「给窄块一个宽度下限」那类补偿：一格只有零点几像素，把窄块抬到 1px
+      // 就必须从长块身上扣回来（否则整行溢出、右端被裁），比值会被压平 —— 长块被削、
+      // 短块被撑，一行看过去每块都差不多宽，「4:1:3:2」就失真了，整条条带也会显得又宽又重。
+      // 零点几像素的块在 DPR≥2 的屏上仍有 1 个物理像素：细，但看得见，比例也对。
+      for (let s = 0; s < grid.slots; s++) {
+        const gi = minimapLineOf(grid, s);
+        const segs = minimapLineAt(hist, this.frame.segs, this.frame.scrollMax, gi);
+        // 色块上下各留一点缝，相邻行才分得开（不留缝就是一片糊在一起的色带）
+        const y = TERM_PAD_T + s * grid.linePx + (grid.linePx - barH) / 2;
+        // 这一行的高亮区间。终端上看到的颜色是「ANSI 色 + 高亮规则色」两层的结果，
+        // 只按 ANSI 段取色必然对不上 —— IP、日志级别、时间、文件大小这些恰恰都是规则色
+        const spans = this.hlSpansOfLine(segsToLine(segs));
+        let drew = false;
+        for (const seg of segs) {
+          if (this.drawMinimapSeg(ctx, seg, spans, x0, y, kx, barH, innerW)) {
+            drew = true;
+          }
+        }
+        // 空行也要落一个小方块：条带是「一叠逐行的方块」，中间缺行会让整列的疏密节奏
+        // 断掉，看起来像丢了日志。用极淡的一小段 —— 只表示「这一行存在」，不假装有内容
+        if (!drew) {
+          ctx.fillStyle = withAlpha(termFgColor(), 35);
+          ctx.fillRect(x0 + 3, y, 2, barH);
+        }
+      }
+      ctx.restore();
+    }
+
+    // ── 视口指示器（滑块）──
+    // 固定高度的一小块，**不随视口行数伸缩**：它在这里的角色是「位置指示 + 拖拽把手」，
+    // 按比例伸缩的话，行数一多就几乎占满整条，反而看不出位置在哪。
+    // 位置按「视口在整个回滚缓冲里的相对比例」算（0 = 最旧，1 = 实时），与条带内容、
+    // 拖拽跳转是同一套绝对映射 —— 于是拖动时手指停在哪儿、滑块就落在哪儿，两端自然贴边。
+    // 淡灰、无描边：它是滚动条不是按钮 —— 原先的强调色（蓝）在终端配色里太抢眼，
+    // 还会和正文的前景色撞色。
+    const smRef = this.frame.scrollMax;
+    const frac = smRef > 0 ? (smRef - this.frame.viewOffset) / smRef : 1;
+    const sliderH = 26;
+    const sliderY = Math.round((stripH - sliderH) * Math.max(0, Math.min(1, frac)));
+    // 取主题的中性文字色，不再写死 '#59808080'：写死的灰在浅色主题上会糊进底色，
+    // 而这一块正是「当前视口在哪」的唯一指示
+    ctx.fillStyle = withAlpha(T_TEXT_MUTED, 65);
+    ctx.fillRect(x0 + 1, TERM_PAD_T + sliderY, w - 2, sliderH);
+  }
+
+  // 迷你地图点/拖 → 视口跳转。
+  // 映射照 jumpToSearchHit 那一套（把目标行放到视口中间），而不是照搬 dragScrollbarTo：
+  // 后者把点中的行贴到视口底边，细粒度点选时会偏掉半屏，手感不对。
+  // 迷你地图点/拖 → 视口跳转。
+  //
+  // **绝对映射**：条带高度只由 y 决定，与当前视口无关。这是拖动丝滑的关键 ——
+  // 早先按「窗口内的位置」算，映射里带着当前 viewOffset，于是每来一个 Move 事件都在
+  // 上一次的结果上再位移一次（化简后：新 offset = 旧 offset + lineCount × (0.5 - p)，
+  // 单次可达几十上百行），手感就是「一格一格跳」，手指停在端点画面还会自己跑到头。
+  // 现在手指停在哪儿视口就落在哪儿，且滑块（同样是整缓冲比例）精确落在手指下。
+  private dragMinimapTo(y: number): void {
+    const stripH = this.canvasH - TERM_PAD_T * 2;
+    if (this.frame.scrollMax <= 0 || stripH <= 0) {
+      return;
+    }
+    const grid: MinimapGrid = this.miniGrid(stripH);
+    const p = Math.max(0, Math.min(1, (y - TERM_PAD_T) / stripH));  // 0=顶(最旧) 1=底(实时)
+    const gi = p * grid.total;
+    this.setViewOffset(this.frame.scrollMax - gi + Math.floor(this.frame.rows / 2));
   }
 
   // 合并式重绘：同一事件批次内多次请求只画一次（find / 等高频输出防卡死）；
@@ -8383,6 +8681,9 @@ struct Index {
       ctx.fillRect(trackX, thumbY, 6, thumbH);
     }
     ctx.restore();
+    // 迷你地图画在最后：要盖住上面那条滚动条（开启后由它的视口指示器接管）；
+    // 放在 restore 之后，且计时包含它 —— 它也是这一帧的成本
+    this.drawMinimap(ctx);
     const drawMs = Date.now() - drawT0;
     if (drawMs > 16) {
       hilog.info(DOMAIN, 'quickcore', 'draw slow %{public}dms rows=%{public}d cols=%{public}d segs=%{public}d',
@@ -9503,6 +9804,14 @@ struct Index {
 
   // 统一的终端发送入口：cd 补全弹窗打开时拦截导航键操作弹窗，其余跟踪缓冲后写入 PTY
   private sendTermBytes(bytes: Uint8Array): void {
+    // 回看中一有输入就回到实时区。放在最前面（含被 cd 补全弹窗拦截的按键）：
+    // 任何按键都意味着「用户要操作当前提示符」，此时还停在历史视图里，
+    // 新输出（包括刚敲的这条命令的回显与结果）会落在视口下方，既看不到也接着敲不了。
+    // 终端底部角标那句「输入可返回实时」原先只是文案 —— 全项目搜不到任何
+    // setViewOffset(0)，等于从没实现过，这里补上。
+    if (this.frame.viewOffset > 0) {
+      this.setViewOffset(0);
+    }
     if (this.cdPopupOpen && this.activeTab.connected) {
       // 单字节导航键：Enter 确认 / Esc 关闭（Esc 仍发往 shell）。
       // Tab 不在此拦截：必须透传给 shell 走 bash readline 原生补全。
@@ -10066,6 +10375,9 @@ struct Index {
   // 对当前帧逐行计算高亮区间（规则启用数 > 0 时才跑正则）
   private recomputeHl(): void {
     this.hlCache = [];
+    // 迷你地图那份按文本缓存的区间也要一起作废：规则（含开关、改名改色）变了，
+    // 旧区间不再成立，不清会拿旧颜色画条带
+    this.minimapHlCache.clear();
     if (this.highlightRules.length === 0) {
       return;
     }
@@ -10093,6 +10405,12 @@ struct Index {
   // 滚动条拖动/点击跳转：触点 y → 视口 offset（几何与 draw 的滚动条一致：
   // track 顶部 p=0 = 看最旧历史，track 底部 p=1 = 回到实时屏）
   private dragScrollbarTo(y: number): void {
+    // 迷你地图开启时右缘那条带归它：条带更宽、映射方式也不同（居中而非贴底），
+    // 这里直接转发 —— 触摸链路「按下 → 拖动 → 抬起」三处因此一行都不用改
+    if (this.pluginOn(PLUGIN_MINIMAP)) {
+      this.dragMinimapTo(y);
+      return;
+    }
     if (this.frame.scrollMax <= 0 || this.canvasH <= 0) {
       return;
     }
@@ -10201,8 +10519,12 @@ struct Index {
       Math.floor((y - TERM_PAD_T) / this.cellH)));
     if (e.type === TouchType.Down) {
       this.getUIContext().getFocusController().requestFocus('terminal_area');
-      // 滚动条拖动/点击跳转：命中右缘 track 区域（26px 容差）直接进入拖动
-      if (this.frame.scrollMax > 0 && x >= this.canvasW - 26) {
+      // 右缘条带（滚动条 / 迷你地图）：命中即进入拖动跳转。
+      // 迷你地图开启时整条归它（46 宽 > 老的 26 容差），但走的仍是同一条
+      // scrollbarDragging 通路 —— dragScrollbarTo 内部会转发到迷你地图的几何，
+      // 于是 Move / Up 两个分支一行都不用改
+      const edgeTol = this.pluginOn(PLUGIN_MINIMAP) ? this.minimapW() : 26;
+      if (this.frame.scrollMax > 0 && x >= this.canvasW - edgeTol) {
         this.scrollbarDragging = true;
         this.dragScrollbarTo(y);
         return;
@@ -12887,32 +13209,19 @@ struct Index {
             onShowMonitor: (): void => {
               this.monitorCollapsed = false;
             },
-            onSnippets: (): void => {
-              this.showSnippets = true;
-            },
-            onKeys: (): void => {
-              this.showKeys = true;
-            },
-            onDashboard: (): void => {
-              // 打开前重算快照并扫一次录像目录，保证看到的是当前数据；
-              // 顺带把挂起的计数落一次盘（写盘是 5 秒合并的，见 AssetStats）
-              AssetStats.flushNow();
-              this.assetRefresh();
-              this.showDashboard = true;
-              },
-              // 容器管理：从最左侧功能栏挪到工具栏、资产图标右侧
-              onDocker: (): void => {
-              this.openDocker();
-              },
             // 插件中心入口（原「批量命令执行」图标位置）：打开后由用户挑插件
             onPlugins: (): void => {
               this.showPluginCenter = true;
             },
-            // 插件开关 → 工具栏图标显隐（停用的插件不在工具栏留图标）
-            dashboardEnabled: this.pluginOn(PLUGIN_DASHBOARD),
-            dockerEnabled: this.pluginOn(PLUGIN_DOCKER),
-            snippetsEnabled: this.pluginOn(PLUGIN_SNIPPETS),
-            keysEnabled: this.pluginOn(PLUGIN_SSH_KEYS),
+            // 插件图标 → 工具栏这一排：**由「已固定」驱动，不是「已启用」**。
+            // 早先是 dashboardEnabled 这类开关直接决定显隐，于是「启用即出现」，
+            // 点取消固定也拿不掉（命令片段就是这样），而原先在工具栏没有图标的
+            // 批量命令执行固定了却也不出现。现在统一成一份固定列表 + 一个按 id 分派的回调
+            // （openPlugin 内部已包含原 onDashboard 的 flushNow/assetRefresh 与 openDocker 等动作）
+            pinnedPluginIds: this.pluginPinnedIds,
+            onOpenPlugin: (id: string): void => {
+              this.openPlugin(id);
+            },
           })
           // 录制状态条：任一会话在录制时常驻显示（当前会话给出时长与停止入口）
           if (this.recordingTabIds().length > 0) {
@@ -13312,12 +13621,16 @@ struct Index {
       if (this.showPluginCenter) {
         PluginCenterDialog({
           enabledIds: this.pluginEnabledIds,
+          pinnedIds: this.pluginPinnedIds,
           dialogOpacity: $dialogOpacity,
           onToggle: (id: string, on: boolean): void => {
             this.setPluginEnabled(id, on);
           },
           onOpen: (id: string): void => {
             this.openPlugin(id);
+          },
+          onPin: (id: string, on: boolean): void => {
+            this.setPluginPin(id, on);
           },
           onClose: (): void => {
             this.showPluginCenter = false;

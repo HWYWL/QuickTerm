@@ -50,6 +50,8 @@ export struct ActivityBar {
   @Prop active: string = ACT_SESSION;
   // 左侧栏是否已折叠（决定底部按钮的图标与语义）
   @Prop collapsed: boolean = false;
+  // 注：固定的插件**不**出现在这条竖条上，而是出现在标题栏那一排（见 TabBarView）。
+  // 「图标栏」指的就是那排图标 —— 两处都放会让同一个入口在界面上出现两次
   onSelect: (key: string) => void = (_k: string): void => {};
   onToggleSidebar: () => void = (): void => {};
   // 悬停项 key（''=无）；同一条目同时驱动背景高亮与名称气泡
