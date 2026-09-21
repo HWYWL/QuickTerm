@@ -12,6 +12,7 @@ import { T_BG_PANEL, T_BORDER_SUBTLE, T_BORDER_STRONG,
   FONT_XS, FONT_S, RAD_XS, BTN_TYPE, SP_XS, SP_S, SP_L, SP_M } from '../model/Theme';
 import { KeyManagerDialog, SshTarget } from './KeyManagerDialog';
 import { DialogShell } from './DialogShell';
+import { INPUT_EDGE } from './InputEdge';
 
 @Component
 export struct SessionDialogView {
@@ -435,6 +436,7 @@ export struct SessionDialogView {
         .margin({ top: SP_XS })
         .borderRadius(RAD_XS)
         .backgroundColor('#33FFFFFF')
+        .attributeModifier(INPUT_EDGE)
         .fontColor(T_TEXT_PRIMARY)
         .placeholderColor(T_TEXT_MUTED)
         .type(isPassword ? InputType.Password : InputType.Normal)
@@ -763,6 +765,7 @@ export struct SessionDialogView {
                 .margin({ top: SP_XS })
                 .borderRadius(RAD_XS)
                 .backgroundColor('#33FFFFFF')
+                .attributeModifier(INPUT_EDGE)
                 .fontColor(T_TEXT_PRIMARY)
                 .placeholderColor(T_TEXT_MUTED)
                 .onChange((v: string): void => {
@@ -922,6 +925,7 @@ export struct SessionDialogView {
                 .height(32)
                 .borderRadius(RAD_XS)
                 .backgroundColor('#33FFFFFF')
+                .attributeModifier(INPUT_EDGE)
                 .fontColor(T_TEXT_PRIMARY)
                 .placeholderColor(T_TEXT_MUTED)
                 .type(InputType.Number)
@@ -980,6 +984,7 @@ export struct SessionDialogView {
                 .height(32)
                 .borderRadius(RAD_XS)
                 .backgroundColor('#33FFFFFF')
+                .attributeModifier(INPUT_EDGE)
                 .fontColor(T_TEXT_PRIMARY)
                 .placeholderColor(T_TEXT_MUTED)
                 .onChange((v: string): void => {
@@ -1033,6 +1038,7 @@ export struct SessionDialogView {
               .fontColor(T_TEXT_PRIMARY)
               .placeholderColor(T_TEXT_MUTED)
               .backgroundColor('#33FFFFFF')
+              .attributeModifier(INPUT_EDGE)
               .borderRadius(RAD_XS)
               .onChange((v: string): void => {
                 this.postLoginCommand = v;
@@ -1046,6 +1052,7 @@ export struct SessionDialogView {
                 .height(32)
                 .borderRadius(RAD_XS)
                 .backgroundColor('#33FFFFFF')
+                .attributeModifier(INPUT_EDGE)
                 .fontColor(T_TEXT_PRIMARY)
                 .placeholderColor(T_TEXT_MUTED)
                 .type(InputType.Number)
@@ -1126,6 +1133,7 @@ export struct SessionDialogView {
                 .height(32)
                 .borderRadius(RAD_XS)
                 .backgroundColor('#33FFFFFF')
+                .attributeModifier(INPUT_EDGE)
                 .fontColor(T_TEXT_PRIMARY)
                 .placeholderColor(T_TEXT_MUTED)
                 .onChange((v: string): void => {
@@ -1137,6 +1145,7 @@ export struct SessionDialogView {
                   .height(32)
                   .borderRadius(RAD_XS)
                   .backgroundColor('#33FFFFFF')
+                  .attributeModifier(INPUT_EDGE)
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
                   .onChange((v: string): void => {
@@ -1147,6 +1156,7 @@ export struct SessionDialogView {
                   .height(32)
                   .borderRadius(RAD_XS)
                   .backgroundColor('#33FFFFFF')
+                  .attributeModifier(INPUT_EDGE)
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
                   .type(InputType.Number)
@@ -1161,6 +1171,7 @@ export struct SessionDialogView {
                   .height(32)
                   .borderRadius(RAD_XS)
                   .backgroundColor('#33FFFFFF')
+                  .attributeModifier(INPUT_EDGE)
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
                   .onChange((v: string): void => {
@@ -1171,6 +1182,7 @@ export struct SessionDialogView {
                   .height(32)
                   .borderRadius(RAD_XS)
                   .backgroundColor('#33FFFFFF')
+                  .attributeModifier(INPUT_EDGE)
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
                   .type(InputType.Number)
@@ -1497,6 +1509,7 @@ export struct SessionDialogView {
               .margin({ top: SP_XS })
               .borderRadius(RAD_XS)
               .backgroundColor('#33FFFFFF')
+              .attributeModifier(INPUT_EDGE)
               .fontColor(T_TEXT_PRIMARY)
               .placeholderColor(T_TEXT_MUTED)
               .onChange((v: string): void => {
@@ -1562,6 +1575,7 @@ export struct SessionDialogView {
               .margin({ top: SP_XS })
               .borderRadius(RAD_XS)
               .backgroundColor('#33FFFFFF')
+              .attributeModifier(INPUT_EDGE)
               .fontColor(T_TEXT_PRIMARY)
               .placeholderColor(T_TEXT_MUTED)
               .onChange((v: string): void => {
@@ -1718,6 +1732,7 @@ export struct SessionDialogView {
                             .margin({ top: SP_XS })
                             .borderRadius(RAD_XS)
                             .backgroundColor('#33FFFFFF')
+                            .attributeModifier(INPUT_EDGE)
                             .fontColor(T_TEXT_PRIMARY)
                             .placeholderColor(T_TEXT_MUTED)
                             .onChange((v: string): void => {
@@ -1776,6 +1791,7 @@ export struct SessionDialogView {
                     .margin({ top: SP_XS })
                     .borderRadius(RAD_XS)
                     .backgroundColor('#33FFFFFF')
+                    .attributeModifier(INPUT_EDGE)
                     .fontColor(T_TEXT_PRIMARY)
                     .placeholderColor(T_TEXT_MUTED)
                     .onChange((v: string): void => {
@@ -1796,6 +1812,7 @@ export struct SessionDialogView {
                     .margin({ top: SP_XS })
                     .borderRadius(RAD_XS)
                     .backgroundColor('#33FFFFFF')
+                    .attributeModifier(INPUT_EDGE)
                     .fontColor(T_TEXT_PRIMARY)
                     .placeholderColor(T_TEXT_MUTED)
                     .type(InputType.Number)
@@ -1905,6 +1922,7 @@ export struct SessionDialogView {
                     .height(34)
                     .borderRadius(RAD_XS)
                     .backgroundColor('#33FFFFFF')
+                    .attributeModifier(INPUT_EDGE)
                     .fontColor(T_TEXT_PRIMARY)
                     .placeholderColor(T_TEXT_MUTED)
                     .onChange((v: string): void => {
@@ -1967,6 +1985,7 @@ export struct SessionDialogView {
                   .margin({ top: SP_XS })
                   .borderRadius(RAD_XS)
                   .backgroundColor('#33FFFFFF')
+                  .attributeModifier(INPUT_EDGE)
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
                   .onChange((v: string): void => {
@@ -1989,6 +2008,7 @@ export struct SessionDialogView {
                     .margin({ top: SP_XS })
                     .borderRadius(RAD_XS)
                     .backgroundColor('#33FFFFFF')
+                    .attributeModifier(INPUT_EDGE)
                     .fontColor(T_TEXT_PRIMARY)
                     .placeholderColor(T_TEXT_MUTED)
                     .type(InputType.Number)
@@ -2010,6 +2030,7 @@ export struct SessionDialogView {
                     .margin({ top: SP_XS })
                     .borderRadius(RAD_XS)
                     .backgroundColor('#33FFFFFF')
+                    .attributeModifier(INPUT_EDGE)
                     .fontColor(T_TEXT_PRIMARY)
                     .placeholderColor(T_TEXT_MUTED)
                     .type(InputType.Number)
@@ -2031,6 +2052,7 @@ export struct SessionDialogView {
                     .margin({ top: SP_XS })
                     .borderRadius(RAD_XS)
                     .backgroundColor('#33FFFFFF')
+                    .attributeModifier(INPUT_EDGE)
                     .fontColor(T_TEXT_PRIMARY)
                     .placeholderColor(T_TEXT_MUTED)
                     .type(InputType.Number)
@@ -2186,6 +2208,7 @@ export struct SessionDialogView {
                   .margin({ top: SP_XS })
                   .borderRadius(RAD_XS)
                   .backgroundColor('#33FFFFFF')
+                  .attributeModifier(INPUT_EDGE)
                   .fontColor(T_TEXT_PRIMARY)
                   .placeholderColor(T_TEXT_MUTED)
                   .onChange((v: string): void => {

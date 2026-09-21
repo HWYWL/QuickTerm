@@ -13,6 +13,7 @@ import { statistics } from '@kit.NetworkKit';
 import testNapi from 'libquick.so';
 
 import { RdpDiagnosticsHud, RdpRenderStats, EMPTY_RDP_RENDER_STATS } from '../view/RdpDiagnosticsHud';
+import { INPUT_EDGE } from '../view/InputEdge';
 
 import { Session, envLabel, envTint } from '../model/Session';
 import { SessionStore } from '../model/SessionStore';
@@ -10735,6 +10736,7 @@ struct Index {
               .fontSize(14)
               .fontColor(COL_FG)
               .backgroundColor(withAlpha(T_INPUT_BG, this.dialogOpacity))
+              .attributeModifier(INPUT_EDGE)
               .placeholderColor(COL_FG_DIM)
               .defaultFocus(true)
               .onChange((v: string): void => {
@@ -11965,6 +11967,7 @@ struct Index {
                 .height(30)
                 .fontSize(12)
                 .backgroundColor(COL_BG)
+                .attributeModifier(INPUT_EDGE)
                 .fontColor(COL_FG)
                 .placeholderColor(COL_FG_DIM)
                 .onChange((v: string): void => {
@@ -12006,6 +12009,7 @@ struct Index {
                 .fontSize(12)
                 .type(InputType.Number)
                 .backgroundColor(COL_BG)
+                .attributeModifier(INPUT_EDGE)
                 .fontColor(COL_FG)
                 .placeholderColor(COL_FG_DIM)
                 .onChange((v: string): void => {
@@ -12023,6 +12027,7 @@ struct Index {
                 .height(30)
                 .fontSize(12)
                 .backgroundColor(COL_BG)
+                .attributeModifier(INPUT_EDGE)
                 .fontColor(COL_FG)
                 .placeholderColor(COL_FG_DIM)
                 .onChange((v: string): void => {
@@ -12069,6 +12074,10 @@ struct Index {
               TextArea({ text: this.sftpTextContent, controller: this.sftpEditorCtrl })
                 .width('100%')
                 .height(this.sftpEditorH())
+                // 这里刻意不加 INPUT_EDGE：它与只读态的 SftpHlBody 在同一个 Stack 里二选一
+                // （见上方「查看 → 语法高亮；编辑 → TextArea」），只给编辑态加框会让切换时
+                // 平白冒出一个框；而挂到外层 Scroll 上则会把只读态的高亮视图也框进去，且在
+                // 浮雕主题下被刷成白底 —— 那批高亮色是按深底选的，白底上会看不清。
                 .backgroundColor(Color.Transparent)
                 .fontColor(COL_FG)
                 .caretColor(COL_ACCENT)

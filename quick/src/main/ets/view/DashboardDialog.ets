@@ -11,7 +11,7 @@
 // 自适应：不依赖 GridRow 断点（项目无该用法），改为记录内容区实测宽度，按设计基准
 // 1180vp 换算缩放系数，字号 / 图形 / 列数三者统一跟随。PC 拖动窗口、平板横竖屏切换
 // 都会触发 onAreaChange，同一套布局即可覆盖两种设备。
-import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, T_BORDER_SUBTLE,
+import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, T_BORDER_SUBTLE, T_BORDER_STRONG,
   T_SUCCESS, T_WARNING, T_DANGER, T_ACCENT, T_BG_ELEVATED,
   FONT_XS, RAD_XS, RAD_S, RAD_M, RAD_FULL, DIALOG_RADIUS,
   SP_XS, SP_S, SP_M, SP_L } from '../model/Theme';
@@ -951,6 +951,16 @@ export struct DashboardDialog {
                   .height(this.heatRowH())
                   .backgroundColor(this.heatColor(v))
                   .borderRadius(RAD_XS)
+                  // 描边：无命令的空格子（TRACK_BG = 10% 白）与浅色主题下的格子，
+                  // 原本与卡片底几乎同色，整片网格看不出格子的边界，这里把每格框出来。
+                  // 未来日不描：heatColor 对未来（v < 0）返回全透明表示「不画」，
+                  // 描了会在本周右侧留一排空框，与「不画」的意图相悖。
+                  // 也不必把它加进 heatCellKey：v < 0 与 v 正常取值在 heatColor 上
+                  // 已经可区分（透明 vs 轨道色），键值不会误复用。
+                  // border 画在格子尺寸之内（ArkUI 是 border-box），不会挤宽这一行。
+                  .border(v >= 0
+                    ? { width: 1, color: T_BORDER_STRONG }
+                    : { width: 0, color: '#00000000' })
               }, (v: number, c: number): string => this.heatCellKey(r, c, v))
             }
           }, (r: number): string => this.heatGroupKey('hr', r))
@@ -979,6 +989,9 @@ export struct DashboardDialog {
               .height(this.heatRowH())
               .backgroundColor(this.heatLevelColor(lv))
               .borderRadius(RAD_XS)
+              // 与网格里的格子同一条描边：否则图例第 0 档（轨道色）在浅色主题下
+              // 依然是隐形的，而网格那边却框着，两边对不上
+              .border({ width: 1, color: T_BORDER_STRONG })
           }, (lv: number): string => this.heatGroupKey('hleg', lv))
           Text('多')
             .fontSize(this.px(9))

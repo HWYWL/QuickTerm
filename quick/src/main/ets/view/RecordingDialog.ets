@@ -7,6 +7,7 @@ import { T_BG_PANEL_ALT, T_BG_ELEVATED, T_BORDER_SUBTLE,
   FONT_XS, RAD_XS, SP_L, SP_M, SP_S } from '../model/Theme';
 import { RecFileEntry } from '../model/RecConfig';
 import { DialogShell } from './DialogShell';
+import { INPUT_EDGE } from './InputEdge';
 
 // 预览读入上限：录制文件可能很大，只取前 256 KB 展示
 const PREVIEW_BYTES: number = 256 * 1024;
@@ -338,6 +339,7 @@ export struct RecordingDialog {
                   .height(32)
                   .fontSize(FONT_XS)
                   .backgroundColor(T_BG_PANEL_ALT)
+                  .attributeModifier(INPUT_EDGE)
                   .borderRadius(RAD_XS)
                   .onChange((v: string): void => {
                     this.renameText = v;

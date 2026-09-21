@@ -17,6 +17,7 @@ import {
 import {
   CloudSyncEngine, SyncOutcome, SyncPayload, MERGE_LOCAL, MERGE_REMOTE, MERGE_UNION,
 } from '../model/cloud/CloudSyncEngine';
+import { INPUT_EDGE } from './InputEdge';
 
 // 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
 import { T_TEXT_PRIMARY as COL_FG, T_TEXT_MUTED as COL_FG_DIM,
@@ -408,6 +409,7 @@ export struct CloudSyncPanel {
         .fontSize(FONT_XS)
         .borderRadius(RAD_XS)
         .backgroundColor(T_BG_ELEVATED)
+        .attributeModifier(INPUT_EDGE)
         .fontColor(COL_FG)
         .placeholderColor(COL_FG_DIM)
         .onChange(onChange)
@@ -497,6 +499,7 @@ export struct CloudSyncPanel {
           .fontSize(FONT_XS)
           .borderRadius(RAD_XS)
           .backgroundColor(T_BG_ELEVATED)
+          .attributeModifier(INPUT_EDGE)
           .fontColor(COL_FG)
           .placeholderColor(COL_FG_DIM)
           .onChange((v: string): void => {

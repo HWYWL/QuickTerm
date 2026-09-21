@@ -8,6 +8,7 @@ import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_SUBTLE, T_ACCENT,
   T_DANGER, FONT_XS, RAD_XS, SP_XS, SP_S, SP_M } from '../model/Theme';
 import { DockerContainerRow } from '../model/TermTab';
 import { DialogShell } from './DialogShell';
+import { INPUT_EDGE } from './InputEdge';
 
 function shortId(id: string): string {
   return id.length > 12 ? id.substring(0, 12) : id;
@@ -81,6 +82,7 @@ export struct DockerLogsDialog {
         .height(28)
         .layoutWeight(1)
         .backgroundColor('#1AFFFFFF')
+        .attributeModifier(INPUT_EDGE)
         .borderRadius(RAD_XS)
         .padding({ left: SP_S, right: SP_S })
         .onChange((v: string): void => {

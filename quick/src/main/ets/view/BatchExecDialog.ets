@@ -4,6 +4,7 @@ import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCE
   T_BORDER_SUBTLE, T_BG_ELEVATED, T_SUCCESS, T_DANGER,
   FONT_XS, FONT_S, RAD_XS, BTN_TYPE, SP_M, SP_XS, SP_S } from '../model/Theme';
 import { DialogShell } from './DialogShell';
+import { INPUT_EDGE } from './InputEdge';
 
 // 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
 import { T_TEXT_PRIMARY as COL_FG, T_TEXT_MUTED as COL_FG_DIM,
@@ -202,6 +203,7 @@ export struct BatchExecDialog {
             .margin({ left: SP_M, right: SP_M, top: SP_S })
             .borderRadius(RAD_XS)
             .backgroundColor('#33FFFFFF')
+            .attributeModifier(INPUT_EDGE)
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
             .onChange((v: string): void => {

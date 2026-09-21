@@ -3,6 +3,7 @@
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_ACCENT, T_INPUT_BG, T_BTN_NEUTRAL,
   FONT_S, RAD_XS, BTN_TYPE, SP_S, SP_M, SP_L, DIALOG_W_S } from '../model/Theme';
 import { DialogShell } from './DialogShell';
+import { INPUT_EDGE } from './InputEdge';
 
 @Component
 export struct TextInputDialog {
@@ -52,6 +53,7 @@ export struct TextInputDialog {
         .height(38)
         .borderRadius(RAD_XS)
         .backgroundColor(T_INPUT_BG)
+        .attributeModifier(INPUT_EDGE)
         .fontColor(T_TEXT_PRIMARY)
         .placeholderColor(T_TEXT_SECONDARY)
         .defaultFocus(true)

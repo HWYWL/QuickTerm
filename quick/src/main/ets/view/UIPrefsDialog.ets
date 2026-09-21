@@ -16,6 +16,7 @@ import { DialogShell } from './DialogShell';
 import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, WALLPAPER_PRESETS,
   WALLPAPER_MASK_GRADIENT, WALLPAPER_MASK_IMAGE } from '../model/Wallpaper';
 import { AppTheme, APP_THEMES, appThemeOf } from '../model/AppTheme';
+import { INPUT_EDGE } from './InputEdge';
 
 // 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
 import { T_TERM_BG as COL_BG, T_BG_PANEL_ALT as COL_SIDEBAR,
@@ -596,6 +597,7 @@ export struct UIPrefsDialog {
               .fontSize(FONT_XS)
               .borderRadius(RAD_XS)
               .backgroundColor(T_BG_ELEVATED)
+              .attributeModifier(INPUT_EDGE)
               .fontColor(COL_FG)
               .placeholderColor(COL_FG_DIM)
               .onChange((v: string): void => {
@@ -1922,6 +1924,7 @@ export struct UIPrefsDialog {
                           .height(32)
                           .fontSize(FONT_XS)
                           .backgroundColor(T_BG_PANEL_ALT)
+                          .attributeModifier(INPUT_EDGE)
                           .borderRadius(RAD_XS)
                           .onChange((v: string): void => {
                             const n = parseInt(v, 10);
@@ -1958,6 +1961,7 @@ export struct UIPrefsDialog {
                       .height(34)
                       .fontSize(FONT_XS)
                       .backgroundColor(T_BG_PANEL_ALT)
+                      .attributeModifier(INPUT_EDGE)
                       .borderRadius(RAD_XS)
                       .onChange((v: string): void => {
                         this.recPathTemplate = v;

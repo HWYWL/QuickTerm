@@ -11,6 +11,7 @@ import { DialogShell } from './DialogShell';
 // 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
 import { T_TEXT_PRIMARY as COL_FG, T_TEXT_MUTED as COL_FG_DIM,
   T_ACCENT as COL_ACCENT, T_DANGER as COL_RED, T_BG_ELEVATED as COL_PANEL } from '../model/Theme';
+import { INPUT_EDGE } from './InputEdge';
 // 流式过程中正文最多渲染这么多尾部字符（见 answerForDisplay）。
 // ArkUI 的文本测量/断行成本与字符数成正比，且每次增量刷新都会全量重排一次；
 // 回答涨到几万字后，单次重排就足以吃掉整帧预算，主线程被占满，整个弹窗
@@ -364,6 +365,7 @@ export struct AiResultDialog {
             .fontSize(FONT_XS)
             .borderRadius(RAD_XS)
             .backgroundColor(T_TERM_BG)
+            .attributeModifier(INPUT_EDGE)
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
             .enterKeyType(EnterKeyType.Send)

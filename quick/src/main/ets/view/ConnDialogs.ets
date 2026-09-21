@@ -6,6 +6,7 @@ import { T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
 import { T_TEXT_PRIMARY as COL_FG, T_BG_ELEVATED as COL_PANEL } from '../model/Theme';
 import { QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpPrompt } from '../model/Types';
 import { DialogShell } from './DialogShell';
+import { INPUT_EDGE } from './InputEdge';
 
 @Component
 export struct QuickHostKeyDialog {
@@ -135,6 +136,7 @@ export struct QuickAuthDialog {
           .type(InputType.Password)
           .borderRadius(RAD_XS)
           .backgroundColor('#33FFFFFF')
+          .attributeModifier(INPUT_EDGE)
           .fontColor(COL_FG)
           .placeholderColor(T_TEXT_MUTED)
           .onChange((v: string): void => {
@@ -225,6 +227,7 @@ export struct QuickOtpDialog {
           .type(InputType.Password)
           .borderRadius(RAD_XS)
           .backgroundColor('#33FFFFFF')
+          .attributeModifier(INPUT_EDGE)
           .fontColor(COL_FG)
           .placeholderColor(T_TEXT_MUTED)
           .onChange((v: string): void => {
@@ -318,6 +321,7 @@ export struct MfaDialog {
           .type(this.mfaEcho ? InputType.Normal : InputType.Password)
           .borderRadius(RAD_XS)
           .backgroundColor('#33FFFFFF')
+          .attributeModifier(INPUT_EDGE)
           .fontColor(COL_FG)
           .placeholderColor(T_TEXT_MUTED)
           .onChange((v: string): void => {

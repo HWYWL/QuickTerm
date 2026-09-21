@@ -18,6 +18,7 @@ import { AiTurn } from '../model/ai/AiTypes';
 import { T_TEXT_PRIMARY as COL_FG, T_TEXT_SECONDARY as COL_FG_SECONDARY,
   T_TEXT_MUTED as COL_FG_DIM, T_ACCENT as COL_ACCENT, T_DANGER as COL_RED,
   T_BG_PANEL as COL_PANEL } from '../model/Theme';
+import { INPUT_EDGE } from './InputEdge';
 
 // 流式过程中最多渲染的尾部字符数（见文件头第 1 条）
 const STREAM_TAIL_CHARS: number = 3000;
@@ -418,6 +419,7 @@ export struct AiChatPanel {
             .fontSize(FONT_XS)
             .borderRadius(RAD_XS)
             .backgroundColor(T_BG_ELEVATED)
+            .attributeModifier(INPUT_EDGE)
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
             .enterKeyType(EnterKeyType.Send)

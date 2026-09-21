@@ -4,6 +4,7 @@ import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCE
   T_BORDER_STRONG, T_BG_ELEVATED, FONT_XS, RAD_XS,
   SP_L, SP_M, SP_XS, SP_S, BTN_TYPE } from '../model/Theme';
 import { DialogShell } from './DialogShell';
+import { INPUT_EDGE } from './InputEdge';
 
 // 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
 import { T_TEXT_PRIMARY as COL_FG, T_TEXT_MUTED as COL_FG_DIM,
@@ -68,6 +69,7 @@ export struct HlRuleDialog {
             .height(34)
             .borderRadius(RAD_XS)
             .backgroundColor('#33FFFFFF')
+            .attributeModifier(INPUT_EDGE)
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
             .margin({ top: SP_XS })
@@ -87,6 +89,7 @@ export struct HlRuleDialog {
             .height(34)
             .borderRadius(RAD_XS)
             .backgroundColor('#33FFFFFF')
+            .attributeModifier(INPUT_EDGE)
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
             .margin({ top: SP_XS })
@@ -117,6 +120,7 @@ export struct HlRuleDialog {
               .height(30)
               .borderRadius(RAD_XS)
               .backgroundColor('#33FFFFFF')
+              .attributeModifier(INPUT_EDGE)
               .fontColor(COL_FG)
               .onChange((v: string): void => {
                 const v2 = v.startsWith('#') ? v : '#' + v;

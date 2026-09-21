@@ -19,6 +19,7 @@ import { T_TEXT_PRIMARY as COL_FG, T_TEXT_MUTED as COL_FG_DIM,
   T_TEXT_SECONDARY as COL_FG_SECONDARY, T_ACCENT as COL_ACCENT,
   T_SUCCESS as COL_GREEN, T_DANGER as COL_RED,
   T_BORDER_SUBTLE as COL_BORDER, T_BORDER_STRONG as COL_BORDER_STRONG } from '../model/Theme';
+import { INPUT_EDGE } from './InputEdge';
 
 const CTX_MIN: number = 20;
 const CTX_MAX: number = 2000;
@@ -342,6 +343,7 @@ export struct AiPanel {
         .fontSize(FONT_XS)
         .borderRadius(RAD_XS)
         .backgroundColor(T_BG_ELEVATED)
+        .attributeModifier(INPUT_EDGE)
         .fontColor(COL_FG)
         .placeholderColor(COL_FG_DIM)
         .onChange(onChange)
@@ -543,6 +545,7 @@ export struct AiPanel {
             .fontSize(FONT_XS)
             .borderRadius(RAD_XS)
             .backgroundColor(T_BG_ELEVATED)
+            .attributeModifier(INPUT_EDGE)
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
             .layoutWeight(1)
@@ -608,6 +611,7 @@ export struct AiPanel {
           .fontSize(FONT_XS)
           .borderRadius(RAD_XS)
           .backgroundColor(T_BG_ELEVATED)
+          .attributeModifier(INPUT_EDGE)
           .fontColor(COL_FG)
           .placeholderColor(COL_FG_DIM)
           .layoutWeight(1)
@@ -649,6 +653,7 @@ export struct AiPanel {
               .fontSize(FONT_XS)
               .borderRadius(RAD_XS)
               .backgroundColor(T_BG_ELEVATED)
+              .attributeModifier(INPUT_EDGE)
               .fontColor(COL_FG)
               .placeholderColor(COL_FG_DIM)
               .layoutWeight(1)
@@ -683,6 +688,7 @@ export struct AiPanel {
             .height(56)
             .fontSize(FONT_XS)
             .backgroundColor(T_BG_ELEVATED)
+            .attributeModifier(INPUT_EDGE)
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
             .visibility(this.actionEditId === a.id ? Visibility.Visible : Visibility.None)
@@ -704,6 +710,7 @@ export struct AiPanel {
           .fontSize(FONT_XS)
           .borderRadius(RAD_XS)
           .backgroundColor(T_BG_ELEVATED)
+          .attributeModifier(INPUT_EDGE)
           .fontColor(COL_FG)
           .placeholderColor(COL_FG_DIM)
           .layoutWeight(1)
@@ -757,6 +764,7 @@ export struct AiPanel {
             .fontSize(FONT_XS)
             .borderRadius(RAD_XS)
             .backgroundColor(T_BG_ELEVATED)
+            .attributeModifier(INPUT_EDGE)
             .fontColor(COL_FG)
             .onChange((v: string): void => {
               const n = parseInt(v, 10);
@@ -776,6 +784,7 @@ export struct AiPanel {
             .fontSize(FONT_XS)
             .borderRadius(RAD_XS)
             .backgroundColor(T_BG_ELEVATED)
+            .attributeModifier(INPUT_EDGE)
             .fontColor(COL_FG)
             .onChange((v: string): void => {
               const n = parseInt(v, 10);
@@ -796,6 +805,7 @@ export struct AiPanel {
           .height(64)
           .fontSize(FONT_XS)
           .backgroundColor(T_BG_ELEVATED)
+          .attributeModifier(INPUT_EDGE)
           .fontColor(COL_FG)
           .placeholderColor(COL_FG_DIM)
           .onChange((v: string): void => {
