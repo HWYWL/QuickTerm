@@ -19,6 +19,7 @@ import {
   T_BG_PANEL, T_BG_ELEVATED, T_BORDER_SUBTLE, T_BORDER_STRONG, T_TEXT_PRIMARY,
   T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_DANGER, T_SUCCESS, T_WARNING,
   T_BTN_SECONDARY, FONT_XS, FONT_S, FONT_M, RAD_XS, RAD_S, BTN_TYPE, SP_XS, SP_M, SP_L, SP_S, SP_XL } from '../model/Theme';
+import { T_INPUT_BG } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 import { INPUT_EDGE } from './InputEdge';
 
@@ -327,7 +328,7 @@ export struct KeyManagerDialog {
         .height(34)
         .margin({ top: SP_XS })
         .borderRadius(RAD_XS)
-        .backgroundColor('#33FFFFFF')
+        .backgroundColor(T_INPUT_BG)
         .attributeModifier(INPUT_EDGE)
         .fontColor(T_TEXT_PRIMARY)
         .placeholderColor(T_TEXT_MUTED)

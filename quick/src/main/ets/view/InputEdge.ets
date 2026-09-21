@@ -9,12 +9,15 @@
 // 不改变元素结构、不碰各站点已有的底色与尺寸 —— 换成组件包装器的代价见 Pressable.ets 的说明
 // （自定义组件无法从外部链式调用 .margin()，且 60 处全要改 props）。
 //
-// 颜色取 token T_BORDER_STRONG 而不是写死值：六套调色板里它都已定义为「强描边」档，
-// 能同时与输入框底和面板拉开色差。写死一个 hex 在浅色主题上必然失效，那正是本次要修的问题本身。
-import { T_BORDER_STRONG, T_BORDER_SUBTLE, T_INPUT_BG } from '../model/Theme';
+// 颜色取主题 token 而不是写死 hex：写死一个值在浅色主题上必然失效，那正是本次要修的问题本身。
+// 这里用 **T_TEXT_MUTED（中性文字色）而不是 T_BORDER_STRONG**：后者在浅色主题下很清晰
+// （对面板 2.3~12.9:1），但在两套暗色主题里与面板只有 1.6~2.0:1 —— 因为暗色主题的
+// 「输入框底（20% 白叠在暗面板上）比描边色本身还亮」，两者贴得太近。文字色是「在任意面板上
+// 都必须可读」的档位，八套调色板下天然有对比度，正是描边需要的那条下限。
+import { T_BORDER_SUBTLE, T_INPUT_BG, T_TEXT_MUTED } from '../model/Theme';
 
 /**
- * 输入框描边，默认 1px T_BORDER_STRONG。
+ * 输入框描边，默认 1px T_TEXT_MUTED（八套调色板下都与面板有对比度，理由见文件头）。
  *
  * 浮雕主题（Windows 98）单独一支：那套 UI 里输入框是**凹陷**边 —— 上/左暗、下/右亮，
  * 与 DialogShell / ActivityBar 的凸起边正好相反（色值沿用 DialogShell 那套浮雕用色，
@@ -36,7 +39,7 @@ export class InputEdgeEffect implements AttributeModifier<CommonAttribute> {
       instance.backgroundColor(T_INPUT_BG);
       return;
     }
-    instance.border({ width: 1, color: T_BORDER_STRONG });
+    instance.border({ width: 1, color: T_TEXT_MUTED });
   }
 }
 

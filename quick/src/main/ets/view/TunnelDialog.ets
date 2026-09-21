@@ -2,6 +2,7 @@
 // 表单字段经 @Link 双向绑定回父组件，启动/关闭走回调。
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_ACCENT, T_BTN_SECONDARY,
   T_BORDER_STRONG, T_BG_ELEVATED, FONT_XS, RAD_XS, BTN_TYPE, SP_L, SP_M, SP_S, SP_XS } from '../model/Theme';
+import { T_INPUT_BG } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 import { INPUT_EDGE } from './InputEdge';
 
@@ -82,7 +83,7 @@ export struct TunnelDialog {
           TextInput({ text: this.tunnelListen, placeholder: this.tunnelKind === 'D' ? '例如 1080' : '例如 8080 或 0.0.0.0:8080' })
             .height(34)
             .borderRadius(RAD_XS)
-            .backgroundColor('#33FFFFFF')
+            .backgroundColor(T_INPUT_BG)
             .attributeModifier(INPUT_EDGE)
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
@@ -103,7 +104,7 @@ export struct TunnelDialog {
             TextInput({ text: this.tunnelTarget, placeholder: '例如 localhost:80' })
               .height(34)
               .borderRadius(RAD_XS)
-              .backgroundColor('#33FFFFFF')
+              .backgroundColor(T_INPUT_BG)
               .attributeModifier(INPUT_EDGE)
               .fontColor(COL_FG)
               .placeholderColor(COL_FG_DIM)
@@ -124,7 +125,7 @@ export struct TunnelDialog {
           TextInput({ text: this.tunnelName, placeholder: '例如 web-dev' })
             .height(34)
             .borderRadius(RAD_XS)
-            .backgroundColor('#33FFFFFF')
+            .backgroundColor(T_INPUT_BG)
             .attributeModifier(INPUT_EDGE)
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)

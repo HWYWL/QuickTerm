@@ -2,6 +2,7 @@
 // 表单字段经 @Link 写回父组件；列表为只读 @Prop；增删改/发送/导入导出走回调。
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
   T_BORDER_SUBTLE, T_BG_ELEVATED, FONT_XS, RAD_XS, BTN_TYPE, SP_M, SP_XL, SP_S } from '../model/Theme';
+import { T_INPUT_BG } from '../model/Theme';
 import { Snippet } from '../model/Types';
 import { DialogShell } from './DialogShell';
 import { INPUT_EDGE } from './InputEdge';
@@ -64,7 +65,7 @@ export struct SnippetsDialog {
         placeholder: (this.editId.length > 0 ? '编辑中：' : '') + '名称（可选，留空取命令前缀）' })
         .height(34)
         .borderRadius(RAD_XS)
-        .backgroundColor('#33FFFFFF')
+        .backgroundColor(T_INPUT_BG)
         .attributeModifier(INPUT_EDGE)
         .fontColor(COL_FG)
         .placeholderColor(COL_FG_DIM)
@@ -75,7 +76,7 @@ export struct SnippetsDialog {
         .id('snippet_cmd_input')
         .height(34)
         .borderRadius(RAD_XS)
-        .backgroundColor('#33FFFFFF')
+        .backgroundColor(T_INPUT_BG)
         .attributeModifier(INPUT_EDGE)
         .fontColor(COL_FG)
         .placeholderColor(COL_FG_DIM)

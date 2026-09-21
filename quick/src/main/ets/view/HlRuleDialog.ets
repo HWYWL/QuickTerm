@@ -3,6 +3,7 @@
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
   T_BORDER_STRONG, T_BG_ELEVATED, FONT_XS, RAD_XS,
   SP_L, SP_M, SP_XS, SP_S, BTN_TYPE } from '../model/Theme';
+import { T_INPUT_BG } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 import { INPUT_EDGE } from './InputEdge';
 
@@ -68,7 +69,7 @@ export struct HlRuleDialog {
           TextInput({ text: this.name, placeholder: '例如：业务错误码' })
             .height(34)
             .borderRadius(RAD_XS)
-            .backgroundColor('#33FFFFFF')
+            .backgroundColor(T_INPUT_BG)
             .attributeModifier(INPUT_EDGE)
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
@@ -88,7 +89,7 @@ export struct HlRuleDialog {
           TextInput({ text: this.pattern, placeholder: '例如：\\bERROR\\b' })
             .height(34)
             .borderRadius(RAD_XS)
-            .backgroundColor('#33FFFFFF')
+            .backgroundColor(T_INPUT_BG)
             .attributeModifier(INPUT_EDGE)
             .fontColor(COL_FG)
             .placeholderColor(COL_FG_DIM)
@@ -119,7 +120,7 @@ export struct HlRuleDialog {
               .width(90)
               .height(30)
               .borderRadius(RAD_XS)
-              .backgroundColor('#33FFFFFF')
+              .backgroundColor(T_INPUT_BG)
               .attributeModifier(INPUT_EDGE)
               .fontColor(COL_FG)
               .onChange((v: string): void => {

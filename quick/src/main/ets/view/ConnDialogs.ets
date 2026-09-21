@@ -4,6 +4,7 @@ import { T_TEXT_SECONDARY, T_TEXT_MUTED, T_BTN_SECONDARY, T_ACCENT,
   T_BG_ELEVATED, FONT_XS, FONT_S, RAD_XS, BTN_TYPE, T_DANGER, SP_S, SP_XL, SP_L } from '../model/Theme';
 // 颜色别名一律以别名导入 token（export let + 实时绑定），随外观主题切换
 import { T_TEXT_PRIMARY as COL_FG, T_BG_ELEVATED as COL_PANEL } from '../model/Theme';
+import { T_INPUT_BG } from '../model/Theme';
 import { QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpPrompt } from '../model/Types';
 import { DialogShell } from './DialogShell';
 import { INPUT_EDGE } from './InputEdge';
@@ -135,7 +136,7 @@ export struct QuickAuthDialog {
           .height(38)
           .type(InputType.Password)
           .borderRadius(RAD_XS)
-          .backgroundColor('#33FFFFFF')
+          .backgroundColor(T_INPUT_BG)
           .attributeModifier(INPUT_EDGE)
           .fontColor(COL_FG)
           .placeholderColor(T_TEXT_MUTED)
@@ -226,7 +227,7 @@ export struct QuickOtpDialog {
           .height(38)
           .type(InputType.Password)
           .borderRadius(RAD_XS)
-          .backgroundColor('#33FFFFFF')
+          .backgroundColor(T_INPUT_BG)
           .attributeModifier(INPUT_EDGE)
           .fontColor(COL_FG)
           .placeholderColor(T_TEXT_MUTED)
@@ -320,7 +321,7 @@ export struct MfaDialog {
           .height(38)
           .type(this.mfaEcho ? InputType.Normal : InputType.Password)
           .borderRadius(RAD_XS)
-          .backgroundColor('#33FFFFFF')
+          .backgroundColor(T_INPUT_BG)
           .attributeModifier(INPUT_EDGE)
           .fontColor(COL_FG)
           .placeholderColor(T_TEXT_MUTED)

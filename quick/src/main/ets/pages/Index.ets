@@ -35,6 +35,7 @@ import { VtTerminal } from '../model/VtTerminal';
 import { SyntaxHighlighter, HlToken } from '../model/SyntaxHighlighter';
 import { FormatUtil } from '../model/FormatUtil';
 import { KeyEncoder } from '../model/KeyEncoder';
+import { KeyBarKey, KEYBAR_DEFAULT, parseKeyBarKeys } from '../model/KeyBar';
 import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED,
   T_BORDER_SUBTLE, T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
@@ -46,6 +47,7 @@ import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, migrateWallpaperId,
   WALLPAPER_MASK_IMAGE } from '../model/Wallpaper';
 import { APP_THEME_DEFAULT, appThemeOf } from '../model/AppTheme';
 import { DialogShell } from '../view/DialogShell';
+import { KeyBarDialog } from '../view/KeyBarDialog';
 import { WelcomeView } from '../view/WelcomeView';
 import { ActivityBar, ACT_SESSION, ACT_FILES, ACT_MONITOR, ACT_DOCKER,
   ACT_AI } from '../view/ActivityBar';
@@ -84,7 +86,7 @@ import { AiChatPanel } from '../view/AiChatPanel';
 import { PluginCenterDialog } from '../view/PluginCenterDialog';
 import { AiStore } from '../model/ai/AiStore';
 import { PluginStore, PLUGIN_PREF_KEY, PLUGIN_DASHBOARD, PLUGIN_DOCKER, PLUGIN_MINIMAP,
-  PLUGIN_BATCH_EXEC, PLUGIN_SNIPPETS, PLUGIN_SSH_KEYS, defaultEnabledIds,
+  PLUGIN_KEYBAR, PLUGIN_BATCH_EXEC, PLUGIN_SNIPPETS, PLUGIN_SSH_KEYS, defaultEnabledIds,
   defaultPinnedIds } from '../model/Plugin';
 import { minimapGrid, minimapLineAt, minimapLineOf, MinimapGrid } from '../model/LogMinimap';
 import { AiCustomAction, AiHistoryEntry, AiSettings, AiTurn, AI_MAX_CTX_TURNS,
@@ -526,6 +528,15 @@ struct Index {
   @State cursorColorHex: string = '#D4D4D4';
   @State pasteConfirmMulti: boolean = true;    // 确认多行粘贴（发送前弹确认）
   @State pasteExtraShortcuts: boolean = true;  // 额外粘贴快捷键（Ctrl+Alt+V/Shift+Insert/中键）
+  // 触屏虚拟按键栏：**开关在插件中心**（PLUGIN_KEYBAR，可打开的插件，默认关闭），
+  // 「显示哪些键」由该插件条目的「打开」进 KeyBarDialog 逐个勾选，结果存在这里
+  @State keyBarKeys: string = KEYBAR_DEFAULT;
+  @State showKeyBar: boolean = false;
+  // 粘滞修饰键：点按键栏上的 Ctrl/Alt 后，让**下一个键**带上修饰。
+  // 不能只靠 ctrlDown：那是物理键盘的「按住」状态，软键盘没有 up 事件来复位它，
+  // 一旦置上就会一直挂着。粘滞标记负责「用完即撤」
+  private ctrlSticky: boolean = false;
+  private altSticky: boolean = false;
   @State pasteConfirmText: string = '';        // 非空 = 多行粘贴确认弹窗待确认内容
   @State rendererFps: number = 0;              // 终端重绘帧率限制（0=自动，30/60 限帧省电）
   @State wallpaper: string = 'img:ms_cyan';    // none | 渐变预设 id（见 model/Wallpaper.ets）| color:#hex | img:* | custom
@@ -810,6 +821,61 @@ struct Index {
     }
   }
 
+  // ── 触屏虚拟按键栏 ─────────────────────────────────────────────────────
+  // 发一个键位：修饰键只置粘滞标记，其余按 bytes 直接写进 PTY。
+  // 粘滞状态对**下一个按键栏按键**与**软键盘敲的键**同时生效 —— 后者走
+  // onKey → encodeKey，那里读的是 this.ctrlDown/altDown，所以置标记时要一并置上
+  private keyBarSend(k: KeyBarKey): void {
+    if (!this.isTerminalActive() || !this.activeTab.connected) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
+      return;
+    }
+    if (k.modifier === true) {
+      if (k.id === 'ctrl') {
+        this.ctrlSticky = !this.ctrlSticky;
+        this.ctrlDown = this.ctrlSticky;
+      } else {
+        this.altSticky = !this.altSticky;
+        this.altDown = this.altSticky;
+      }
+      return;
+    }
+    if (k.bytes.length === 0) {
+      return;
+    }
+    this.sendTermBytes(this.strBytes(k.bytes));
+    this.clearStickyModifiers();
+  }
+
+  /** 粘滞修饰键用完即撤（物理键盘那侧的 3 秒超时复位仍是兜底） */
+  private clearStickyModifiers(): void {
+    if (this.ctrlSticky) {
+      this.ctrlSticky = false;
+      this.ctrlDown = false;
+    }
+    if (this.altSticky) {
+      this.altSticky = false;
+      this.altDown = false;
+    }
+  }
+
+  // 键位选择落盘（关弹窗时调一次）。与插件开关分开存：键位是「这个插件自己的配置」，
+  // 而开关是插件体系的状态，两者的生命周期不一样
+  private saveKeyBarKeys(): void {
+    if (!this.uiPrefs.isReady()) {
+      return;
+    }
+    try {
+      this.uiPrefs.put('keyBarKeys', this.keyBarKeys);
+      this.uiPrefs.flush();
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'save keybar keys err');
+    }
+  }
+
+  // 开关与落盘都归插件体系（PLUGIN_KEYBAR）：插件中心里一个开关就够，
+  // 不再有独立的偏好读写（早先那套 keyBarOn/keyBarKeys 已随设置项一起撤掉）
+
   // 收起某插件已经打开的窗口。只关它自己那一项，不碰其它窗口 ——
   // 批量命令执行在跑任务时故意不关（与 onBackPress 同一条约定：
   // 面板只是结果视图，收起容易被误解为「已中止」）
@@ -823,6 +889,9 @@ struct Index {
       this.activeTab.dockerInspectId = '';
     } else if (id === PLUGIN_SSH_KEYS) {
       this.showKeys = false;
+    } else if (id === PLUGIN_KEYBAR) {
+      // 停用按键栏时把它自己的键位弹窗一并收起（与其它插件同一条约定）
+      this.showKeyBar = false;
     }
   }
 
@@ -854,6 +923,10 @@ struct Index {
     } else if (id === PLUGIN_SSH_KEYS) {
       this.showPluginCenter = false;
       this.showKeys = true;
+    } else if (id === PLUGIN_KEYBAR) {
+      // 按键栏的「打开」= 键位选择弹窗（开关本身在插件中心那一拨，不在这里）
+      this.showPluginCenter = false;
+      this.showKeyBar = true;
     }
   }
 
@@ -868,6 +941,8 @@ struct Index {
       this.cursorColorHex = this.uiPrefs.getString('cursorColorHex', '#D4D4D4');
       this.pasteConfirmMulti = this.uiPrefs.getBool('pasteConfirmMulti', true);
       this.pasteExtraShortcuts = this.uiPrefs.getBool('pasteExtraShortcuts', true);
+      // 触屏按键栏：开关走插件存储（PLUGIN_KEYBAR），键位选择另存一份 csv
+      this.keyBarKeys = this.uiPrefs.getString('keyBarKeys', KEYBAR_DEFAULT);
       this.rendererFps = this.uiPrefs.getNumber('rendererFps', 0);
       const savedWallpaper = this.uiPrefs.getString('wallpaper', 'img:ms_cyan');
       // 旧纯色预设 id（light/dark/fantasy/ms）迁移为新的渐变预设
@@ -6925,6 +7000,10 @@ struct Index {
   @State sftpDragIsDir: boolean = false;
   @State sftpDragPath: string = '';
   @State sftpDragActive: boolean = false;
+  // 指针是否落在终端上（落点高亮）与指针的窗口坐标（跟手残影）
+  @State sftpDropHot: boolean = false;
+  @State sftpDragX: number = 0;
+  @State sftpDragY: number = 0;
 
   /** phase：0=按下 / 1=移动 / 2=放下。path 只有树面板会带（完整路径），文件列表传空串 */
   private onSftpDrag(phase: number, name: string, isDir: boolean, path: string,
@@ -6939,11 +7018,18 @@ struct Index {
     if (!this.sftpDragActive) {
       return;
     }
+    // 指针位置与落点状态都要存下来：残影要跟手，落点高亮要实时
+    this.sftpDragX = x;
+    this.sftpDragY = y;
     const hot = this.overTerminal(x, y);
+    if (hot !== this.sftpDropHot) {
+      this.sftpDropHot = hot;
+    }
     if (phase !== 2) {
       return;
     }
     this.sftpDragActive = false;
+    this.sftpDropHot = false;
     if (hot) {
       this.dropSftpOnTerminal();
     } else if (!isDir && path.length === 0) {
@@ -10728,6 +10814,9 @@ struct Index {
     const bytes = this.encodeKey(e);
     if (bytes.length > 0) {
       this.sendTermBytes(bytes);
+      // 粘滞修饰键（按键栏上的 Ctrl/Alt）只作用一个键：软键盘这一下敲完就撤掉，
+      // 否则它会一直挂着 —— 软键盘没有 up 事件来复位 ctrlDown
+      this.clearStickyModifiers();
     }
   }
 
@@ -11355,6 +11444,16 @@ struct Index {
             // 鼠标滚轮 / 触摸板轴事件 → 本地回看（对齐目录树 List 滚动手感）
             this.onTermAxisEvent(event);
           })
+        // 拖拽落点提示：SFTP 条目拖到终端上方时给一圈强调色描边。
+        // 触屏时手指会挡住落点，这圈边是唯一可靠的位置反馈；hitTestBehavior(None)
+        // 保证它不吃任何触摸事件（否则会挡掉终端本身的划选与点击）
+        if (this.sftpDropHot) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .border({ width: 2, color: COL_ACCENT })
+            .hitTestBehavior(HitTestMode.None)
+        }
         // 顶部内联搜索栏（Ctrl+F 弹出）：搜索已打印日志，回车跳下一个
         if (this.showSearchBar) {
           Row({ space: SP_S }) {
@@ -11432,6 +11531,42 @@ struct Index {
       }
       .width('100%')
       .layoutWeight(1)
+
+      // ── 触屏虚拟按键栏 ──
+      // 放在画布**下方**：贴着软键盘弹出后所在的位置，拇指够得着；横向可滑，
+      // 键位多于一屏时不必挤压。只在终端会话可用时出现（按键没有接收方时不显示）。
+      // 键位表与默认值在 model/KeyBar.ets，设置页读同一张表
+      if (this.pluginOn(PLUGIN_KEYBAR) && this.isTerminalActive() && this.activeTab.connected) {
+        Scroll() {
+          Row({ space: SP_XS }) {
+            ForEach(parseKeyBarKeys(this.keyBarKeys), (k: KeyBarKey): void => {
+              Text(k.label)
+                .fontSize(FONT_XS)
+                .fontColor(k.modifier === true
+                  ? ((k.id === 'ctrl' ? this.ctrlSticky : this.altSticky) ? COL_ACCENT : COL_FG)
+                  : COL_FG)
+                .textAlign(TextAlign.Center)
+                .height(30)
+                .padding({ left: SP_M, right: SP_M })
+                .borderRadius(RAD_XS)
+                .backgroundColor(k.modifier === true
+                  && (k.id === 'ctrl' ? this.ctrlSticky : this.altSticky)
+                  ? withAlpha(COL_ACCENT, 30)
+                  : withAlpha(COL_PANEL, 90))
+                .border({ width: 1, color: withAlpha(COL_BORDER, 60) })
+                .onClick((): void => {
+                  this.keyBarSend(k);
+                })
+            }, (k: KeyBarKey): string => k.id + (k.modifier === true
+              ? ((k.id === 'ctrl' ? this.ctrlSticky : this.altSticky) ? '|1' : '|0') : ''))
+          }
+          .padding({ left: SP_S, right: SP_S, top: SP_XS, bottom: SP_XS })
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%')
+        .height(38)
+      }
     }
     .width('100%')
     // 文件模块折叠时终端画布向下扩展占满：内容保持顶部对齐，新日志继续向下滚动
@@ -13717,6 +13852,18 @@ struct Index {
           },
         })
       }
+      // 触屏按键栏的键位选择弹窗（插件中心 →「触屏按键栏」→「打开」）。
+      // 勾选即时生效（按键栏与它共用同一份 keyBarKeys），关掉时落盘一次
+      if (this.showKeyBar) {
+        KeyBarDialog({
+          keysCsv: $keyBarKeys,
+          dialogOpacity: $dialogOpacity,
+          onClose: (): void => {
+            this.showKeyBar = false;
+            this.saveKeyBarKeys();
+          },
+        })
+      }
       if (this.showRecManager) {
         RecordingDialog({
           recDir: this.recordingDir(),
@@ -14066,6 +14213,36 @@ struct Index {
       }
       if (this.rdpPopup && this.isRdpActive()) {
         this.rdpPopupDialog()
+      }
+
+      // ── 拖拽跟手残影 ──
+      // 挂在根 Stack 的最后一个子节点（与各类浮层同级）：根 Stack 不裁剪，残影能跨
+      // 文件面板与终端自由移动。hitTestBehavior(None) 保证它不吃任何触摸/鼠标事件 ——
+      // 否则残影会挡住它正下方的落点，拖拽判定反而失效
+      if (this.sftpDragActive) {
+        Row({ space: SP_XS }) {
+          SymbolGlyph(this.sftpDragIsDir ? $r('sys.symbol.folder') : $r('sys.symbol.doc_text'))
+            .fontSize(13)
+            .fontColor([this.sftpDropHot ? COL_ACCENT : COL_FG])
+          Text(this.sftpDragName)
+            .fontSize(FONT_XS)
+            .fontColor(COL_FG)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: 180 })
+          Text(this.sftpDropHot
+            ? (this.sftpDragIsDir ? 'cd 到此处' : '插入路径')
+            : (this.sftpDragIsDir ? '拖到终端' : '拖出下载'))
+            .fontSize(FONT_XS)
+            .fontColor(COL_FG_DIM)
+        }
+        .padding({ left: SP_S, right: SP_S, top: SP_XS, bottom: SP_XS })
+        .backgroundColor(withAlpha(COL_PANEL, 92))
+        .borderRadius(RAD_XS)
+        .border({ width: 1, color: this.sftpDropHot ? COL_ACCENT : withAlpha(COL_BORDER, 80) })
+        .shadow({ radius: 10, color: withAlpha('#000000', 45), offsetX: 0, offsetY: 2 })
+        .position({ x: this.sftpDragX + 12, y: this.sftpDragY - 14 })
+        .hitTestBehavior(HitTestMode.None)
       }
     }
     .width('100%')

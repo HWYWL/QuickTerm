@@ -29,6 +29,7 @@ export const PLUGIN_KIND_PANEL: string = 'panel';
 export const PLUGIN_DASHBOARD: string = 'dashboard';
 export const PLUGIN_DOCKER: string = 'docker';
 export const PLUGIN_MINIMAP: string = 'minimap';
+export const PLUGIN_KEYBAR: string = 'keybar';
 export const PLUGIN_BATCH_EXEC: string = 'batch-exec';
 export const PLUGIN_SNIPPETS: string = 'snippets';
 export const PLUGIN_SSH_KEYS: string = 'ssh-keys';
@@ -160,6 +161,20 @@ export const PLUGIN_LIST: PluginDef[] = [
     category: PLUGIN_CAT_UI,
     // 默认关闭。它是叠加在终端右缘的（与原有滚动条同一位置，约 5 个字符宽），
     // 先让用户自己开了看过效果再决定，避免一升级终端就变样
+    defaultOn: false,
+  },
+  {
+    // 按键栏本体是一块面板（启用后终端下方常驻一排键），但它同时有「打开」动作：
+    // 点开进键位弹窗，逐个勾选要显示哪些键（47 个候选，塞不进插件方块的尺寸）。
+    // 所以 kind 记为 open —— 插件中心因此给出「打开 ›」入口，也允许把它固定到标题栏
+    // （固定后工具栏那个图标就是键位弹窗的入口）
+    id: PLUGIN_KEYBAR,
+    name: '触屏按键栏',
+    desc: '终端下方常驻一排按键（Esc、Tab、方向键、Ctrl 组合与常用符号），打开可逐个挑选键位。',
+    icon: $r('sys.symbol.keyboard'),
+    kind: PLUGIN_KIND_OPEN,
+    category: PLUGIN_CAT_UI,
+    // 默认关闭：它是常驻界面元素，不该在用户没要求时改变终端布局
     defaultOn: false,
   },
 ];
