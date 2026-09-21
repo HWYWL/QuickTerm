@@ -64,9 +64,30 @@ export struct SftpFilePanel {
   onStopAllTunnels: () => void = (): void => {};
   onOpenFavorite: (p: string) => void = (): void => {};
   onRemoveFavorite: (p: string) => void = (): void => {};
+  // 拖拽到终端：phase 0=按下开始 / 1=移动 / 2=放下，x/y 为窗口 vp 坐标。
+  // path 留空 = 由页面用当前目录拼（本面板只知道条目名，完整路径在页面手里）
+  onSftpDrag: (phase: number, name: string, isDir: boolean, path: string,
+    x: number, y: number) => void = (): void => {};
+  /** 正在被拖的行名（纯本组件内的拖拽反馈） */
+  @State dragName: string = '';
 
   /** 悬停高亮的行名（本组件独占，高频变化不外溢到页面） */
   @State hoveredName: string = '';
+
+  /**
+   * 行的窗口锚点（vp）。PanGesture 给的 offset 是「相对按下点的位移」，
+   * 必须配一个绝对起点才能得到窗口坐标；而行的位置会随列表滚动变化，
+   * 所以查渲染树矩形，不自己累加布局尺寸。
+   */
+  private rowAnchor(id: string): number[] {
+    try {
+      const ui = this.getUIContext();
+      const rect = ui.getComponentUtils().getRectangleById(id);
+      return [ui.px2vp(rect.windowOffset.x), ui.px2vp(rect.windowOffset.y)];
+    } catch (err) {
+      return [0, 0];
+    }
+  }
 
   private resetHover(): void {
     this.hoveredName = '';
@@ -270,6 +291,33 @@ export struct SftpFilePanel {
                     .fontSize(FONT_S)
                     .fontColor([entryIconColorOf(e)])
                     .margin({ right: SP_S })
+                    .id('sftpent_' + e.name)
+                    // 拖拽把手：**只有这个图标挂 PanGesture**，行本体不挂 ——
+                    // 挂行上会与列表的触摸滚动抢手势（一划就变拖拽，列表再也滚不动）；
+                    // 挂图标上则各走各的：想拖的人从图标按起，想滚的人从名字区划。
+                    // 鼠标与触屏共用同一套 PanGesture，不区分来源，也不需要先长按
+                    // （行的 400ms 长按菜单原样保留给「长按任意处」）
+                    .gesture(PanGesture({ direction: PanDirection.All, distance: 5 })
+                      .onActionStart((_g: GestureEvent): void => {
+                        const a = this.rowAnchor('sftpent_' + e.name);
+                        this.dragName = e.name;
+                        this.onSftpDrag(0, e.name, e.isDir, '', a[0], a[1]);
+                      })
+                      .onActionUpdate((g: GestureEvent): void => {
+                        if (this.dragName !== e.name) {
+                          return;
+                        }
+                        const a = this.rowAnchor('sftpent_' + e.name);
+                        this.onSftpDrag(1, e.name, e.isDir, '', a[0] + g.offsetX, a[1] + g.offsetY);
+                      })
+                      .onActionEnd((g: GestureEvent): void => {
+                        if (this.dragName !== e.name) {
+                          return;
+                        }
+                        const a = this.rowAnchor('sftpent_' + e.name);
+                        this.dragName = '';
+                        this.onSftpDrag(2, e.name, e.isDir, '', a[0] + g.offsetX, a[1] + g.offsetY);
+                      }))
                   Text(e.name)
                     .fontSize(FONT_S)
                     .fontColor(this.isSelected(e.name) || this.isMenuRow(e.name)
@@ -292,7 +340,9 @@ export struct SftpFilePanel {
                 .width('100%')
                 .height(34)
                 .padding({ left: SP_M, right: SP_M })
+                // 拖拽中的行保持选中态配色：拖到远端路径上时也能看见「正在拖哪一行」
                 .backgroundColor(this.isSelected(e.name) || this.isMenuRow(e.name)
+                  || this.dragName === e.name
                   ? '#4a90e22e'
                   : (this.hoveredName === e.name ? COL_PANEL : Color.Transparent))
                 .hoverEffect(HoverEffect.None)

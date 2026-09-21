@@ -22,6 +22,26 @@ export struct SftpTreePanel {
   @Prop emptyHint: string;
 
   onNodeClick: (node: SftpTreeNode) => void = (): void => {};
+  // 拖拽到终端：phase 0=按下开始 / 1=移动 / 2=放下，x/y 为窗口 vp 坐标。
+  // 树里只有目录，path 一律是节点的完整路径（页面直接拿去 cd）
+  onSftpDrag: (phase: number, name: string, isDir: boolean, path: string,
+    x: number, y: number) => void = (): void => {};
+  /** 正在被拖的节点路径（纯本组件内的拖拽反馈） */
+  @State dragPath: string = '';
+
+  /**
+   * 行的窗口锚点（vp）。PanGesture 的 offset 是相对按下点的位移，必须配一个绝对起点
+   * 才能得到窗口坐标；行位置随列表滚动变化，所以查渲染树矩形，不自己累加布局尺寸。
+   */
+  private rowAnchor(id: string): number[] {
+    try {
+      const ui = this.getUIContext();
+      const rect = ui.getComponentUtils().getRectangleById(id);
+      return [ui.px2vp(rect.windowOffset.x), ui.px2vp(rect.windowOffset.y)];
+    } catch (err) {
+      return [0, 0];
+    }
+  }
 
   build() {
     Column() {
@@ -54,6 +74,31 @@ export struct SftpTreePanel {
                   .fontSize(12)
                   .fontColor(['#e2c08d'])
                   .margin({ left: 2, right: SP_S })
+                  .id('sftptree_' + node.path)
+                  // 拖拽把手（与文件列表同一套做法）：只挂在文件夹图标上，
+                  // 行本体不挂 —— 否则与列表的触摸滚动抢手势。树里只有目录，
+                  // 拖出去就是「cd 到那个目录」
+                  .gesture(PanGesture({ direction: PanDirection.All, distance: 5 })
+                    .onActionStart((_g: GestureEvent): void => {
+                      const a = this.rowAnchor('sftptree_' + node.path);
+                      this.dragPath = node.path;
+                      this.onSftpDrag(0, node.name, true, node.path, a[0], a[1]);
+                    })
+                    .onActionUpdate((g: GestureEvent): void => {
+                      if (this.dragPath !== node.path) {
+                        return;
+                      }
+                      const a = this.rowAnchor('sftptree_' + node.path);
+                      this.onSftpDrag(1, node.name, true, node.path, a[0] + g.offsetX, a[1] + g.offsetY);
+                    })
+                    .onActionEnd((g: GestureEvent): void => {
+                      if (this.dragPath !== node.path) {
+                        return;
+                      }
+                      const a = this.rowAnchor('sftptree_' + node.path);
+                      this.dragPath = '';
+                      this.onSftpDrag(2, node.name, true, node.path, a[0] + g.offsetX, a[1] + g.offsetY);
+                    }))
                 Text(node.name)
                   .fontSize(FONT_XS)
                   .fontColor(node.path === this.currentPath ? Color.White : COL_FG)
@@ -65,7 +110,7 @@ export struct SftpTreePanel {
               .height(28)
               .padding({ left: SP_S, right: SP_S })
               .borderRadius(RAD_XS)
-              .backgroundColor(node.path === this.currentPath
+              .backgroundColor(node.path === this.currentPath || this.dragPath === node.path
                 ? '#4a90e233'
                 : (this.hoveredPath === node.path ? COL_PANEL : Color.Transparent))
               .hoverEffect(HoverEffect.None)

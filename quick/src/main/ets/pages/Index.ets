@@ -6697,7 +6697,8 @@ struct Index {
     this.downloading = true;
     this.sftpLoading = true;
     this.resetTransferSpeed();
-    this.showTransferManager = true; // 自动弹出传输管理
+    // 不再自动弹出传输管理窗：进度本来就在文件面板顶部显示，弹窗会在每次下载时
+    // 盖住终端（用户刚点的目录还没看两眼）。要看明细去工具栏的传输入口，或设置里的「下载」
     // 进度经 transfer-event 持续回报，结果经 quick-sftp-done 回报
     const rc = testNapi.quickSftpDownload(t.sessionId, this.joinPath(this.sftpPath, e.name), tmpPath);
     if (rc < 0) {
@@ -6756,7 +6757,7 @@ struct Index {
     this.downloading = true;
     this.sftpLoading = true;
     this.resetTransferSpeed();
-    this.showTransferManager = true; // 自动弹出传输管理
+    // 同单文件下载：不自动弹传输管理窗
     // 进度经 transfer-event（kind=directory + 子项计数）持续回报
     const rc = testNapi.quickSftpDownloadDir(t.sessionId, this.joinPath(this.sftpPath, e.name), tmpDir);
     if (rc < 0) {
@@ -6913,6 +6914,70 @@ struct Index {
   clearTransfers(): void {
     this.transfers = [];
     this.saveTransfers();
+  }
+
+  // ── SFTP 条目拖到终端（拖拽桥）────────────────────────────────────────
+  // 拖拽源在 view/SftpFilePanel 与 view/SftpTreePanel 的文件/文件夹图标上（PanGesture），
+  // 这里只做三件事：接住分段回调、判定落点、执行动作。
+  // 落点判定用**窗口坐标**与终端区的渲染树矩形比对（getRectangleById），不自己算布局 ——
+  // 终端区的位置受侧栏宽度、分隔条、折叠状态共同影响，算出来的迟早会错位。
+  @State sftpDragName: string = '';
+  @State sftpDragIsDir: boolean = false;
+  @State sftpDragPath: string = '';
+  @State sftpDragActive: boolean = false;
+
+  /** phase：0=按下 / 1=移动 / 2=放下。path 只有树面板会带（完整路径），文件列表传空串 */
+  private onSftpDrag(phase: number, name: string, isDir: boolean, path: string,
+    x: number, y: number): void {
+    if (phase === 0) {
+      this.sftpDragName = name;
+      this.sftpDragIsDir = isDir;
+      // 文件列表只知道条目名（完整路径在页面手里的当前目录），树给的是完整路径
+      this.sftpDragPath = path.length > 0 ? path : this.joinPath(this.sftpPath, name);
+      this.sftpDragActive = true;
+    }
+    if (!this.sftpDragActive) {
+      return;
+    }
+    const hot = this.overTerminal(x, y);
+    if (phase !== 2) {
+      return;
+    }
+    this.sftpDragActive = false;
+    if (hot) {
+      this.dropSftpOnTerminal();
+    } else if (!isDir && path.length === 0) {
+      // 拖出（没落在终端上）= 直接下载。只对文件列表成立：它手里有完整的 SftpEntry
+      // 语义（下载流程按「当前目录 + 名字」定位远端路径）。树节点只有路径，硬造一个
+      // 条目会让下载跑到错误目录，宁可不做 —— 树里全是目录，拖出去的本意是 cd
+      // SftpEntry 的构造器需要四个参数（name / isDir / size / mtime），
+      // size 与 mtime 下载流程用不到（它只按「当前目录 + 名字」定位远端路径），给 0
+      this.downloadEntry(new SftpEntry(name, false, 0, 0));
+    }
+  }
+
+  /** 指针（窗口 vp 坐标）是否落在终端区上 */
+  private overTerminal(x: number, y: number): boolean {
+    try {
+      const ui = this.getUIContext();
+      const r = ui.getComponentUtils().getRectangleById('terminal_area');
+      const left = ui.px2vp(r.windowOffset.x);
+      const top = ui.px2vp(r.windowOffset.y);
+      return x >= left && x <= left + ui.px2vp(r.size.width)
+        && y >= top && y <= top + ui.px2vp(r.size.height);
+    } catch (err) {
+      return false;
+    }
+  }
+
+  /** 落到终端上的动作：目录 → cd 过去；文件 → 只插入路径、不回车（让用户接着拼参数） */
+  private dropSftpOnTerminal(): void {
+    if (this.sftpDragIsDir) {
+      // 路径整体引号包住：带空格的目录不引号会被 shell 拆成多个参数
+      this.sendSnippet('cd ' + shQuoteLocal(this.sftpDragPath));
+    } else {
+      this.sftpSendText(this.sftpDragPath);
+    }
   }
 
   openTransfers(): void {
@@ -11463,6 +11528,11 @@ struct Index {
             onNodeClick: (node: SftpTreeNode): void => {
               this.sftpTreeClick(node);
             },
+            // 拖到终端 = cd 到该目录（树里只有目录）
+            onSftpDrag: (phase: number, name: string, isDir: boolean, path: string,
+              x: number, y: number): void => {
+              this.onSftpDrag(phase, name, isDir, path, x, y);
+            },
           })
           // 可拖动分隔条：横向拖动调整目录树宽度
           Row()
@@ -11495,6 +11565,11 @@ struct Index {
               }))
           SftpFilePanel({
             fileTab: this.fileTab,
+            // 拖到终端 = 插入远端路径（不回车）/ 拖目录 = cd 过去 / 拖出（没落在终端）= 直接下载
+            onSftpDrag: (phase: number, name: string, isDir: boolean, path: string,
+              x: number, y: number): void => {
+              this.onSftpDrag(phase, name, isDir, path, x, y);
+            },
             sftpLoading: this.sftpLoading,
             entryCount: this.sftpEntries.length,
             selectedCount: this.selectedNames.length,
@@ -13024,6 +13099,11 @@ struct Index {
                 emptyHint: this.isTerminalActive() && this.activeTab.connected ? '加载中...' : '连接后自动加载',
                 onNodeClick: (node: SftpTreeNode): void => {
                   this.sftpTreeClick(node);
+                },
+                // 左栏这棵树与中部那棵是同一份数据，拖拽行为一致（拖到终端 = cd 过去）
+                onSftpDrag: (phase: number, name: string, isDir: boolean, path: string,
+                  x: number, y: number): void => {
+                  this.onSftpDrag(phase, name, isDir, path, x, y);
                 },
               })
             } else if (this.activityTab === ACT_MONITOR) {
