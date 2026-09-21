@@ -82,7 +82,8 @@ import { AiResultDialog } from '../view/AiResultDialog';
 import { AiChatPanel } from '../view/AiChatPanel';
 import { AiStore } from '../model/ai/AiStore';
 import { AiCustomAction, AiHistoryEntry, AiSettings, AiTurn, AI_MAX_CTX_TURNS,
-  AI_TOOL_MAX_ROUNDS, aiExecToolDefs, enabledAiActions, findAiAction } from '../model/ai/AiTypes';
+  AI_TOOL_MAX_ROUNDS, aiToolDefs, AI_MONITOR_TOOL_NAME, AI_CONTAINERS_TOOL_NAME,
+  AI_REMOTE_DIR_TOOL_NAME, enabledAiActions, findAiAction } from '../model/ai/AiTypes';
 import { AiClient, AiChatMessage, AiToolCall } from '../model/ai/AiClient';
 import { HttpStream } from '../model/cloud/HttpUtil';
 
@@ -8835,6 +8836,9 @@ struct Index {
       const host = s !== null ? s.displayHost() : '';
       sys += `\n\n[当前环境] 用户已通过 SSH 连接主机${host.length > 0 ? '「' + host + '」' : ''}。` +
         '你可以调用 exec_command 工具在该主机上执行命令来获取真实信息（系统版本、内核、资源占用等）。' +
+        `另有三个只读工具直接读取应用已采集的状态，比下命令更快、也不占用远端 shell：` +
+        `${AI_MONITOR_TOOL_NAME}（监控快照：CPU/内存/磁盘/负载/加速卡）、${AI_CONTAINERS_TOOL_NAME}（Docker 容器列表）、` +
+        `${AI_REMOTE_DIR_TOOL_NAME}（文件面板当前目录）。凡涉及资源占用、磁盘余量、容器状态的问题优先用它们。` +
         '凡是涉及「当前系统 / 主机是什么」这类事实性问题，必须先调用工具获取输出，再依据输出回答，不要凭空猜测。' +
         '命令在独立通道执行、不会出现在用户终端里。优先使用只读命令，禁止执行删除、格式化等破坏性操作。';
     }
@@ -8888,8 +8892,8 @@ struct Index {
       this.aiStream = stream;
       seq = ++this.aiReqSeq;
       const messages: AiChatMessage[] = this.buildAiMessages();
-      // 当前标签已连接 SSH 时提供 exec_command 工具
-      const tools = this.aiToolActive() ? aiExecToolDefs() : undefined;
+      // 当前标签已连接 SSH 时提供工具（exec_command + 三个只读工具）
+      const tools = this.aiToolActive() ? aiToolDefs() : undefined;
 
       const onDelta = (delta: string): void => {
         if (seq !== this.aiReqSeq) {
@@ -8929,13 +8933,28 @@ struct Index {
         this.aiToolRounds++;
         this.aiExtraMessages.push({ role: 'assistant', content: r.text, tool_calls: calls });
         for (const tc of calls) {
-          const cmd = this.parseAiExecArgs(tc.function.arguments);
-          this.aiAnswer += (this.aiAnswer.length > 0 ? '\n\n' : '') + '⚙️ 执行命令：`' + cmd + '`';
-          const out = await this.aiRunCommand(cmd);
+          const name = tc.function.name;
+          let out = '';
+          if (name === AI_MONITOR_TOOL_NAME) {
+            this.aiAnswer += (this.aiAnswer.length > 0 ? '\n\n' : '') + '📊 读取监控快照';
+            out = this.aiToolMonitorSnapshot();
+          } else if (name === AI_CONTAINERS_TOOL_NAME) {
+            this.aiAnswer += (this.aiAnswer.length > 0 ? '\n\n' : '') + '🐳 读取容器列表';
+            out = await this.aiToolContainers();
+          } else if (name === AI_REMOTE_DIR_TOOL_NAME) {
+            this.aiAnswer += (this.aiAnswer.length > 0 ? '\n\n' : '') + '📁 读取远端目录';
+            out = await this.aiToolRemoteDir();
+          } else {
+            // 默认分支 = exec_command。模型若省略/拼错工具名，仍按旧行为当成命令执行，
+            // 不至于把一次工具调用变成「无动作」而让模型空转
+            const cmd = this.parseAiExecArgs(tc.function.arguments);
+            this.aiAnswer += (this.aiAnswer.length > 0 ? '\n\n' : '') + '⚙️ 执行命令：`' + cmd + '`';
+            out = await this.aiRunCommand(cmd);
+          }
           this.aiAnswer += '\n\n```text\n' + out + '\n```';
           this.aiExtraMessages.push({ role: 'tool', tool_call_id: tc.id, content: out });
           if (seq !== this.aiReqSeq) {
-            // 等待命令期间被「停止生成」或新提问接管：这一轮就地作废
+            // 等待工具期间被「停止生成」或新提问接管：这一轮就地作废
             return false;
           }
         }
@@ -9074,6 +9093,136 @@ struct Index {
       text = text.substring(0, 4000) + '\n…（输出过长已截断）';
     }
     return text;
+  }
+
+  // ── 只读工具：把应用已采集/缓存的状态交给模型 ───────────────────────────────
+  // 共同约定：都不经 execConfirm（它们不是模型自由组装的写操作，而是应用本来就在做的
+  // 只读采集，逐条弹确认会把「读一下磁盘占用」也变得寸步难行），但都在 aiToolActive()
+  // 门禁内 —— 用户关掉「允许 AI 执行命令」时一并停用。输出统一截断到 4000 字。
+  private aiClipToolText(text: string): string {
+    if (text.length > 4000) {
+      return text.substring(0, 4000) + '\n…（内容过长已截断）';
+    }
+    return text;
+  }
+
+  // 等待只读缓存就绪。远端数据都是事件回传（quick-docker / quick-sftp-list），
+  // 没有 await 句柄，这里按 200ms 轮询就绪条件、到点或超时即返回，不会挂死工具循环
+  // （外层还有 AI_TOOL_MAX_ROUNDS 兜底）。
+  private aiWaitReady(ready: () => boolean, timeoutMs: number): Promise<boolean> {
+    return new Promise<boolean>((resolve: (v: boolean) => void) => {
+      const t0 = Date.now();
+      const tick = (): void => {
+        if (ready()) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() - t0 >= timeoutMs) {
+          resolve(false);
+          return;
+        }
+        setTimeout(tick, 200);
+      };
+      tick();
+    });
+  }
+
+  // 监控快照：直接读活动标签上的轮询缓存（与 MonitorPanel 读的是同一批字段），
+  // 不额外下发命令 —— 监控本来就每 2s 一轮，AI 再查一次纯属浪费通道。
+  private aiToolMonitorSnapshot(): string {
+    const t = this.activeTab;
+    if (t.memTotal === '0M' && t.cpuUsage === 0 && t.diskList.length === 0) {
+      return '监控数据尚未采集：应用还没对这台主机完成一次监控轮询。请改用 exec_command（如 top -bn1、df -h、free -m）获取。';
+    }
+    const lines: string[] = [];
+    lines.push(`CPU ${t.cpuUsage.toFixed(1)}%   负载 ${t.loadText}`);
+    lines.push(`内存 ${t.memUsage.toFixed(1)}% (${t.memUsed}/${t.memTotal})   ` +
+      `交换 ${t.swapUsage.toFixed(1)}% (${t.swapUsed}/${t.swapTotal})   ` +
+      `缓存 ${t.cacheUsage.toFixed(1)}% (${t.cacheUsed}/${t.cacheTotal})`);
+    lines.push(`网络 ${t.netIface}: ↑${t.netUp} ↓${t.netDown}`);
+    if (t.diskList.length > 0) {
+      lines.push('磁盘:');
+      for (const d of t.diskList) {
+        lines.push(`  ${d.path}  已用 ${Math.round(d.percent * 100)}%  可用 ${d.avail} / 共 ${d.size}`);
+      }
+    }
+    const g = t.gpu;
+    if (g !== null && g.available && g.gpus.length > 0) {
+      const cuda = g.cuda_version.length > 0 ? ', CUDA ' + g.cuda_version : '';
+      lines.push(`GPU（驱动 ${g.driver_version}${cuda}）:`);
+      for (const card of g.gpus) {
+        const util = card.utilization_gpu_percent === null ? '-' : card.utilization_gpu_percent.toString() + '%';
+        const mem = card.utilization_memory_percent === null ? '-' : card.utilization_memory_percent.toString() + '%';
+        const temp = card.temperature_c === null ? '-' : card.temperature_c.toString() + 'C';
+        lines.push(`  #${card.index} ${card.name}  利用率 ${util}  显存 ${mem} ` +
+          `(${card.memory_used_mb}/${card.memory_total_mb}MB)  温度 ${temp}`);
+      }
+    }
+    const n = t.npu;
+    if (n !== null && n.available && n.npus.length > 0) {
+      const cann = n.cann_version.length > 0 ? ', CANN ' + n.cann_version : '';
+      lines.push(`NPU（驱动 ${n.driver_version}${cann}）:`);
+      for (const chip of n.npus) {
+        lines.push(`  #${chip.index} ${chip.name}  健康 ${chip.health}`);
+      }
+    }
+    lines.push('（以上是应用监控轮询的缓存值，可能滞后数秒）');
+    return this.aiClipToolText(lines.join('\n'));
+  }
+
+  // 容器列表：优先用 Docker 面板已拉到的缓存；为空则触发一次探测并等回执落地
+  private async aiToolContainers(): Promise<string> {
+    const t = this.activeTab;
+    if (t.docker === null && t.sessionId !== '') {
+      testNapi.quickDockerQuery(t.sessionId, true);
+      const ok = await this.aiWaitReady((): boolean => this.activeTab.docker !== null, 5000);
+      if (!ok) {
+        return '尚未获取到 Docker 列表（本次探测超时，或该主机不可访问）。可改用 exec_command 执行 docker ps。';
+      }
+    }
+    const d = this.activeTab.docker;
+    if (d === null) {
+      return '尚未获取到 Docker 列表。可改用 exec_command 执行 docker ps。';
+    }
+    if (!d.available) {
+      return '该主机上没有可用的 Docker（未安装，或当前账号无权访问）。';
+    }
+    const lines: string[] = [];
+    const compose = d.compose_available ? '（compose 可用）' : '';
+    lines.push(`Docker ${d.version}${compose}   容器 ${d.containers.length} 个`);
+    for (const c of d.containers) {
+      let row = `- ${c.name}   ${c.image}   状态 ${c.state}/${c.status}`;
+      if (c.ports.length > 0) {
+        row += `   端口 ${c.ports}`;
+      }
+      if (c.stats !== null) {
+        row += `   CPU ${c.stats.cpu_percent.toFixed(1)}%   内存 ${c.stats.memory_percent.toFixed(1)}% ` +
+          `(${c.stats.memory_usage})   网络 ${c.stats.net_io}   块IO ${c.stats.block_io}   PID ${c.stats.pids}`;
+      }
+      lines.push(row);
+    }
+    return this.aiClipToolText(lines.join('\n'));
+  }
+
+  // 远端目录：只列文件面板**当前**目录。不接 path 参数是刻意的 —— 换目录要下发
+  // quickSftpList 并改写用户正在看的列表，属于可见副作用；任意路径交给 exec_command 的 ls。
+  private async aiToolRemoteDir(): Promise<string> {
+    if (this.sftpEntries.length === 0 && this.activeTab.sessionId !== '') {
+      this.sftpList();
+      const ok = await this.aiWaitReady((): boolean => this.sftpEntries.length > 0, 5000);
+      if (!ok) {
+        return '尚未获取到目录列表（本次列举超时，或当前会话没有文件通道）。可改用 exec_command 执行 ls -la。';
+      }
+    }
+    if (this.sftpEntries.length === 0) {
+      return '尚未获取到目录列表。可改用 exec_command 执行 ls -la。';
+    }
+    const lines: string[] = [`目录 ${this.sftpPath}（共 ${this.sftpEntries.length} 项）`];
+    for (const e of this.sftpEntries) {
+      const kind = e.isDir ? 'DIR ' : 'FILE';
+      lines.push(`${kind}  ${String(e.size)}  ${String(e.mtime)}  ${e.name}`);
+    }
+    return this.aiClipToolText(lines.join('\n'));
   }
 
   // AI 命令执行确认弹窗（设置 → AI 助手 →「执行前需确认」开启时）

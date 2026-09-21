@@ -89,6 +89,49 @@ export function aiExecToolDefs(): Object[] {
   return [tool];
 }
 
+// ── 只读工具：把应用已掌握的远端状态直接交给模型 ────────────────────────────
+// 与 exec_command 的分工：exec_command 是「让模型自己下命令去查」；下面三个是
+// 「把应用本来就在轮询/缓存的数据递过去」。后者省一次远端往返，也绕开了某些主机
+// 上查不到（无 docker CLI）或模型不熟具体命令的情况。
+export const AI_MONITOR_TOOL_NAME: string = 'get_monitor_snapshot';
+export const AI_CONTAINERS_TOOL_NAME: string = 'list_containers';
+export const AI_REMOTE_DIR_TOOL_NAME: string = 'list_remote_dir';
+
+// 无参工具的 schema 统一构造。显式写出空 properties / required：
+// 部分服务端对缺字段的 object schema 校验很严，省掉会直接 400。
+function aiNoArgTool(name: string, description: string): Record<string, Object> {
+  // ArkTS 不允许把对象字面量直接 return（arkts-no-untyped-obj-literals），
+  // 每一层都要先落到带显式类型的变量上，风格与上面 aiExecToolDefs 保持一致
+  const properties: Record<string, Object> = {};
+  const required: string[] = [];
+  const parameters: Record<string, Object> = {
+    'type': 'object',
+    'properties': properties,
+    'required': required,
+  };
+  const fn: Record<string, Object> = { 'name': name, 'description': description, 'parameters': parameters };
+  const tool: Record<string, Object> = { 'type': 'function', 'function': fn };
+  return tool;
+}
+
+/**
+ * 请求体的完整工具清单。新增的三个都是**只读**工具 —— 读监控轮询缓存、Docker 面板
+ * 已拉到的列表、文件面板当前目录。因此它们不走 execConfirm 逐条确认（不是模型自由
+ * 组装的写操作），但仍在 aiToolActive() 门禁内：用户关掉「允许 AI 执行命令」时一并停用。
+ */
+export function aiToolDefs(): Object[] {
+  const monitor = aiNoArgTool(AI_MONITOR_TOOL_NAME,
+    '获取当前主机的最新监控快照：CPU 使用率、系统负载、内存/交换/缓存、网络速率、各挂载点磁盘占用、加速卡（GPU/NPU）状态。' +
+    '这是应用自身正在轮询的数据，秒回且不占用远端 shell。回答「这台机器是否吃紧」「磁盘是不是要满了」时优先调用它。');
+  const containers = aiNoArgTool(AI_CONTAINERS_TOOL_NAME,
+    '列出当前主机上的 Docker 容器：名称、镜像、状态、端口映射与实时资源占用。主机没有 docker CLI 时同样可用。' +
+    '若返回「尚未获取」，说明应用还没探测过，可改用 exec_command 执行 docker ps。');
+  const dir = aiNoArgTool(AI_REMOTE_DIR_TOOL_NAME,
+    '列出 SFTP 文件面板**当前目录**的条目（名称、类型、大小、修改时间）。只读，且不会切换用户正在浏览的目录。' +
+    '需要查看其它路径时改用 exec_command 执行 ls。');
+  return aiExecToolDefs().concat([monitor, containers, dir]);
+}
+
 export function defaultAiProfiles(): AiProviderProfile[] {
   return [
     { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', enabled: true },
