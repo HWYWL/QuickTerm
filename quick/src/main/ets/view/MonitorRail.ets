@@ -30,6 +30,8 @@ export struct MonitorRail {
   @ObjectLink tab: TermTab;
   @Prop showAccel: boolean;
   @Prop showDocker: boolean;
+  /** Redis 指标卡：仅当活动会话是 Redis 会话（session.redisEnabled）时为 true */
+  @Prop showRedis: boolean;
 
   /** 构造时的已定栏宽。非装饰成员：只取一次，之后由组件自治，避免与本地状态互相覆盖 */
   initialWidth: number = MONITOR_RAIL_W;
@@ -88,6 +90,7 @@ export struct MonitorRail {
       Column() {
         MonitorPanel({
           tab: this.tab,
+          showRedis: this.showRedis,
           showAccel: this.showAccel,
           showDocker: this.showDocker,
           // 右栏看板上点进程行 → 弹操作菜单（终止 / 降优先级 / 查端口）。

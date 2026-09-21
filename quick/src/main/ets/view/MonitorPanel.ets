@@ -6,6 +6,7 @@
 import { pasteboard } from '@kit.BasicServicesKit';
 import { DiskInfo } from '../model/Types';
 import { TermTab, ProcRow, GpuRow, NpuRow } from '../model/TermTab';
+import { RedisInfo, RedisClientRow } from '../model/remote/RedisProtocolParser';
 import { T_BG_ROOT, T_BORDER_SUBTLE,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S, SP_XS, SP_S, SP_M } from '../model/Theme';
@@ -117,6 +118,171 @@ struct StatRow {
     .width('100%')
     .height(22)
     .alignItems(VerticalAlign.Center)
+  }
+}
+
+// 千分位：命中次数这种大数不分组根本读不出量级
+function fmtCount(n: number): string {
+  if (n < 0) {
+    return '—';
+  }
+  const s = String(n);
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    out = out + s.charAt(i);
+    const fromEnd = s.length - i;
+    if (fromEnd > 1 && (fromEnd - 1) % 3 === 0) {
+      out = out + ',';
+    }
+  }
+  return out;
+}
+
+// 字节 → 紧凑文本（系统内存总量 / 客户端输出缓冲等都要用；详情弹窗也用它）
+export function fmtBytes(n: number): string {
+  if (n < 0) {
+    return '—';
+  }
+  if (n >= 1024 * 1024 * 1024) {
+    return (Math.round(n / (1024 * 1024 * 1024) * 10) / 10) + 'G';
+  }
+  if (n >= 1024 * 1024) {
+    return Math.round(n / (1024 * 1024)) + 'M';
+  }
+  if (n >= 1024) {
+    return Math.round(n / 1024) + 'K';
+  }
+  return n + 'B';
+}
+
+/**
+ * Redis 会话专用的「服务器资源」行：与 StatRow **同形**，但数据来自 redisInfo。
+ *
+ * 为什么单独成一个组件，而不是给 StatRow 加分支：StatRow 读的是 tab.cpuUsage /
+ * memUsage / cacheUsed 这些**远端系统采集**字段，而 Redis 直连没有那些采集 ——
+ * 把 Redis 的数值写进那些字段会把系统采集污染掉（SSH 会话就再也拿不到真数据了）。
+ * 独立组件让 SSH 那条路一行都不动，各走各的数据源。
+ */
+@Component
+struct RedisStatRow {
+  label: string = '';
+  barColor: ResourceColor = T_ACCENT;
+  // 进度条占比（0~100）；-1 = 算不出来（只画底槽 + 内部文字显示「—」）
+  @Prop percent: number = -1;
+  @Prop innerText: string = '—';
+  // 右侧明细（内存 = 已用/上限；缓存命中 = 命中次数）
+  @Prop detail: string = '';
+
+  build() {
+    Row() {
+      Text(this.label)
+        .fontSize(FONT_XS)
+        .fontColor(T_TEXT_SECONDARY)
+        .width(52)
+        .maxLines(1)
+      Stack({ alignContent: Alignment.Start }) {
+        Row()
+          .width(Math.min(100, Math.max(0, this.percent < 0 ? 0 : this.percent)) + '%')
+          .height('100%')
+          .backgroundColor(this.barColor)
+        Text(this.innerText)
+          .fontSize(FONT_XS)
+          .fontColor(T_TEXT_PRIMARY)
+          .margin({ left: SP_S })
+      }
+      .width('100%')
+      .height(14)
+      .borderRadius(2)
+      .backgroundColor(Color.Transparent) // 壁纸模式下透出蒙层（与 StatRow 一致）
+      .layoutWeight(2)
+      .clip(true)
+
+      Text(this.detail)
+        .fontSize(FONT_XS)
+        .fontColor(T_TEXT_MUTED)
+        .textAlign(TextAlign.End)
+        .maxLines(1)
+        .width(84)
+        .margin({ left: SP_S })
+    }
+    .width('100%')
+    .height(22)
+    .alignItems(VerticalAlign.Center)
+  }
+}
+
+/**
+ * 客户端行（`CLIENT LIST` 的一行）：与进程行同形 —— 行底一条色块 + 三列。
+ *
+ * 色块表示 **omem（输出缓冲占用）**，宽度按本列表最大值归一化、颜色按绝对值分档。
+ * 选它而不是 CPU%（进程行用的那个）有两个原因：CPU 在 Redis 里是全局指标（上面的
+ * CPU 行已经画了），而 omem 是**每连接**唯一值得告警的量 —— 客户端不读数据时它会一路
+ * 涨到几百 MB 把 Redis 内存吃爆（MONITOR/SUBSCRIBE 忘了关、慢消费者）。
+ * omem 正常在几 KB 量级：上百 KB 该看一眼，上 MB 就是那条连接有问题了。
+ */
+@Component
+struct RedisClientLine {
+  @ObjectLink c: RedisClientRow;
+  // 本列表里的最大 omem：用于把色块宽度归一化（都还是小值时也能看出相对大小）
+  @Prop maxOmem: number = 0;
+  // 点击整行：上报给父组件（父组件只广播选中的 id，页面据此弹详情）
+  onTap: (c: RedisClientRow) => void = (): void => {};
+
+  private barPct(): number {
+    if (this.maxOmem <= 0 || this.c.omem <= 0) {
+      return 0;
+    }
+    // 下限 2%：有值就画出一小截，免得看起来像「没有」
+    return Math.min(100, Math.max(2, this.c.omem / this.maxOmem * 100));
+  }
+
+  private barColor(): string {
+    if (this.c.omem >= 1024 * 1024) {
+      return '#5acc3333';   // ≥1MB：红（与磁盘用量同一套色板）
+    }
+    if (this.c.omem >= 128 * 1024) {
+      return '#5affff00';   // ≥128KB：黄
+    }
+    return '#334d9eff';     // 正常：蓝（与进程行一致）
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Start }) {
+      Row()
+        .width(this.barPct() + '%')
+        .height('100%')
+        .backgroundColor(this.barColor())
+      Row() {
+        Text(String(this.c.idle))
+          .fontSize(FONT_XS)
+          .fontColor(T_TEXT_PRIMARY)
+          .width(40)
+          .textAlign(TextAlign.End)
+          .maxLines(1)
+        Text(this.c.addr)
+          .fontSize(FONT_XS)
+          .fontColor(T_TEXT_PRIMARY)
+          .layoutWeight(1)
+          .margin({ left: SP_S })
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.c.cmd)
+          .fontSize(FONT_XS)
+          .fontColor(T_TEXT_MUTED)
+          .width(84)
+          .textAlign(TextAlign.End)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ left: SP_S, right: SP_S })
+    }
+    .width('100%')
+    .height(18)
+    .onClick((): void => {
+      this.onTap(this.c);
+    })
   }
 }
 
@@ -257,6 +423,10 @@ export struct MonitorPanel {
   // 关掉时不只是不画，父组件连探测都不发 —— 没显卡的机器不再每 10s 空跑一轮 GPU 脚本。
   @Prop showAccel: boolean = true;
   @Prop showDocker: boolean = true;
+  // Redis 指标卡：只有「Redis 会话」才为 true（开关在会话上，不在全局设置里 ——
+  // 别的会话根本没有 Redis 可看，用全局开关反而是噪音）。
+  // 关掉时父组件连采集都不发（见 Index 的轮询门）。
+  @Prop showRedis: boolean = false;
   onCollapse: () => void = () => {};
   onSysInfo: () => void = () => {};
   onAbout: () => void = () => {};
@@ -291,6 +461,303 @@ export struct MonitorPanel {
     // 容器行是「进容器管理」的快捷入口：只要容器监控开着就常驻，
     // 远端没装 docker 时也留一个通往引导页的入口，而不是整行消失。
     return cards || this.showDocker;
+  }
+
+  // ── Redis 指标卡 ──────────────────────────────────────────────────────────
+  // 空对象兜底：build 里对可空属性做不了类型收窄（中间隔着方法调用），
+  // 统一走 ri() 取数，避免到处写非空断言（ArkTS 禁用 `!`）。
+  private emptyRedis: RedisInfo = {
+    version: '—', mode: '', uptimeSec: 0, uptimeText: '—', clients: -1, keys: -1,
+    memory: '', memoryPeak: '', maxmemory: '', role: '', rdbOk: false, aofEnabled: false,
+    hitRate: -1, clusterState: '', clusterNodes: -1, clusterSize: -1,
+    usedMemBytes: -1, maxMemBytes: -1, sysMemBytes: -1, hits: -1, misses: -1,
+    cpuSec: -1, opsPerSec: -1
+  };
+
+  private ri(): RedisInfo {
+    const r = this.tab.redisInfo;
+    return r === null ? this.emptyRedis : r;
+  }
+
+  // 单机 / 集群：优先取实例自报的 redis_mode —— 与新建会话时的选择不符时以实例为准
+  // （例如会话按「单机」建，实际连到的是集群里某个节点）
+  private redisModeText(): string {
+    const m = this.ri().mode;
+    if (m === 'cluster') {
+      return '集群';
+    }
+    if (m === 'standalone') {
+      return '单机';
+    }
+    return '—';
+  }
+
+  // 集群健康徽标：集群实例才会采到 CLUSTER INFO，非集群恒为空串
+  private redisClusterText(): string {
+    const st = this.ri().clusterState;
+    if (st === '') {
+      return '';
+    }
+    return st === 'ok' ? '集群正常' : ('集群异常 ' + st);
+  }
+
+  private redisClusterOk(): boolean {
+    return this.ri().clusterState === 'ok';
+  }
+
+  // 集群下一个节点只掌握自己那部分键，标签里点明「本节点」，别让人当成全量
+  private redisKeysLabel(): string {
+    return this.ri().mode === 'cluster' ? '键数(本节点)' : '键数量';
+  }
+
+  private redisMemText(): string {
+    const r = this.ri();
+    const used = r.memory.length > 0 ? r.memory : '—';
+    if (r.maxmemory.length > 0 && r.maxmemory !== '0B') {
+      return used + ' / 上限 ' + r.maxmemory;
+    }
+    return used;
+  }
+
+  private redisRoleText(): string {
+    const role = this.ri().role;
+    if (role === 'master') {
+      return '主节点';
+    }
+    if (role === 'slave' || role === 'replica') {
+      return '从节点';
+    }
+    return '—';
+  }
+
+  private redisPersistText(): string {
+    const r = this.ri();
+    return 'RDB ' + (r.rdbOk ? '正常' : '异常') + (r.aofEnabled ? ' · AOF 开' : ' · AOF 关');
+  }
+
+  private redisHitText(): string {
+    const r = this.ri();
+    return r.hitRate < 0 ? '—' : (r.hitRate * 100).toFixed(1) + '%';
+  }
+
+  private redisCountText(v: number): string {
+    return v < 0 ? '—' : String(v);
+  }
+
+  // ── 「服务器资源」三行在 Redis 会话下的取值 ────────────────────────────────
+  // CPU：占用率来自两次 INFO 的增量（见 Index.updateRedisCpu）；-1 = 还没有基准
+  private redisCpuInner(): string {
+    return this.tab.redisCpuPct < 0 ? '—' : (Math.round(this.tab.redisCpuPct) + '%');
+  }
+
+  // 内存使用率：有 maxmemory 就按它算（运维真正关心的是「会不会写满」）；
+  // 没设上限时退化为「占系统内存比例」—— 仍是有意义的百分比，而不是干脆算不出来
+  private redisMemPct(): number {
+    const r = this.ri();
+    if (r.usedMemBytes < 0) {
+      return -1;
+    }
+    const base = r.maxMemBytes > 0 ? r.maxMemBytes : r.sysMemBytes;
+    if (base <= 0) {
+      return -1;
+    }
+    return Math.min(100, r.usedMemBytes / base * 100);
+  }
+
+  private redisMemDetail(): string {
+    const r = this.ri();
+    const used = r.memory.length > 0 ? r.memory : '—';
+    if (r.maxMemBytes > 0) {
+      return used + '/' + (r.maxmemory.length > 0 ? r.maxmemory : '—');
+    }
+    return used + '/系统' + fmtBytes(r.sysMemBytes);
+  }
+
+  private redisPctInner(p: number): string {
+    return p < 0 ? '—' : (Math.round(p) + '%');
+  }
+
+  // 缓存命中：条上画**命中率**（这样进度条才有意义），右侧明细是**命中次数**（你要的那个数）
+  private redisHitPct(): number {
+    const rate = this.ri().hitRate;
+    return rate < 0 ? -1 : rate * 100;
+  }
+
+  private redisHitInner(): string {
+    const rate = this.ri().hitRate;
+    return rate < 0 ? '—' : ((rate * 100).toFixed(1) + '%');
+  }
+
+  private redisHitDetail(): string {
+    return fmtCount(this.ri().hits);
+  }
+
+  // Redis 没有 load average，用 instantaneous_ops_per_sec 当「负载」的等价物
+  private redisOpsText(): string {
+    const ops = this.ri().opsPerSec;
+    return ops < 0 ? '—' : (fmtCount(ops) + ' 命令/秒');
+  }
+
+  // ── Redis 会话的「客户端」区（替代「进程」区）──────────────────────────────
+  // 同构关系：ps 是「谁在占资源、能 kill 掉」，CLIENT LIST 是「谁连着、在干什么、
+  // 占了多少输出缓冲」。客户端行上的色块 = omem，见 RedisClientLine 的说明。
+  private redisMaxOmem(): number {
+    let max = 0;
+    for (const c of this.tab.redisClients) {
+      if (c.omem > max) {
+        max = c.omem;
+      }
+    }
+    return max;
+  }
+
+  @Builder
+  RedisClientsSection() {
+    Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
+
+    // 标题行：与「进程」同一形态（标题 + 右侧说明）
+    Row() {
+      Text('客户端')
+        .fontSize(FONT_XS)
+        .fontColor(T_TEXT_SECONDARY)
+        .layoutWeight(1)
+      Text(this.tab.redisClientsErr !== '' ? '不可用' : (this.tab.redisClients.length + ' 个连接'))
+        .fontSize(FONT_XS)
+        .fontColor(this.tab.redisClientsErr !== '' ? T_DANGER : T_TEXT_MUTED)
+        .margin({ right: SP_S })
+        .maxLines(1)
+    }
+    .width('100%')
+    .padding({ left: SP_S, right: SP_S })
+
+    // 表头：空闲 | 地址 | 命令（列宽与 RedisClientLine 一一对应）
+    Row() {
+      Text('空闲')
+        .fontSize(FONT_XS)
+        .fontColor(T_TEXT_MUTED)
+        .width(40)
+        .textAlign(TextAlign.End)
+      Text('地址')
+        .fontSize(FONT_XS)
+        .fontColor(T_TEXT_MUTED)
+        .layoutWeight(1)
+        .margin({ left: SP_S })
+      Text('命令')
+        .fontSize(FONT_XS)
+        .fontColor(T_TEXT_MUTED)
+        .width(84)
+        .textAlign(TextAlign.End)
+    }
+    .width('100%')
+    .padding({ left: SP_S, right: SP_S, top: 2 })
+
+    if (this.tab.redisClientsErr !== '') {
+      // 托管实例常禁用 CLIENT LIST（NOPERM）：显示服务端原话，而不是一片空白
+      Text(this.tab.redisClientsErr)
+        .fontSize(FONT_XS)
+        .fontColor(T_TEXT_MUTED)
+        .width('100%')
+        .padding({ left: SP_S, top: 3, bottom: 3 })
+    } else if (this.tab.redisClients.length === 0) {
+      Text(this.tab.connected ? '采集中...' : '未连接')
+        .fontSize(FONT_XS)
+        .fontColor(T_TEXT_MUTED)
+        .width('100%')
+        .padding({ left: SP_S, top: 3, bottom: 3 })
+    } else {
+      Scroll() {
+        Column() {
+          // 键只取 id：omem / idle 每轮都在变，编进键会让整列每 5 秒重建一次；
+          // 数值刷新靠 RedisClientRow 上的 @ObjectLink（见该类的注释）—— 与进程区同一套做法
+          ForEach(this.tab.redisClients, (c: RedisClientRow) => {
+            RedisClientLine({
+              c: c,
+              maxOmem: this.redisMaxOmem(),
+              onTap: (row: RedisClientRow): void => {
+                // 只广播选中 id：详情弹窗挂在页面层（侧栏放不下），页面按 id 去当前列表里取，
+                // 于是弹窗拿到的是**实时**对象，而不是点击那一刻的快照
+                AppStorage.setOrCreate('redisClientSel', row.id);
+              }
+            })
+          }, (c: RedisClientRow): string => c.id)
+        }
+        .width('100%')
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
+    }
+  }
+
+  @Builder
+  RedisRow(label: string, value: string) {
+    Row() {
+      Text(label)
+        .fontSize(FONT_XS)
+        .fontColor(T_TEXT_MUTED)
+        .width(58)
+      Text(value)
+        .fontSize(FONT_XS)
+        .fontColor(T_TEXT_PRIMARY)
+        .layoutWeight(1)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .height(18)
+    .alignItems(VerticalAlign.Center)
+    .padding({ left: SP_S, right: SP_S })
+  }
+
+  @Builder
+  RedisCard() {
+    Column({ space: 2 }) {
+      Row() {
+        Text('Redis')
+          .fontSize(FONT_XS)
+          .fontColor(T_TEXT_SECONDARY)
+        Text(this.redisModeText())
+          .fontSize(FONT_XS)
+          .fontColor(T_ACCENT)
+          .margin({ left: SP_S })
+        if (this.redisClusterText() !== '') {
+          Text(this.redisClusterText())
+            .fontSize(FONT_XS)
+            .fontColor(this.redisClusterOk() ? T_SUCCESS : T_DANGER)
+            .margin({ left: SP_S })
+        }
+        Text('')
+          .layoutWeight(1)
+        Text(this.tab.redisErr === '' ? '5s' : '失败')
+          .fontSize(FONT_XS)
+          .fontColor(this.tab.redisErr === '' ? T_TEXT_MUTED : T_DANGER)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .padding({ left: SP_S, right: SP_S })
+
+      if (this.tab.redisInfo === null) {
+        // 采集中 / 失败：失败原因给到具体那一条（未装 redis-cli、要认证、连不上），
+        // 而不是画一列「—」让人以为是采集慢
+        Text(this.tab.redisErr === '' ? (this.tab.connected ? '采集中...' : '未连接') : this.tab.redisErr)
+          .fontSize(FONT_XS)
+          .fontColor(this.tab.redisErr === '' ? T_TEXT_MUTED : T_DANGER)
+          .width('100%')
+          .padding({ left: SP_S, top: 2, bottom: 2 })
+      } else {
+        this.RedisRow('版本', this.ri().version)
+        this.RedisRow('运行时长', this.ri().uptimeText)
+        this.RedisRow('客户端', this.redisCountText(this.ri().clients))
+        this.RedisRow(this.redisKeysLabel(), this.redisCountText(this.ri().keys))
+        this.RedisRow('内存', this.redisMemText())
+        this.RedisRow('角色', this.redisRoleText())
+        this.RedisRow('持久化', this.redisPersistText())
+        this.RedisRow('命中率', this.redisHitText())
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 
   // 铺开的加速卡：开关关掉时返回空数组，配合 ForEach / 计数行一起收起
@@ -419,27 +886,42 @@ export struct MonitorPanel {
       Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
 
       // ── 服务器资源 ──────────────────────────────────────────────────────
-      Text('服务器资源')
+      // Redis 会话显示 Redis 自己的指标（CPU 占用 / 内存使用率 / 缓存命中次数），
+      // 其余会话走原来的系统采集 —— **StatRow 那一支一行都没动**，两条路各用各的数据源
+      Text(this.showRedis ? 'Redis 资源' : '服务器资源')
         .fontSize(FONT_XS)
         .fontColor(T_TEXT_SECONDARY)
         .width('100%')
         .maxLines(1)
       Column() {
-        StatRow({ tab: this.tab, label: 'CPU', barColor: T_ACCENT, mode: 'cpu' })
-        StatRow({ tab: this.tab, label: '内存', barColor: T_SUCCESS, mode: 'mem' })
-        StatRow({ tab: this.tab, label: '缓存', barColor: T_WARNING, mode: 'cache' })
+        if (this.showRedis) {
+          RedisStatRow({ label: 'CPU', barColor: T_ACCENT,
+            percent: this.tab.redisCpuPct, innerText: this.redisCpuInner(), detail: '' })
+          RedisStatRow({ label: '内存', barColor: T_SUCCESS,
+            percent: this.redisMemPct(), innerText: this.redisPctInner(this.redisMemPct()),
+            detail: this.redisMemDetail() })
+          RedisStatRow({ label: '缓存命中', barColor: T_WARNING,
+            percent: this.redisHitPct(), innerText: this.redisHitInner(),
+            detail: this.redisHitDetail() })
+        } else {
+          StatRow({ tab: this.tab, label: 'CPU', barColor: T_ACCENT, mode: 'cpu' })
+          StatRow({ tab: this.tab, label: '内存', barColor: T_SUCCESS, mode: 'mem' })
+          StatRow({ tab: this.tab, label: '缓存', barColor: T_WARNING, mode: 'cache' })
+        }
       }
       .width('100%')
       .margin({ top: SP_S })
 
-      // 系统负载（1/5/15 分钟平均，新监控数据源提供）
+      // 系统负载（1/5/15 分钟平均，新监控数据源提供）。
+      // Redis 没有 load average，改显示每秒命令数（吞吐）—— 同一行的等价信息，
+      // 否则这一行在 Redis 会话下会永远空着
       Row() {
-        Text('负载')
+        Text(this.showRedis ? '吞吐' : '负载')
           .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .width(52)
           .maxLines(1)
-        Text(this.tab.loadText)
+        Text(this.showRedis ? this.redisOpsText() : this.tab.loadText)
           .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
           .layoutWeight(1)
@@ -449,6 +931,10 @@ export struct MonitorPanel {
       .height(20)
       .alignItems(VerticalAlign.Center)
 
+      // ── 下面这段（趋势 / 网络 / 磁盘）呈现的都是**远端系统采集**的数据，
+      //    Redis 直连会话没有这些采集（没有 native session），不藏起来一屏会全是
+      //    「采集中...」的空块，看起来像坏了。块的闭合在下方的磁盘区之后。
+      if (!this.showRedis) {
       // 趋势（近 TREND_POINTS 次采样）：柱高即百分比，颜色随 70/90 阈值告警，
       // 右侧数字是当前值，方便与上面进度条对照
       TrendRow({ tab: this.tab, label: 'CPU', mode: 'cpu' })
@@ -524,8 +1010,17 @@ export struct MonitorPanel {
       .width('100%')
       .align(Alignment.Top) // Scroll 默认居中对齐：内容少时上方会留大片空白
       // 加速卡区块出现时磁盘区收窄，把空间让给新增的 GPU/NPU/容器行
+      // 磁盘区收窄的条件也含 Redis 卡：栏位高度是有限的，多一块卡就把空间匀过去，
+      // 否则会把下面的进程表挤出可视区
       .constraintSize({ maxHeight: this.accelVisible() ? 105 : 168 })
       .scrollBar(BarState.Off)
+      }   // ← 关闭上面的 if (!this.showRedis)
+
+      // ── Redis 直连（proto === 'redis'）：5s 一轮 RESP INFO，数据走 model/RedisClient ──
+      if (this.showRedis) {
+        Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
+        this.RedisCard()
+      }
 
       // ── 加速卡 / 容器（quick-gpu / quick-npu / quick-docker，10s 轮询）──
       // 三者都靠脚本探测，无对应硬件/工具时 available=false 或列表为空，
@@ -574,6 +1069,13 @@ export struct MonitorPanel {
         .scrollBar(BarState.Off)
       }
 
+      // ── 进程 / 客户端：按会话类型分流 ─────────────────────────────────────
+      // Redis 直连没有远端进程可看（也就没有 ps 采集），用 CLIENT LIST 顶上 ——
+      // 每个连接就是一个活着的执行体，占位与「进程」完全对应（谁在、在干什么、
+      // 占了多少输出缓冲）。下面 else 分支里的代码**一行未改**，SSH 等会话保持原样。
+      if (this.showRedis) {
+        this.RedisClientsSection()
+      } else {
       Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
 
       // ── 进程（ps top-18 by CPU，活动标签 3s 轮询）──
@@ -648,6 +1150,7 @@ export struct MonitorPanel {
         .align(Alignment.Top)
         .scrollBar(BarState.Off)
       }
+      }   // ← 关闭上面「进程 / 客户端」的 else 分支
 
       // ── 进程操作结果条（kill / renice / 查端口回执）──────────────────────
       // 只在有结果时出现，占位高度从进程列表里让出，不挤压常驻区块

@@ -3,6 +3,8 @@
 import { ScreenFrame, SftpEntry, DiskInfo, NetCounter, ScreenSegment } from './Types';
 import { Session } from './Session';
 import { VtTerminal } from './VtTerminal';
+import { RedisInfo, RedisClientRow } from './remote/RedisProtocolParser';
+import { RedisClient } from './RedisClient';
 
 // 详细系统信息各区块行模型（EVT_SYSINFO 解析结果）
 export interface SysCpuUsage {
@@ -405,6 +407,31 @@ export class TermTab {
   accelDetected: boolean = false;   // 嗅探结果：远端有 GPU 或 NPU
   dockerDetected: boolean = false;  // 嗅探结果：远端装了 docker（含无权限但存在的情况）
   accelSniffTries: number = 0;      // 空采重试次数（达到上限即认定「远端没有」，停止再采）
+  // ── Redis 会话的运行指标（session.redisEnabled 的会话才采）────────────────
+  // 采集走通用一次性命令通道（quickExecCommand 跑 redis-cli INFO），与监控栏其余数据
+  // 一样直接写一级属性，MonitorPanel 经 @ObjectLink 直读自动刷新。
+  redisInfo: RedisInfo | null = null;  // 解析后的指标；null = 还没采到
+  redisErr: string = '';               // 采集失败原因（'' = 正常）
+  redisQuerying: boolean = false;      // 在途保护（与监控/进程探测同一套约定）
+  lastRedisQuery: number = 0;
+  // Redis 直连会话的连接本体（proto === 'redis' 时才非空）。
+  // 这类标签**没有 native session**（sessionId 恒为空字符串）：连接、协议、回显都在
+  // ArkTS 侧完成，终端只是个渲染面。凡是以 sessionId 非空为前提的逻辑都要避开它。
+  redis: RedisClient | null = null;
+  // Redis 的 CPU 占用率（%，-1 = 还没有基准）：INFO 只给累计 CPU 秒，单次采样算不出来，
+  // 必须用两次 INFO 的增量除以真实间隔 —— 三个字段一起维护（见 Index.updateRedisCpu）
+  redisCpuPct: number = -1;
+  redisCpuPrevSec: number = -1;
+  redisCpuPrevAt: number = 0;
+  // 右栏「客户端」一块（CLIENT LIST）：这是 Redis 会话下「进程」那一块的替代物 ——
+  // 每个连接就是一个活着的执行体，能看它在干什么、占了多少输出缓冲
+  redisClients: RedisClientRow[] = [];
+  redisClientsErr: string = '';   // 取不到的原因（托管实例常禁用 CLIENT LIST）
+  // 经跳板机连接时那条本地转发（native -L）的状态：断开 / 关标签要按 id 停掉它，
+  // 否则转发会一直挂在跳板机会话上
+  redisTunnelId: string = '';
+  redisTunnelPort: number = 0;
+  redisTunnelState: string = '';  // 'starting' | 'running' | 'error' | ''
   // 镜像/卷/网络/Compose：仅在 Docker 面板切页时按需拉取，不参与轮询
   dockerRes: DockerResources | null = null;
   dockerResQuerying: boolean = false;

@@ -126,6 +126,9 @@ export struct WelcomeView {
 
   // 协议缩写徽标文字
   private protoLabel(proto: string): string {
+    if (proto === 'redis') {
+      return 'RDS';
+    }
     if (proto === 'telnet') {
       return 'TEL';
     }
@@ -143,6 +146,9 @@ export struct WelcomeView {
 
   // 协议徽标配色
   private protoColor(proto: string): string {
+    if (proto === 'redis') {
+      return '#dc382d';   // Redis 官方红
+    }
     if (proto === 'telnet') {
       return '#34c759';
     }
@@ -186,8 +192,18 @@ export struct WelcomeView {
     if (r.isHeader) {
       return '#hdr#' + r.group;
     }
-    // 键含在线状态：探测更新后（online 变化）行组件重建，红绿点即时刷新
-    return r.session ? r.session.id + '#' + r.session.online.toString() : '';
+    if (r.session === null) {
+      return '';
+    }
+    const s = r.session;
+    // 键必须**含所有会影响这一行外观的字段**。ForEach 靠键判断「行组件能否复用」：
+    // 键不变就不重跑 item builder，行里读到的仍是编辑前的旧对象 —— 表现就是
+    // 「改了名字点保存，列表要折叠一下或重启应用才显示新名字」。
+    // 原先键里只有 id#online（为红绿点加的），改名 / 改地址 / 改用户名都不在键里，所以全都不刷新。
+    // 现在把行上真正渲染的那几项都并进来：online（红绿点）、proto（协议徽标）、
+    // name、host:port、user、envTag（环境色条）。代价只是这些字段变化时该行重建一次。
+    return s.id + '#' + s.online + '#' + s.proto + '#' + s.name + '#' + s.host + '#' + s.port
+      + '#' + s.user + '#' + s.envTag;
   }
 
   // ── 上下文菜单项 ────────────────────────────────────────────────────────

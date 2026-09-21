@@ -56,6 +56,13 @@ export struct SessionDialogView {
   @State postLoginEnabled: boolean = false;     // 登录后自动执行命令
   @State postLoginCommand: string = '';         // 待执行命令
   @State postLoginDelayMs: string = '1000';     // 延迟（毫秒）
+  // ── Redis 直连（proto === 'redis'）──
+  // 地址端口复用 host / port，认证复用 user / password（6+ 的 ACL 走两参 AUTH），
+  // 这里只剩「单机还是集群」一项
+  @State redisMode: string = 'standalone';      // 'standalone' 单机 | 'cluster' 集群
+  // 跳板机（'' = 直连）：Redis 侧不做 SSH，靠这台 SSH 会话上的本地转发（-L）到达实例
+  @State redisJumpSessionId: string = '';
+  @State redisJumpOpen: boolean = false;
   @State tunnels: TunnelRule[] = [];
   @State charsetOpen: boolean = false;
   @State jumpOpen: boolean = false;
@@ -123,6 +130,8 @@ export struct SessionDialogView {
       this.postLoginEnabled = s.postLoginEnabled;
       this.postLoginCommand = s.postLoginCommand;
       this.postLoginDelayMs = s.postLoginDelayMs > 0 ? String(s.postLoginDelayMs) : '1000';
+      this.redisMode = s.redisMode === 'cluster' ? 'cluster' : 'standalone';
+      this.redisJumpSessionId = s.redisJumpSessionId;
       this.tunnels = s.tunnels.map((t: TunnelRule): TunnelRule => {
         return { kind: t.kind, name: t.name, localHost: t.localHost,
           listenPort: t.listenPort, targetHost: t.targetHost, targetPort: t.targetPort };
@@ -227,6 +236,8 @@ export struct SessionDialogView {
     s.postLoginCommand = this.postLoginCommand;
     const postDelay = parseInt(this.postLoginDelayMs);
     s.postLoginDelayMs = isNaN(postDelay) ? 1000 : Math.max(0, Math.min(60000, postDelay));
+    s.redisMode = this.redisMode === 'cluster' ? 'cluster' : 'standalone';
+    s.redisJumpSessionId = this.redisJumpSessionId;
     s.tunnels = this.tunnels;
     s.portPath = this.portPath.trim();
     s.baudRate = parseInt(this.baudRate) || 115200;
@@ -300,12 +311,22 @@ export struct SessionDialogView {
         this.user = 'Administrator';
       }
     } else if (p === 'ssh' || p === 'telnet') {
-      if (this.user === 'Administrator') {
+      // 从 Redis 切回来时用户名可能是空的（下面那段会抹掉 root），一并兜住
+      if (this.user === 'Administrator' || this.user.trim() === '') {
         this.user = 'root';
+      }
+    } else if (p === 'redis') {
+      // Redis 的「用户名」是 ACL 用户，默认不存在 —— 而 Session.user 默认是 'root'，
+      // 不抹掉就会对老版本实例（只认单参 AUTH）发出 AUTH root <口令> 而直接认证失败。
+      // 用户真要用 root 这个名字当 ACL 用户，重新填一次即可（不会被再次抹掉）。
+      if (this.user === 'root' || this.user === 'Administrator') {
+        this.user = '';
       }
     }
     if (p === 'ssh') {
       this.port = '22';
+    } else if (p === 'redis') {
+      this.port = '6379';
     } else if (p === 'telnet') {
       this.port = '23';
     } else if (p === 'rdp') {
@@ -338,6 +359,18 @@ export struct SessionDialogView {
         .border({ width: 1, color: this.proto === 'ssh' ? T_ACCENT : T_BORDER_SUBTLE })
         .onClick((): void => {
           this.switchProto('ssh');
+        })
+      Text('Redis')
+        .fontSize(FONT_XS)
+        .fontColor(this.proto === 'redis' ? Color.White : T_TEXT_PRIMARY)
+        .textAlign(TextAlign.Center)
+        .layoutWeight(1)
+        .height(30)
+        .borderRadius(RAD_XS)
+        .backgroundColor(this.proto === 'redis' ? T_ACCENT : Color.Transparent)
+        .border({ width: 1, color: this.proto === 'redis' ? T_ACCENT : T_BORDER_SUBTLE })
+        .onClick((): void => {
+          this.switchProto('redis');
         })
       Text('Telnet')
         .fontSize(FONT_XS)
@@ -616,6 +649,129 @@ export struct SessionDialogView {
   removeTunnel(i: number): void {
     this.tunnels.splice(i, 1);
     this.tunnels = this.tunnels.slice();
+  }
+
+  // ── Redis 直连的专属参数 ────────────────────────────────────────────────────
+  // 地址与端口用上方那对通用输入（「主机」「端口」）—— 它本来就是「连到哪个地址」，
+  // 与 SSH 同级复用同一组字段；这里只放 Redis 特有的三项。
+  @Builder
+  redisSection() {
+    Column({ space: SP_S }) {
+      // 单机 / 集群：集群下右栏会额外采一次 CLUSTER INFO（集群状态 / 节点数），
+      // 且显示键数时会标注「本节点」——一个节点只掌握自己那部分键
+      Row({ space: SP_S }) {
+        Text('单机')
+          .fontSize(FONT_XS)
+          .fontColor(this.redisMode === 'standalone' ? Color.White : T_TEXT_PRIMARY)
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .height(28)
+          .borderRadius(RAD_XS)
+          .backgroundColor(this.redisMode === 'standalone' ? T_ACCENT : Color.Transparent)
+          .border({ width: 1, color: this.redisMode === 'standalone' ? T_ACCENT : T_BORDER_SUBTLE })
+          .onClick((): void => {
+            this.redisMode = 'standalone';
+          })
+        Text('集群')
+          .fontSize(FONT_XS)
+          .fontColor(this.redisMode === 'cluster' ? Color.White : T_TEXT_PRIMARY)
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .height(28)
+          .borderRadius(RAD_XS)
+          .backgroundColor(this.redisMode === 'cluster' ? T_ACCENT : Color.Transparent)
+          .border({ width: 1, color: this.redisMode === 'cluster' ? T_ACCENT : T_BORDER_SUBTLE })
+          .onClick((): void => {
+            this.redisMode = 'cluster';
+          })
+      }
+      .width('100%')
+
+      this.advNote('直连 RESP 协议，不需要远端安装 redis-cli。地址与端口填上面的「主机 / 端口」，'
+        + '认证用「用户名 / 密码」：6+ 的 ACL 两者都填，6 之前只填密码，实例没开认证就都留空。'
+        + '需要切库在控制台里敲 SELECT <库号>。')
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  // ── Redis 的跳板机 ────────────────────────────────────────────────────────
+  // 只在「目标实例从本机不可达、但某台 SSH 主机可达」时需要。
+  // 选一台**已保存的 SSH 会话**：连接时会在它上面开一条本地转发（-L），把 Redis 的
+  // host:port 转到本机，Redis 客户端连 127.0.0.1 即可；断开/关标签时自动撤销转发。
+  // 那台 SSH 会话自己若也配了跳板机，链路会自然串联（proxy_jump 在 native 是递归的）。
+  @Builder
+  redisJumpSection() {
+    Column({ space: SP_S }) {
+      Text('跳板机（可选）')
+        .fontSize(FONT_XS)
+        .fontColor(T_TEXT_SECONDARY)
+        .width('100%')
+      Column() {
+        Row() {
+          Text(this.redisJumpLabel())
+            .fontSize(FONT_S)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          SymbolGlyph($r('sys.symbol.chevron_down'))
+            .fontSize(FONT_XS)
+            .fontColor([T_TEXT_SECONDARY])
+            .width(30)
+            .height(30)
+            .onClick((): void => {
+              this.redisJumpOpen = !this.redisJumpOpen;
+            })
+        }
+        .width('100%')
+        .height(34)
+        .borderRadius(RAD_XS)
+        .border({ width: 1, color: T_BORDER_STRONG })
+        .backgroundColor('#33FFFFFF')
+        .padding({ left: SP_M, right: SP_XS })
+        if (this.redisJumpOpen) {
+          Column() {
+            Text('无（直接连接）')
+              .fontSize(FONT_XS)
+              .fontColor(this.redisJumpSessionId === '' ? T_ACCENT : T_TEXT_PRIMARY)
+              .width('100%')
+              .height(32)
+              .maxLines(1)
+              .onClick((): void => {
+                this.redisJumpSessionId = '';
+                this.redisJumpOpen = false;
+              })
+            // 候选与高级设置里那个跳板机同源：只列 SSH 会话，并排除正在编辑的自己
+            ForEach(this.jumpCandidates(), (s: Session) => {
+              Text(s.displayName())
+                .fontSize(FONT_XS)
+                .fontColor(s.id === this.redisJumpSessionId ? T_ACCENT : T_TEXT_PRIMARY)
+                .width('100%')
+                .height(32)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .onClick((): void => {
+                  this.redisJumpSessionId = s.id;
+                  this.redisJumpOpen = false;
+                })
+            }, (s: Session): string => 'rj' + s.id)
+          }
+          .width('100%')
+          .margin({ top: SP_XS })
+        }
+      }
+      .width('100%')
+      this.advNote('经跳板机时：先在选中的 SSH 会话上建一条本地转发（-L）再连实例，'
+        + '断开或关标签时自动撤销。目标实例只要「那台 SSH 主机」能连到就行。')
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  redisJumpLabel(): string {
+    const found = this.sessions.find((s: Session): boolean => s.id === this.redisJumpSessionId);
+    return found ? found.displayName() : '无（直接连接）';
   }
 
   @Builder
@@ -1675,6 +1831,10 @@ export struct SessionDialogView {
           Column({ space: SP_M }) {
             // 连接方式切换（SSH / Telnet / 串口 / RDP / VNC）
             this.protoTabs()
+            // Redis 直连的专属参数（地址与端口用下面的通用「主机 / 端口」行）
+            if (this.proto === 'redis') {
+              this.redisSection()
+            }
             this.labeledInput('名称', '例如：production web-01', this.name,
               (v: string): void => {
                 this.name = v;
@@ -1834,6 +1994,7 @@ export struct SessionDialogView {
                 .width('100%')
             }
 
+            // 用户名是 SSH / Telnet / RDP / **Redis（6+ 的 ACL 用户）** 的概念；串口与 VNC 没有
             if (this.proto !== 'serial' && this.proto !== 'vnc') {
               this.labeledInput('用户名', '留空则连接时提示输入', this.user,
                 (v: string): void => {
@@ -1968,6 +2129,17 @@ export struct SessionDialogView {
 
             // 高级（默认折叠）
             this.advancedSection()
+            } else if (this.proto === 'redis') {
+              // Redis 认证：6+ 的 ACL 是 AUTH <用户名> <口令>（用户名取上方的「用户名」），
+              // 6 之前只认 AUTH <口令>（用户名留空即可），实例没开认证就都留空。
+              // 只填密码 = 单参形式，两个字段的这层关系在 Redis 区的说明里也写了一遍。
+              this.labeledInput('密码',
+                this.isEditing ? '留空保持当前密码' : '未设密码则留空', this.password,
+                (v: string): void => {
+                  this.password = v;
+                }, true)
+              // 密码框下方：目标实例从本机不可达时，选一台 SSH 会话当跳板机
+              this.redisJumpSection()
             } else if (this.proto === 'telnet') {
               // Telnet：密码（连接后按提示自动发送）+ 终端字符集
               this.labeledInput('密码',

@@ -19,6 +19,8 @@ export struct MonitorDialog {
   // 加速卡 / 容器区块的显示开关（设置项 + 首轮能力嗅探结果，见 Index.accelCardsVisible）
   @Prop showAccel: boolean = true;
   @Prop showDocker: boolean = true;
+  // Redis 指标卡（活动会话是 Redis 会话时才显示，见 Index.redisSectionVisible）
+  @Prop showRedis: boolean = false;
   onClose: () => void = (): void => {};
   onSysInfo: () => void = (): void => {};
   onAbout: () => void = (): void => {};
@@ -49,6 +51,7 @@ export struct MonitorDialog {
       Column() {
         MonitorPanel({
           tab: this.tab,
+          showRedis: this.showRedis,
           showAccel: this.showAccel,
           showDocker: this.showDocker,
           onSysInfo: (): void => {

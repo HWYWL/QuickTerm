@@ -2,6 +2,7 @@
 // Rust 层暂只支持密码认证，私钥字段先持久化，Phase 4 接入
 import { util } from '@kit.ArkTS';
 import { T_DANGER, T_WARNING, T_SUCCESS } from './Theme';
+// Redis 直连的命令拼装在 model/RedisClient.ets 里（RESP 报文），本文件不参与
 
 // 环境标记：'' 未标记 | 'prod' 生产 | 'stage' 预发 | 'test' 测试
 // 用途是"防手抖"——连上生产机后终端加红边 + PROD 标识，敲危险命令前先愣一下。
@@ -88,6 +89,20 @@ export class Session {
   postLoginCommand: string = '';
   postLoginDelayMs: number = 1000;
 
+  // ── Redis 直连（proto === 'redis'）──────────────────────────────────
+  // 与 SSH 同级的独立协议：直连 host:port，走 RESP，**不需要远端有 redis-cli**。
+  // 连接地址就用上面的 host / port（它本来就是「连到哪个地址」），这里只放 Redis 特有的三项。
+  redisMode: string = 'standalone';  // 'standalone' 单机 | 'cluster' 集群
+  // 认证复用 user / password：Redis 6+ 的 ACL 是 AUTH <用户名> <口令>（两个都填），
+  // 6 之前只认 AUTH <口令>（用户名留空），没开认证就都留空。
+  // 口令只走 AUTH 报文，**不进任何命令行、不进 argv**。
+  // 库号不做成配置项：绝大多数实例只用 0 号库，需要切库在控制台敲 SELECT <n> 即可。
+  // 经跳板机连接：填一台**已保存的 SSH 会话**的 id（'' = 直连）。
+  // 实现不是「在 Redis 协议里做跳板」，而是借 native 的本地转发（-L）：在那台 SSH 会话上
+  // 把目标的 host:port 转到本机，RESP 客户端连 127.0.0.1 即可 —— 跳板链（该会话自己的
+  // proxy_jump）由 SSH 那套现成能力承担，Redis 这一侧一行 SSH 代码都不用写。
+  redisJumpSessionId: string = '';
+
   // ── 串口设置（proto === 'serial'）──────────────────────────────────
   portPath: string = '';        // 设备节点，如 /dev/ttyS0、/dev/ttyUSB0
   baudRate: number = 115200;    // 波特率
@@ -145,6 +160,8 @@ export class Session {
     s.postLoginEnabled = this.postLoginEnabled;
     s.postLoginCommand = this.postLoginCommand;
     s.postLoginDelayMs = this.postLoginDelayMs;
+    s.redisMode = this.redisMode;
+    s.redisJumpSessionId = this.redisJumpSessionId;
     s.tunnels = this.tunnels.map((t: TunnelRule): TunnelRule => {
       return { kind: t.kind, name: t.name, localHost: t.localHost,
         listenPort: t.listenPort, targetHost: t.targetHost, targetPort: t.targetPort };
@@ -186,6 +203,9 @@ export class Session {
     return this.host;
   }
 
+  // Redis 直连不需要在这里拼任何命令行：它不走 SSH、不依赖远端 redis-cli，
+  // 命令由 model/RedisClient.ets 以 RESP 报文直接发出（口令也走 AUTH 报文）。
+
   static fromObject(o: Record<string, Object>): Session {
     const s = new Session();
     s.id = (o['id'] as string) ?? '';
@@ -219,6 +239,18 @@ export class Session {
     s.postLoginEnabled = (o['postLoginEnabled'] as boolean) ?? false;
     s.postLoginCommand = (o['postLoginCommand'] as string) ?? '';
     s.postLoginDelayMs = (o['postLoginDelayMs'] as number) ?? 1000;
+    s.redisMode = ((o['redisMode'] as string) ?? '') === '' ? 'standalone' : (o['redisMode'] as string);
+    s.redisJumpSessionId = (o['redisJumpSessionId'] as string) ?? '';
+    // 跳板机会话的在线状态**不跨启动保留**，复位成 -1（未知 → 不画点）。
+    //
+    // 理由：红绿点靠 TCP 直连探测刷新，而跳板机会话没有直连探测路径（见 Index.probeTargetList），
+    // 只能由「本次进程内的连接结果」驱动（Index.markJumpSessionOnline）。于是持久化它
+    // 就等于把一次瞬时失败永久钉成小红点 —— 它不会被任何探测改写，而用户下次连上时
+    // 看到的仍是上次的红点，表现为「明明能正常连接，却一直标红」。
+    // 探测类会话不受影响：它们的点由探测决定，启动几秒内就会刷新。
+    if (s.jumpSessionId.length > 0 || s.redisJumpSessionId.length > 0) {
+      s.online = -1;
+    }
     s.portPath = (o['portPath'] as string) ?? '';
     s.baudRate = (o['baudRate'] as number) ?? 115200;
     s.dataBits = (o['dataBits'] as number) ?? 8;

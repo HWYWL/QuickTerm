@@ -47,6 +47,7 @@ import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, migrateWallpaperId,
   WALLPAPER_MASK_IMAGE } from '../model/Wallpaper';
 import { APP_THEME_DEFAULT, appThemeOf } from '../model/AppTheme';
 import { DialogShell } from '../view/DialogShell';
+import { RedisClientDialog } from '../view/RedisClientDialog';
 import { KeyBarDialog } from '../view/KeyBarDialog';
 import { WelcomeView } from '../view/WelcomeView';
 import { ActivityBar, ACT_SESSION, ACT_FILES, ACT_MONITOR, ACT_DOCKER,
@@ -109,6 +110,9 @@ import { TREND_POINTS, TREND_INTERVAL_MS, ALERT_STREAK, ALERT_DEDUP_MS, ALERT_NO
   RemoteSystemStats, RemoteLoadStats, RemoteCpuCoreStats, RemoteCpuStats, RemoteMemoryStats,
   RemoteNetworkStats, RemoteNetworkSummaryStats, RemoteDiskStats,
   RemoteMonitorStats } from '../model/remote/MonitorStatsTypes';
+import { RedisInfo, RedisClientRow, parseRedisStatus, parseRedisClients,
+  redisFailReason } from '../model/remote/RedisProtocolParser';
+import { RedisClient, RedisConnOpts } from '../model/RedisClient';
 import { QuickAuth, QuickPostLogin, QuickSshConfig, QuickTelnetConfig, QuickSerialConfig,
   RdpConnectCfg, RdpCertProbe, VncConnectCfg, VncCertProbe, VncScreenItem, VncDisplaySnapshot,
   EMPTY_VNC_DISPLAY, RDP_STATE_DISCONNECTED, RDP_STATE_CONNECTING, RDP_STATE_CONNECTED,
@@ -357,6 +361,8 @@ struct Index {
   // quick-exec 负载里没有 requestId，只能靠「同时只有一条命令在途」保证归属正确，
   // 所以这里与 aiExecWaiter 用同一套约定，互斥条件见 onQuickExec 的认领顺序。
   private dockerExecWaiter: ((r: QuickExecResult) => void) | null = null;
+  // 正在等待 quick-exec 回执的 Docker 写操作（见上）之外，Redis 直连不走这条通道：
+  // 它有自己的 RESP 客户端，回执按命令顺序认领（见 model/RedisClient.ets 的 waiters 队列）。
   // Docker 命令队列（见 DockerJob）：串行泵出，保证同一时刻只有一条在途
   private dockerQueue: DockerJob[] = [];
   private dockerJobRunning: boolean = false;
@@ -1277,6 +1283,20 @@ struct Index {
     // 数据直接写入 tab 的一级属性，MonitorPanel 经 @ObjectLink 直读自动刷新。
     this.monitorTimer = setInterval((): void => {
       const t = this.activeTab;
+      // Redis 直连会话必须在这道守卫**之前**处理：它没有 native session（sessionId 恒为空），
+      // 会被下面那句直接挡掉。它也不参与监控/进程/加速卡那几路采集，只需一次 RESP 查询。
+      if (t.redis !== null) {
+        const nowR = Date.now();
+        const busy = t.redisQuerying && nowR - t.lastRedisQuery < 10000;
+        if (t.connected && !busy && nowR - t.lastRedisQuery >= 5000) {
+          t.redisQuerying = true;
+          t.lastRedisQuery = nowR;
+          t.redis.queryInfo();
+          // 客户端列表与 INFO 同轮发出：同一条连接、FIFO 回执，不额外开通道也不加频率
+          t.redis.queryClients();
+        }
+        return;
+      }
       if (t.kind !== 'terminal' || !t.connected || t.sessionId === '') {
         return;
       }
@@ -1312,6 +1332,7 @@ struct Index {
         testNapi.quickProcQuery(t.sessionId);
         return;
       }
+
       // 加速卡/容器：采集脚本较重（nvidia-smi / npu-smi / docker ps -a），
       // 折叠期间只在容器相关界面（Docker 弹窗 / 左侧容器页）打开时才继续轮询。
       // 两段已由后端合并为一条通道（一次 exec），故这里只发一条请求，
@@ -1424,6 +1445,400 @@ struct Index {
   private dockerSectionVisible(): boolean {
     const tab = this.activeTab;
     return this.containerMonitorEnabled && (tab.dockerDetected || !tab.accelSniffDone);
+  }
+
+  // 本会话是不是 Redis 直连会话：决定右栏那张卡显不显示
+  private redisSectionVisible(): boolean {
+    const s = this.activeTab.session;
+    return s !== null && s.proto === 'redis';
+  }
+
+  // 右栏点了哪个客户端连接（'' = 没打开详情弹窗）。
+  // 走 AppStorage 广播而不是逐层传回调：详情弹窗必须挂在**页面**层（侧栏只有 200 多宽，
+  // 弹窗放进去会被裁掉），而页面与面板之间隔着 MonitorRail / MonitorDialog 两层 ——
+  // 广播少改三处，也不会出现「漏传一处就整条链路静默失效」。
+  @StorageLink('redisClientSel') redisClientSel: string = '';
+  // 上一次拿到的那行：按 id 找不到时（连接刚断开、刚好错过一轮轮询）退回它，
+  // 免得详情弹窗内容突然空掉
+  private redisClientLast: RedisClientRow | null = null;
+
+  private redisClientRow(): RedisClientRow {
+    for (const c of this.activeTab.redisClients) {
+      if (c.id === this.redisClientSel) {
+        this.redisClientLast = c;
+        return c;
+      }
+    }
+    const last = this.redisClientLast;
+    return last === null ? new RedisClientRow() : last;
+  }
+
+  /**
+   * 发起 Redis 连接。
+   *
+   * **不走 native**：没有 native session、没有 sessionId，连接与 RESP 协议都在
+   * model/RedisClient.ets 里，输出喂给 VtTerminal（终端只是渲染面）。
+   * 因此这里要自己把「连上之后」该做的事做全：撤看门狗、置状态、收起连接中弹窗。
+   *
+   * 两条路：直连，或经跳板机（先在那台 SSH 会话上开一条本地转发，再连 127.0.0.1）。
+   */
+  private startRedisConnect(tab: TermTab): void {
+    const s = tab.session;
+    if (s === null) {
+      return;
+    }
+    const port = parseInt(s.port);
+    const target = isNaN(port) || port <= 0 ? 6379 : port;
+    if (s.redisJumpSessionId !== '') {
+      this.startRedisViaJump(tab, s, target);
+      return;
+    }
+    this.redisConnectDirect(tab, s, s.host, target);
+  }
+
+  /**
+   * 经跳板机：借 native 现成的**本地转发（-L）**把「目标 host:port」转到本机，再照常连
+   * 127.0.0.1 —— Redis 侧完全不碰 SSH，跳板链由那台 SSH 会话自己承担
+   * （它的 proxy_jump 在 native 是递归串联的，所以「跳板机的跳板机」也自动成立）。
+   *
+   * 这是选择「不把 Redis 做进 native」之后，经跳板机仍然可行的那条路：
+   * 转发是 native 早已实现的能力，这里只负责「起转发 → 等就绪 → 连本机」。
+   */
+  private startRedisViaJump(tab: TermTab, s: Session, target: number): void {
+    const jump = this.sessions.find((x: Session): boolean => x.id === s.redisJumpSessionId);
+    if (jump === undefined) {
+      this.redisFail(tab, '跳板机会话不存在（可能已被删除）');
+      return;
+    }
+    const cfg = this.buildSshConfig(jump, tab.id);
+    if (cfg === null) {
+      this.redisFail(tab, '跳板机配置无效（私钥读取失败，或跳板机成环）');
+      return;
+    }
+    // 本地监听端口取随机高位端口：被占的话 native 会回隧道错误，提示里能带出来
+    // （比钉一个固定端口、撞车后静默失败要好）
+    const listenPort = 20000 + Math.floor(Math.random() * 20000);
+    const tunnelId = 'redis-jump-' + tab.id;
+    tab.redisTunnelId = tunnelId;
+    tab.redisTunnelPort = listenPort;
+    tab.redisTunnelState = 'starting';
+    const tunnelCfg: QuickTunnelConfig = {
+      id: tunnelId,
+      name: 'Redis ' + s.host + ':' + target,
+      tunnel_type: 'local',
+      connection_id: tab.id,
+      listen_port: listenPort,
+      target_host: s.host,
+      target_port: target,
+      bind_localhost: true
+    };
+    try {
+      testNapi.quickTunnelStart(JSON.stringify({ ssh: cfg, tunnel: tunnelCfg }));
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'redis tunnel start threw: %{public}s', JSON.stringify(e));
+      this.redisFail(tab, '跳板机转发启动失败');
+      return;
+    }
+    // 兜底：隧道迟迟不就绪不能让「连接中」一直转下去（正常 1 秒内就回 running）
+    setTimeout((): void => {
+      if (tab.redisTunnelState === 'starting' && tab.redis === null) {
+        this.stopRedisTunnel(tab);
+        this.redisFail(tab, '经跳板机转发超时（12 秒内未就绪）');
+      }
+    }, 12000);
+  }
+
+  /** 直连（或经已就绪的本地转发）：建 RESP 客户端并装配回调 */
+  private redisConnectDirect(tab: TermTab, s: Session, host: string, port: number): void {
+    const opts: RedisConnOpts = {
+      host: host,
+      port: port,
+      username: s.user.trim(),
+      password: s.password,
+      mode: s.redisMode === 'cluster' ? 'cluster' : 'standalone'
+    };
+    const c = new RedisClient(opts);
+    tab.redis = c;
+    c.onText = (t: string): void => {
+      this.redisAppend(tab, t);
+    };
+    c.onInfo = (text: string, err: string): void => {
+      this.applyRedisInfo(tab, text, err);
+    };
+    c.onClients = (text: string, err: string): void => {
+      this.applyRedisClients(tab, text, err);
+    };
+    c.onReady = (): void => {
+      this.clearConnectWatchdog(tab.id);
+      tab.connected = true;
+      tab.status = '已连接';
+      // Redis 不产生 native 的 EVT_CONNECTED，所以「经跳板机的会话」在这里自己标绿 ——
+      // 漏掉这句，选了跳板机的 Redis 就永远没有绿点（它也不参与直连探测）。
+      // 直连会话此调用为空操作（红绿点仍由探测决定）。
+      this.markJumpSessionOnline(tab.session, true);
+      if (tab.id === this.activeTabId) {
+        this.status = tab.status;
+      }
+      this.showConnecting = false;
+      this.tabs = this.tabs.slice();
+    };
+    c.onFail = (msg: string): void => {
+      this.redisFail(tab, msg);
+    };
+    c.onClosed = (reason: string): void => {
+      this.redisClosed(tab, reason);
+    };
+    c.connect();
+  }
+
+  /** Redis 连接失败：撤看门狗、写终端、必要时弹失败框（直连与经跳板机共用一条） */
+  private redisFail(tab: TermTab, msg: string): void {
+    this.clearConnectWatchdog(tab.id);
+    tab.connected = false;
+    tab.status = '连接失败';
+    // 与 SSH 侧同规矩：经跳板机的会话由连接结果标点（直连会话为空操作）
+    this.markJumpSessionOnline(tab.session, false);
+    // 失败原因同时写进终端与失败弹窗：终端里那份不会消失，便于回看
+    this.redisAppend(tab, msg + '\r\n');
+    if (tab.id === this.activeTabId) {
+      this.status = tab.status;
+    }
+    if (this.showConnecting) {
+      this.showConnecting = false;
+      this.connectFailMsg = msg;
+      this.showConnectFail = true;
+    }
+    this.tabs = this.tabs.slice();
+  }
+
+  private redisClosed(tab: TermTab, reason: string): void {
+    tab.connected = false;
+    tab.status = '已断开';
+    this.redisAppend(tab, '\r\n' + reason + '\r\n');
+    if (tab.id === this.activeTabId) {
+      this.status = tab.status;
+    }
+    this.tabs = this.tabs.slice();
+  }
+
+  /** 停掉经跳板机的那条本地转发（断开 / 关标签都要调，否则会一直挂在跳板机会话上） */
+  private stopRedisTunnel(tab: TermTab): void {
+    if (tab.redisTunnelId === '') {
+      return;
+    }
+    const id = tab.redisTunnelId;
+    tab.redisTunnelId = '';
+    tab.redisTunnelState = '';
+    try {
+      testNapi.quickTunnelStop(id);
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'stopRedisTunnel threw: %{public}s', JSON.stringify(e));
+    }
+  }
+
+  // ── 「测试连接」用的临时转发 ────────────────────────────────────────────────
+  // 测试没有标签页可挂，所以转发单独登记回调。同一时刻只允许一个测试在跑
+  // （testSession 里挡着），因此一个字段就够。
+  private redisTestTunnelId: string = '';
+  private redisTestTunnelCb: ((ready: boolean, msg: string) => void) | null = null;
+
+  /**
+   * 探一条 Redis 连接（直连的地址，或经转发后的本机端口）：建客户端 → 握手 → 立刻关掉。
+   * 与正式连接用**同一个** RedisClient，所以「测通了」就等于正式连接能通。
+   */
+  private redisProbe(host: string, port: number, s: Session, viaJump: boolean,
+    resolve: (v: string) => void): void {
+    const probe = new RedisClient({
+      host: host,
+      port: port,
+      username: s.user.trim(),
+      password: s.password,
+      mode: s.redisMode === 'cluster' ? 'cluster' : 'standalone'
+    });
+    let settled = false;
+    probe.onReady = (): void => {
+      if (!settled) {
+        settled = true;
+        probe.close();
+        resolve(viaJump ? '连接成功（经跳板机）' : '连接成功');
+      }
+    };
+    probe.onFail = (msg: string): void => {
+      if (!settled) {
+        settled = true;
+        probe.close();
+        resolve('连接失败：' + msg);
+      }
+    };
+    probe.onClosed = (): void => {
+      if (!settled) {
+        settled = true;
+        resolve('连接失败：已被对端关闭');
+      }
+    };
+    probe.connect();
+  }
+
+  /**
+   * 经跳板机的「测试连接」：与正式连接**同一条路** —— 先起临时转发，转发就绪后再探
+   * 本机端口，探完立刻撤掉转发。
+   *
+   * 为什么必须这么做：测试若只走直连分支，而目标只有经跳板机才可达，就会得出
+   * 「测试说连不上、保存后却能连上」这种自相矛盾的结论。探针与正式路径不一致，
+   * 比没有探针更糟 —— 它会把人引向错误的排查方向（去查密码、查实例）。
+   */
+  private redisTestViaJump(s: Session, target: number, resolve: (v: string) => void): void {
+    const jump = this.sessions.find((x: Session): boolean => x.id === s.redisJumpSessionId);
+    if (jump === undefined) {
+      resolve('连接失败：跳板机会话不存在（可能已被删除）');
+      return;
+    }
+    // 占位 connection_id：这条转发只服务于本次测试，不需要与任何标签关联
+    const cfg = this.buildSshConfig(jump, 'redis-probe');
+    if (cfg === null) {
+      resolve('连接失败：跳板机配置无效（私钥读取失败，或跳板机成环）');
+      return;
+    }
+    const listenPort = 20000 + Math.floor(Math.random() * 20000);
+    const tunnelId = 'redis-probe-' + Date.now();
+    this.redisTestTunnelId = tunnelId;
+    let settled = false;
+    const finish = (msg: string): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      this.redisTestTunnelId = '';
+      this.redisTestTunnelCb = null;
+      try {
+        testNapi.quickTunnelStop(tunnelId);
+      } catch (e) {
+        hilog.info(DOMAIN, 'quickcore', 'probe tunnel stop err');
+      }
+      resolve(msg);
+    };
+    this.redisTestTunnelCb = (ready: boolean, msg: string): void => {
+      if (!ready) {
+        finish('连接失败：经跳板机转发失败（' + msg + '）');
+        return;
+      }
+      this.redisProbe('127.0.0.1', listenPort, s, true, (m: string): void => {
+        finish(m);
+      });
+    };
+    const tunnelCfg: QuickTunnelConfig = {
+      id: tunnelId,
+      name: 'Redis 测试 ' + s.host + ':' + target,
+      tunnel_type: 'local',
+      connection_id: 'redis-probe',
+      listen_port: listenPort,
+      target_host: s.host,
+      target_port: target,
+      bind_localhost: true
+    };
+    try {
+      testNapi.quickTunnelStart(JSON.stringify({ ssh: cfg, tunnel: tunnelCfg }));
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'probe tunnel start threw: %{public}s', JSON.stringify(e));
+      finish('连接失败：跳板机转发启动失败');
+      return;
+    }
+    // 兜底：转发迟迟不就绪不能让测试一直转下去（正式连接里有同样的 12 秒兜底）
+    setTimeout((): void => {
+      finish('连接失败：经跳板机转发超时（12 秒内未就绪）');
+    }, 12000);
+  }
+
+  /**
+   * 往终端写文本：与 native 输出事件（terminal-output-{sid}）落地的是同一套三步 ——
+   * 写 VT、取帧、仅活动标签重绘。**三步都不能省**：屏幕内容完全由 VtTerminal 决定。
+   */
+  private redisAppend(tab: TermTab, text: string): void {
+    if (tab.vt === null || text.length === 0) {
+      return;
+    }
+    tab.vt.write(text);
+    const frame = tab.vt.getFrame();
+    tab.frame = frame;
+    if (tab.id === this.activeTabId) {
+      this.frame = frame;
+      this.scheduleDraw();
+    }
+  }
+
+  /** 右栏指标落地：解析成功则刷新数值，失败则记住人话原因 */
+  private applyRedisInfo(tab: TermTab, text: string, err: string): void {
+    const s = tab.session;
+    tab.redisQuerying = false;
+    if (text.length === 0) {
+      tab.redisInfo = null;
+      tab.redisErr = redisFailReason(err, '');
+      this.tabs = this.tabs.slice();
+      return;
+    }
+    const info: RedisInfo | null = parseRedisStatus(text, s === null ? 'standalone' : s.redisMode);
+    if (info === null) {
+      tab.redisInfo = null;
+      tab.redisErr = err.length > 0 ? redisFailReason(err, '') : '未取到数据';
+    } else {
+      tab.redisInfo = info;
+      tab.redisErr = '';
+      this.updateRedisCpu(tab, info);
+    }
+    this.tabs = this.tabs.slice();
+  }
+
+  /**
+   * Redis 的 CPU 占用率。
+   *
+   * INFO 只给**累计** CPU 秒（used_cpu_sys + used_cpu_user），单次采样算不出占用率 ——
+   * 必须用两次采样之间的增量除以真实间隔。首次采样没有基准，按「未知」(-1) 显示，
+   * 而不是显示 0：0 会被读成「不占 CPU」，与「还没测出来」是两件事。
+   * 结果按「占满一个核」为 100% 折算并封顶（Redis 主线程模型下通常远低于 100）。
+   */
+  private updateRedisCpu(tab: TermTab, info: RedisInfo): void {
+    const now = Date.now();
+    if (tab.redisCpuPrevAt > 0 && info.cpuSec >= 0 && tab.redisCpuPrevSec >= 0) {
+      const dtSec = (now - tab.redisCpuPrevAt) / 1000;
+      if (dtSec > 0.5) {
+        const usedSec = info.cpuSec - tab.redisCpuPrevSec;
+        tab.redisCpuPct = usedSec <= 0 ? 0 : Math.min(100, Math.round(usedSec / dtSec * 100));
+      }
+    } else {
+      tab.redisCpuPct = -1;
+    }
+    if (info.cpuSec >= 0) {
+      tab.redisCpuPrevSec = info.cpuSec;
+      tab.redisCpuPrevAt = now;
+    }
+  }
+
+  /**
+   * 右栏「客户端」一块落地（CLIENT LIST）—— 它是 Redis 会话下「进程」那一块的替代物。
+   *
+   * 排序与截断照进程区的取舍：连接数可能上千，整屏铺没有意义。按 omem（输出缓冲占用）
+   * 降序、同值再按 idle 升序，只留前 18 行 —— omem 大的那几条才是要看的问题连接
+   * （客户端不读数据、把 Redis 内存吃爆，就是从这个数字开始的）。
+   * 我们自己那条采集连接也照实留着（cmd=client|list），不做过滤。
+   */
+  private applyRedisClients(tab: TermTab, text: string, err: string): void {
+    if (text.length === 0) {
+      tab.redisClients = [];
+      tab.redisClientsErr = redisFailReason(err, '');
+      this.tabs = this.tabs.slice();
+      return;
+    }
+    const limit = 18;
+    const rows: RedisClientRow[] = parseRedisClients(text);
+    rows.sort((a: RedisClientRow, b: RedisClientRow): number => {
+      if (a.omem !== b.omem) {
+        return b.omem - a.omem;
+      }
+      return a.idle - b.idle;
+    });
+    tab.redisClients = rows.slice(0, limit);
+    tab.redisClientsErr = '';
+    this.tabs = this.tabs.slice();
   }
 
   // 设置里的两个开关：关掉即停止采集。重新打开时把嗅探状态清零重新探测一次 ——
@@ -1614,6 +2029,12 @@ struct Index {
     }
     this.activeTab = tab;
     this.activeTabId = id;
+    // Redis 直连没有 SFTP 通道：文件区（路径栏 + 目录树）对它永远是空的，
+    // 切过去时默认收起，把版面还给终端和右栏指标。用户仍可手动展开。
+    const rses = tab.session;
+    if (rses !== null && rses.proto === 'redis') {
+      this.sftpCollapsed = true;
+    }
     this.loadActive();
     this.syncRecordingState();
     this.refreshEnvBanner();
@@ -1724,6 +2145,9 @@ struct Index {
         this.getUIContext().getPromptAction().showToast({ message: '连接失败: ' + JSON.stringify(e).substring(0, 100) });
         return;
       }
+    } else if (proto === 'redis') {
+      // Redis 直连：不走 native（没有 native session），见 startRedisConnect 的说明
+      this.startRedisConnect(tab);
     } else {
       // 串口连接
       const cfg = this.buildSerialConfig(s, tab.id);
@@ -1797,13 +2221,33 @@ struct Index {
   }
 
   /**
+   * 该会话是否经跳板机接入。SSH 用 jumpSessionId、Redis 用 redisJumpSessionId ——
+   * 两套字段是各自协议的独立配置，但「本机不可直连、只能经跳板到达」这一点完全相同，
+   * 所以探测范围与红绿点必须**一视同仁**。
+   *
+   * 历史坑：这三处（探测范围 / 探测结果落账 / 连接结果标点）原先只认 jumpSessionId，
+   * 于是「选了跳板机的 Redis 会话」被当成直连会话：直连探测必然失败 → 永久小红点；
+   * 且连接成功也标不上绿（标点函数认不出它的跳板机字段）。新增跳板机字段时务必同步这里。
+   */
+  private usesJumpHost(s: Session): boolean {
+    return s.jumpSessionId.length > 0 || s.redisJumpSessionId.length > 0;
+  }
+
+  /**
    * 需要 TCP 直连探测的会话（"host:port,..."）。跳板机会话必须排除：
    * 目标机本身就不可直连（只能在跳板机上访问），直连探测必然失败，
    * 会把「能连上」的会话错标成离线小红点。
    */
   private probeTargetList(): string {
+    const skipped = this.sessions.filter((s: Session): boolean => this.usesJumpHost(s));
+    if (skipped.length > 0) {
+      // 留痕：本会话不参与探测，红绿点由连接结果驱动。「为什么这台一直不刷新」
+      // 只看 probe raw 是查不出来的（它根本不出现），必须在这里说明
+      hilog.info(DOMAIN, 'quickcore', 'probe skip (jump): %{public}s',
+        skipped.map((s: Session): string => s.displayName() + ' ' + s.host + ':' + s.port).join(' | '));
+    }
     return this.sessions
-      .filter((s: Session): boolean => s.jumpSessionId.length === 0)
+      .filter((s: Session): boolean => !this.usesJumpHost(s))
       .map((s: Session): string => s.host + ':' + s.port)
       .join(',');
   }
@@ -1812,9 +2256,12 @@ struct Index {
    * 跳板机会话的在线状态改由「最近一次连接结果」驱动（没有可用的探测路径）。
    * 非跳板机会话不做处理：它们的红绿点仍由 TCP 探测决定，避免登录密码错等
    * 「主机在线但认证失败」的情况把点误染成红色。
+   *
+   * 判据必须走 usesJumpHost（含 Redis 的 redisJumpSessionId）：只认 jumpSessionId 时，
+   * 选了跳板机的 Redis 会话永远标不上绿点。
    */
   private markJumpSessionOnline(session: Session | null, ok: boolean): void {
-    if (!session || session.jumpSessionId.length === 0) {
+    if (!session || !this.usesJumpHost(session)) {
       return;
     }
     const next = ok ? 1 : 0;
@@ -1822,6 +2269,8 @@ struct Index {
       return;
     }
     session.online = next;
+    hilog.info(DOMAIN, 'quickcore', 'jump online %{public}s -> %{public}d',
+      session.displayName(), next);
     this.sessions = this.sessions.slice();
     this.saveAll();
   }
@@ -1851,8 +2300,10 @@ struct Index {
 
   // 构造 quickterm SshConfig（含认证信息与跳板机链）；key 认证读私钥失败、
   // 或跳板机配置不可用（缺失 / 非 SSH / 成环 / 超深）返回 null（调用方负责提示）
-  buildSshConfig(s: Session, connectionId: string): QuickSshConfig | null {
-    const cfg = this.buildSshConfigBase(s, connectionId);
+  //
+  // forTest：供「测试连接」使用（见下方 buildSshConfigBase 的说明）。正式连接一律不传。
+  buildSshConfig(s: Session, connectionId: string, forTest: boolean = false): QuickSshConfig | null {
+    const cfg = this.buildSshConfigBase(s, connectionId, forTest);
     if (cfg === null) {
       return null;
     }
@@ -1863,7 +2314,12 @@ struct Index {
   }
 
   // 会话自身字段（不含跳板机）；key 认证读私钥失败返回 null
-  private buildSshConfigBase(s: Session, connectionId: string): QuickSshConfig | null {
+  //
+  // forTest 存在的理由：测试连接与正式连接必须**共用这份构造**，否则会出现
+  // 「测试说连不上、正式却能连上」这类自相矛盾的结论（私钥认证就踩过：测试里曾
+  // 手搓一份只带密码的配置，于是密钥登录的会话永远测不通）。测试只是同一份配置的
+  // 两种**副作用开关**：不下发 post_login、不启用断线重连。
+  private buildSshConfigBase(s: Session, connectionId: string, forTest: boolean = false): QuickSshConfig | null {
     let auth: QuickAuth;
     if (s.auth === 'key') {
       const keyData = this.loadKeyData(s.keyPath);
@@ -1882,13 +2338,17 @@ struct Index {
       auth: auth,
       encoding: s.charset.length > 0 ? s.charset : 'UTF-8',
       connection_id: connectionId,
-      reconnect_enabled: s.sshReconnect,
+      // 测试不启用断线重连：开着它，认证失败会被原生侧按重试策略反复重连，
+      // 15 秒测试窗口耗尽后只会报「连接超时」，把真正的原因（认证失败 / 主机不可达）盖掉
+      reconnect_enabled: forTest ? false : s.sshReconnect,
       reconnect_max_attempts: s.sshReconnectMaxAttempts > 0 ? s.sshReconnectMaxAttempts : 5,
-      reconnect_tmux: s.sshTmuxAttach,
+      reconnect_tmux: forTest ? false : s.sshTmuxAttach,
       reconnect_tmux_session: s.sshTmuxSession,
     };
     // 登录后自动执行：命令非空才下发，否则不带该字段（Rust 侧即不执行）
-    if (s.postLoginEnabled && s.postLoginCommand.trim().length > 0) {
+    // 测试不下发它：post_login 通常是「进容器 / 起日志 / 切目录」这类**有副作用**的命令，
+    // 点一下「测试连接」不应该真的把它们跑一遍
+    if (!forTest && s.postLoginEnabled && s.postLoginCommand.trim().length > 0) {
       cfg.post_login = {
         command: s.postLoginCommand,
         delay_ms: s.postLoginDelayMs > 0 ? s.postLoginDelayMs : 1000,
@@ -2207,6 +2667,23 @@ struct Index {
   }
 
   disconnectActive(): void {
+    // Redis 直连：关掉 socket 即可（没有 native session 要断）。
+    // 经跳板机时那条本地转发要一并撤掉（非 Redis 会话时是 no-op）
+    this.stopRedisTunnel(this.activeTab);
+    const rt = this.activeTab.redis;
+    if (rt !== null) {
+      rt.close();
+      this.activeTab.redis = null;
+      this.activeTab.connected = false;
+      this.activeTab.status = '未连接';
+      this.activeTab.redisInfo = null;
+      this.activeTab.redisErr = '';
+      if (this.activeTab.id === this.activeTabId) {
+        this.status = this.activeTab.status;
+      }
+      this.tabs = this.tabs.slice();
+      return;
+    }
     // RDP 独立弹窗优先
     if (this.isRdpActive()) {
       this.disconnectRdp();
@@ -2223,6 +2700,15 @@ struct Index {
       return;
     }
     this.clearConnectWatchdog(id);
+    // Redis 直连：没有 native session，必须自己关 socket，否则连接会一直挂着。
+    // 转发（经跳板机时）也要撤 —— 放在 if 之外：转发已起但客户端还没建立的中间态
+    // 同样要收掉，否则它会一直挂在跳板机会话上
+    this.stopRedisTunnel(tab);
+    const rc = tab.redis;
+    if (rc !== null) {
+      rc.close();
+      tab.redis = null;
+    }
     if (tab.connected || tab.sessionId !== '') {
       testNapi.quickDisconnect(tab.sessionId);
     }
@@ -2250,6 +2736,14 @@ struct Index {
       if (tab.sessionId === this.activeTab.sessionId) {
         this.termRecording = false;
       }
+    }
+    // Redis 直连的 socket 同样要在这里收掉（本函数是「关掉全部」那条路），
+    // 经跳板机时那条转发也要撤
+    this.stopRedisTunnel(tab);
+    const rall = tab.redis;
+    if (rall !== null) {
+      rall.close();
+      tab.redis = null;
     }
     if (tab.connected || tab.sessionId !== '') {
       testNapi.quickDisconnect(tab.sessionId);
@@ -5349,6 +5843,49 @@ struct Index {
   // 更新 state / msg；closed 时移除。事件是全局的（隧道按 connection_id 归属标签）。
   private onQuickTunnelState(s: QuickTunnelState): void {
     hilog.info(DOMAIN, 'quickcore', 'tunnel state id=%{public}s status=%{public}s', s.tunnelId, s.status);
+    // 「测试连接」起的临时转发先认领：它没有标签，靠 redisTestTunnelId 单点登记。
+    // 认领后交给测试流程（就绪 → 探本机端口；失败 → 结束测试）
+    if (s.tunnelId === this.redisTestTunnelId && this.redisTestTunnelCb !== null) {
+      const cb = this.redisTestTunnelCb;
+      if (s.status === 'running') {
+        cb(true, '');
+      } else if (s.status === 'error' || s.status === 'stopped' || s.status === 'closed') {
+        const why = s.error !== undefined && s.error !== null && s.error.length > 0
+          ? s.error : s.status;
+        cb(false, why);
+      }
+      return;
+    }
+    // Redis 经跳板机的那条转发先认领：它是 Redis 连接的内部实现，不进 tab.tunnels
+    // 那份「用户管理的隧道」列表，否则会在隧道 UI 里凭空多出一条且用户不知道该不该关
+    const rtab = this.tabs.find((t: TermTab): boolean => t.redisTunnelId === s.tunnelId);
+    if (rtab !== undefined) {
+      rtab.redisTunnelState = s.status;
+      if (s.status === 'running') {
+        // 转发就绪 —— 现在才连（连的是本机端口，与直连是同一段代码）
+        if (rtab.redis === null && rtab.redisTunnelPort > 0) {
+          const rs = rtab.session;
+          if (rs !== null) {
+            this.redisConnectDirect(rtab, rs, '127.0.0.1', rtab.redisTunnelPort);
+          }
+        }
+      } else if (s.status === 'error' || s.status === 'stopped' || s.status === 'closed') {
+        const why = s.error !== undefined && s.error !== null && s.error.length > 0
+          ? s.error : s.status;
+        const rc = rtab.redis;
+        if (rc === null) {
+          this.stopRedisTunnel(rtab);
+          this.redisFail(rtab, '经跳板机连接失败：' + why);
+        } else {
+          // 已连上之后转发才断：客户端留着也发不出数据，直接收掉并说明原因
+          rtab.redis = null;
+          rc.close();
+          this.stopRedisTunnel(rtab);
+          this.redisClosed(rtab, '跳板机转发已断开：' + why);
+        }
+      }
+      return;
+    }
     const state = mapTunnelRuntimeState(s.status);
     for (const tab of this.tabs) {
       const idx = tab.tunnels.findIndex((t: TunnelInfo): boolean => t.key === s.tunnelId);
@@ -5406,8 +5943,10 @@ struct Index {
         const r = JSON.parse(probeStr) as ProbeResult;
         let changed = false;
         this.sessions.forEach((s: Session): void => {
-          // 跳板机会话不参与直连探测（见 probeTargetList），探测结果也不能落到它们头上
-          if (s.jumpSessionId.length > 0) {
+          // 跳板机会话不参与直连探测（见 probeTargetList），探测结果也不能落到它们头上。
+          // 判据走 usesJumpHost：Redis 的跳板机字段是 redisJumpSessionId，漏掉它就会把
+          // 一台「经跳板才能到达」的 Redis 按直连探测结果标成离线
+          if (this.usesJumpHost(s)) {
             return;
           }
           if (s.host === r.host && parseInt(s.port || '22') === r.port && s.online !== (r.ok ? 1 : 0)) {
@@ -5860,12 +6399,25 @@ struct Index {
         }
         return;
       }
-      if (proto !== 'ssh' && proto !== 'telnet' && proto !== 'serial') {
-        resolve(proto.toUpperCase() + ' 连接暂未支持');
+      // Redis：测试必须与正式连接走**同一条路** —— 选了跳板机就先起临时转发再探本机端口。
+      // 只走直连分支的话，目标只有经跳板机可达时会得出「测试说连不上、保存后却能连上」
+      // 这种自相矛盾的结论（用户踩到过），比没有探针更糟。
+      if (proto === 'redis') {
+        if (this.redisTestTunnelCb !== null) {
+          resolve('已有测试进行中');
+          return;
+        }
+        const rport = parseInt(s.port);
+        const target = isNaN(rport) || rport <= 0 ? 6379 : rport;
+        if (s.redisJumpSessionId !== '') {
+          this.redisTestViaJump(s, target, resolve);
+        } else {
+          this.redisProbe(s.host, target, s, false, resolve);
+        }
         return;
       }
-      if (s.auth === 'key') {
-        resolve('私钥认证暂未支持，请使用密码');
+      if (proto !== 'ssh' && proto !== 'telnet' && proto !== 'serial') {
+        resolve(proto.toUpperCase() + ' 连接暂未支持');
         return;
       }
       if (this.testSid !== '') {
@@ -5878,18 +6430,12 @@ struct Index {
         this.finishTest('连接超时', true);
       }, 15000);
       if (proto === 'ssh') {
-        const cfg: QuickSshConfig = {
-          name: s.displayName(),
-          host: s.host,
-          port: parseInt(s.port || '22'),
-          username: s.user,
-          auth: { type: 'password', password: s.password },
-          encoding: 'UTF-8',
-          connection_id: 'test:' + Date.now(),
-        };
-        // 经跳板机访问的会话必须带着 proxy_jump 测试，否则直连目标机必然测不通
-        if (!this.attachProxyJump(cfg, s, new Set<string>(), 0)) {
-          this.finishTest('跳板机配置无效，请检查跳板机会话（须为 SSH，且不可成环）', false);
+        // 与正式连接共用同一份构造（私钥 / passphrase / .enc 解密 / 跳板机链全都在里面）——
+        // 测试另手搓一份配置必然会与正式连接漂移，「密钥登录能连、测试却说暂不支持」就是这么来的。
+        // forTest 只关掉两件不该在测试里发生的事：post_login 与断线重连
+        const cfg = this.buildSshConfig(s, 'test:' + Date.now(), true);
+        if (cfg === null) {
+          this.finishTest('配置无效：私钥读取失败，或跳板机不可用（须为 SSH，且不可成环）', false);
           return;
         }
         testNapi.quickCreateSession(JSON.stringify(cfg));
@@ -9971,6 +10517,13 @@ struct Index {
     if (this.frame.viewOffset > 0) {
       this.setViewOffset(0);
     }
+    // Redis 直连：输入不进 native（没有远端 shell 做回显），
+    // 交给 RESP 客户端自己行编辑并回显。位置在 cd 补全拦截之前 —— 那套是 shell 语义。
+    const rtab = this.activeTab.redis;
+    if (rtab !== null) {
+      rtab.feedKeys(bytes);
+      return;
+    }
     if (this.cdPopupOpen && this.activeTab.connected) {
       // 单字节导航键：Enter 确认 / Esc 关闭（Esc 仍发往 shell）。
       // Tab 不在此拦截：必须透传给 shell 走 bash readline 原生补全。
@@ -13253,6 +13806,7 @@ struct Index {
               // 与右栏同一份进程/资源数据：左栏占用大屏空白，右栏保持原样
               MonitorPanel({
                 tab: this.activeTab,
+                showRedis: this.redisSectionVisible(),
                 showAccel: this.accelCardsVisible(),
                 showDocker: this.dockerSectionVisible(),
                 onProcTap: (p: ProcRow): void => {
@@ -13485,6 +14039,7 @@ struct Index {
           MonitorRail({
             collapsed: $monitorCollapsed,
             tab: this.activeTab,
+            showRedis: this.redisSectionVisible(),
             showAccel: this.accelCardsVisible(),
             showDocker: this.dockerSectionVisible(),
             initialWidth: this.monitorRailWidth,
@@ -13670,10 +14225,21 @@ struct Index {
       if (this.showAiExecConfirm) {
         this.aiExecConfirmDialog()
       }
+      // Redis 客户端详情：由右栏「客户端」点行触发（面板只写 redisClientSel 这个广播值）
+      if (this.redisClientSel !== '') {
+        RedisClientDialog({
+          c: this.redisClientRow(),
+          dialogOpacity: this.dialogOpacity,
+          onClose: (): void => {
+            this.redisClientSel = '';
+          },
+        })
+      }
       if (this.showMonitor) {
         MonitorDialog({
           tab: this.activeTab,
           dialogOpacity: this.dialogOpacity,
+          showRedis: this.redisSectionVisible(),
           showAccel: this.accelCardsVisible(),
           showDocker: this.dockerSectionVisible(),
           onProcTap: (p: ProcRow): void => {
