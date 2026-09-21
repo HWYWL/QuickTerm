@@ -80,7 +80,10 @@ import { RecStartReq, RecRotationReq, RecContextReq, REC_ROT_SIZE, REC_MODE_RAW,
   REC_MODE_TRANSCRIPT } from '../model/RecConfig';
 import { AiResultDialog } from '../view/AiResultDialog';
 import { AiChatPanel } from '../view/AiChatPanel';
+import { PluginCenterDialog } from '../view/PluginCenterDialog';
 import { AiStore } from '../model/ai/AiStore';
+import { PluginStore, PLUGIN_PREF_KEY, PLUGIN_DASHBOARD, PLUGIN_DOCKER,
+  PLUGIN_BATCH_EXEC, PLUGIN_SNIPPETS, PLUGIN_SSH_KEYS, defaultEnabledIds } from '../model/Plugin';
 import { AiCustomAction, AiHistoryEntry, AiSettings, AiTurn, AI_MAX_CTX_TURNS,
   AI_TOOL_MAX_ROUNDS, aiToolDefs, AI_MONITOR_TOOL_NAME, AI_CONTAINERS_TOOL_NAME,
   AI_REMOTE_DIR_TOOL_NAME, enabledAiActions, findAiAction } from '../model/ai/AiTypes';
@@ -297,6 +300,13 @@ struct Index {
   @State showUIPrefs: boolean = false;
   // SSH 密钥管理弹窗（顶部工具栏钥匙按钮入口）
   @State showKeys: boolean = false;
+  // 插件中心弹窗（顶部工具栏 puzzle 图标入口，占原「批量命令执行」图标的位置）
+  @State showPluginCenter: boolean = false;
+  // 启用中的插件 id。真值是 pluginStore（默认值 + 覆盖项），这里只是给 UI 用的镜像 ——
+  // @State 数组整体重新赋值才会触发刷新，写法与其余集合类状态一致。
+  // 初值取「全默认」而不是空数组：留空会让首帧与存储层的判断不一致（工具栏图标先按
+  // 全停用渲染），且一旦读回失败就永久停在「全停用」，用户拨一下开关三个会一起亮
+  @State pluginEnabledIds: string[] = defaultEnabledIds();
   // 设置弹窗打开时定位到的分类（-1 = 默认「字体」；侧栏 AI 面板的「设置」置为 11 = AI 助手）
   @State uiPrefSel: number = -1;
   // AI 助手（终端选中内容 → 大模型）
@@ -741,6 +751,79 @@ struct Index {
     return this.wallpaper.startsWith('img:') || this.wallpaper === 'custom';
   }
 
+  // ── 插件中心（启停 + 打开）────────────────────────────────────────────
+  // 清单与默认值在 model/Plugin.ets；这里只管「读状态、落盘、按 id 分派打开」
+  private pluginStore: PluginStore = new PluginStore();
+
+  pluginOn(id: string): boolean {
+    return this.pluginEnabledIds.includes(id);
+  }
+
+  private setPluginEnabled(id: string, on: boolean): void {
+    this.pluginStore.setOn(id, on);
+    this.pluginEnabledIds = this.pluginStore.enabledIds();
+    if (this.uiPrefs.isReady()) {
+      try {
+        this.uiPrefs.put(PLUGIN_PREF_KEY, this.pluginStore.toJson());
+        this.uiPrefs.flush();
+      } catch (e) {
+        hilog.error(DOMAIN, 'quickcore', 'save plugins err');
+      }
+    }
+    // 停用某个插件时，若它对应的窗口正开着，一并收起 —— 否则界面上会留一个
+    // 「已停用却还能用」的窗口，开关就显得自相矛盾
+    if (!on) {
+      this.closePluginSurfaces(id);
+    }
+  }
+
+  // 收起某插件已经打开的窗口。只关它自己那一项，不碰其它窗口 ——
+  // 批量命令执行在跑任务时故意不关（与 onBackPress 同一条约定：
+  // 面板只是结果视图，收起容易被误解为「已中止」）
+  private closePluginSurfaces(id: string): void {
+    if (id === PLUGIN_SNIPPETS) {
+      this.showSnippets = false;
+    } else if (id === PLUGIN_DASHBOARD) {
+      this.showDashboard = false;
+    } else if (id === PLUGIN_DOCKER) {
+      this.showDocker = false;
+      this.activeTab.dockerInspectId = '';
+    } else if (id === PLUGIN_SSH_KEYS) {
+      this.showKeys = false;
+    }
+  }
+
+  // 打开某个插件。分派集中在这一处，插件中心只负责把 id 递过来 ——
+  // 这样新增 open 类插件只需改这里，不必碰 UI
+  private openPlugin(id: string): void {
+    if (id === PLUGIN_BATCH_EXEC) {
+      // 打开前主动重探测一次，确保离线标红状态最新（原 onBatchExec 的行为）
+      const probeList = this.probeTargetList();
+      if (probeList.length > 0) {
+        testNapi.probeHosts(probeList);
+      }
+      this.showPluginCenter = false;
+      this.showBatchExec = true;
+    } else if (id === PLUGIN_SNIPPETS) {
+      this.showPluginCenter = false;
+      this.showSnippets = true;
+    } else if (id === PLUGIN_DASHBOARD) {
+      // 与原工具栏入口同一套动作：打开前重算快照并扫一次录像目录，保证看到的是当前数据；
+      // 顺带把挂起的计数落一次盘（写盘是 5 秒合并的，见 AssetStats）
+      AssetStats.flushNow();
+      this.assetRefresh();
+      this.showPluginCenter = false;
+      this.showDashboard = true;
+    } else if (id === PLUGIN_DOCKER) {
+      // openDocker 自己会置 showDocker 并触发一次完整采集（面板要显示容器尺寸）
+      this.showPluginCenter = false;
+      this.openDocker();
+    } else if (id === PLUGIN_SSH_KEYS) {
+      this.showPluginCenter = false;
+      this.showKeys = true;
+    }
+  }
+
   loadTermPrefs(): void {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -821,6 +904,11 @@ struct Index {
         this.uiPrefs.flush();
       } catch (e) {
       }
+      // 插件开关：存的是「与默认值不同的项」，key 不存在 = 全部走清单默认值。
+      // 这两行是「重启后恢复插件状态」的唯一入口，必须在 loadTermPrefs 里 ——
+      // 缺了它 enabledIds() 就只能按默认值重算，表现为「拨一下开关三个插件一起亮」
+      this.pluginStore.load(this.uiPrefs.getString(PLUGIN_PREF_KEY, ''));
+      this.pluginEnabledIds = this.pluginStore.enabledIds();
       // 三栏折叠状态持久化（默认都展开显示）
       this.sidebarCollapsed = this.uiPrefs.getBool('sidebarCollapsed', false);
       // 左侧功能栏停留页（默认「会话」）
@@ -1274,7 +1362,8 @@ struct Index {
       || this.showSnippets || this.showTransferManager || this.showUIPrefs
       || this.showAiResult || this.showHlDialog || this.showTunnelDialog
       || this.showBatchExec || this.showMfaPrompt || this.showQuickAuth
-      || this.showQuickOtp || this.showKeys;
+      || this.showQuickOtp || this.showKeys
+      || this.showPluginCenter;
   }
 
   // 是否有活跃的 RDP 远程桌面会话（独立弹窗，不占用标签页）
@@ -8461,6 +8550,10 @@ struct Index {
       this.showRecManager = false;
       return true;
     }
+    if (this.showPluginCenter) {
+      this.showPluginCenter = false;
+      return true;
+    }
     if (this.showKeys) {
       this.showKeys = false;
       return true;
@@ -12811,14 +12904,15 @@ struct Index {
               onDocker: (): void => {
               this.openDocker();
               },
-            onBatchExec: (): void => {
-              // 打开弹窗时主动重探测一次，确保离线标红状态最新
-              const probeList = this.probeTargetList();
-              if (probeList.length > 0) {
-                testNapi.probeHosts(probeList);
-              }
-              this.showBatchExec = true;
+            // 插件中心入口（原「批量命令执行」图标位置）：打开后由用户挑插件
+            onPlugins: (): void => {
+              this.showPluginCenter = true;
             },
+            // 插件开关 → 工具栏图标显隐（停用的插件不在工具栏留图标）
+            dashboardEnabled: this.pluginOn(PLUGIN_DASHBOARD),
+            dockerEnabled: this.pluginOn(PLUGIN_DOCKER),
+            snippetsEnabled: this.pluginOn(PLUGIN_SNIPPETS),
+            keysEnabled: this.pluginOn(PLUGIN_SSH_KEYS),
           })
           // 录制状态条：任一会话在录制时常驻显示（当前会话给出时长与停止入口）
           if (this.recordingTabIds().length > 0) {
@@ -13212,6 +13306,21 @@ struct Index {
           connected: this.keyTargets(),
           onClose: (): void => {
             this.showKeys = false;
+          },
+        })
+      }
+      if (this.showPluginCenter) {
+        PluginCenterDialog({
+          enabledIds: this.pluginEnabledIds,
+          dialogOpacity: $dialogOpacity,
+          onToggle: (id: string, on: boolean): void => {
+            this.setPluginEnabled(id, on);
+          },
+          onOpen: (id: string): void => {
+            this.openPlugin(id);
+          },
+          onClose: (): void => {
+            this.showPluginCenter = false;
           },
         })
       }

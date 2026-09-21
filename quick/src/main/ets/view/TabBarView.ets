@@ -24,7 +24,15 @@ export struct TabBarView {
   onDashboard: () => void = () => {};
   // 容器管理（原先挂在最左侧功能栏，现移到工具栏资产图标右侧）
   onDocker: () => void = () => {};
-  onBatchExec: () => void = () => {};
+  // 插件中心（原「批量命令执行」图标的位置）：批量命令执行、命令片段、SSH 密钥等
+  // 都已收进插件中心，工具栏只留这一个统一入口
+  onPlugins: () => void = () => {};
+  // 插件开关：被停用的插件连工具栏图标一起隐藏 —— 否则插件中心里的开关只是个装饰。
+  // 默认 true，老配置不变
+  @Prop dashboardEnabled: boolean = true;
+  @Prop dockerEnabled: boolean = true;
+  @Prop snippetsEnabled: boolean = true;
+  @Prop keysEnabled: boolean = true;
   onContextMenu: (id: string, x: number, y: number) => void =
     (_id: string, _x: number, _y: number) => {};
   onReorder: (id: string, dir: number) => boolean = (_id: string, _dir: number): boolean => false;
@@ -193,53 +201,67 @@ export struct TabBarView {
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
 
+      // 插件中心入口（原先「批量命令执行」图标的位置，现挪到资产大盘之前 ——
+      // 它是「功能总入口」，排在手动的「按需查看」类图标前面）。
+      // 用 puzzle 而非继续用 square_grid_2x2：后者是批量执行自己的图标（仍在插件中心里
+      // 表示该插件），拼图块才是「插件」的通用隐喻。名字取自系统符号库实有清单。
+      PressableIcon({
+        icon: $r('sys.symbol.puzzle'),
+        tip: '插件中心',
+        onTap: (): void => {
+          this.onPlugins();
+        },
+      })
+
       // 服务器监控大盘按钮（聚合所有会话的在线状态与监控指标）
       // 用自绘 SVG（app.media.ic_asset）而非系统符号：symbol.pc 只是一台显示器，
       // 表达不了「资产」这层业务含义。走 PressableImageIcon 以共用同一套尺寸约定。
-      PressableImageIcon({
-        icon: $r('app.media.ic_asset'),
-        tip: '资产大盘',
-        onTap: (): void => {
-          this.onDashboard();
-        },
-      })
+      // 已纳入插件中心（默认开启），显隐由插件开关控制
+      if (this.dashboardEnabled) {
+        PressableImageIcon({
+          icon: $r('app.media.ic_asset'),
+          tip: '资产大盘',
+          onTap: (): void => {
+            this.onDashboard();
+          },
+        })
+      }
 
       // 容器管理（Docker）：从最左侧功能栏挪来的 —— 它是低频的「按需查看」，
       // 占着左侧常驻的一级入口不划算，放在资产右侧的手动操作区更合适。
-      PressableImageIcon({
-        icon: $r('app.media.ic_docker'),
-        tip: '容器管理',
-        onTap: (): void => {
-          this.onDocker();
-        },
-      })
-
-      // 批量命令执行按钮（多选服务器并行执行）
-      PressableIcon({
-        icon: $r('sys.symbol.square_grid_2x2'),
-        tip: '批量命令执行',
-        onTap: (): void => {
-          this.onBatchExec();
-        },
-      })
+      // 已纳入插件中心（默认开启），显隐由插件开关控制
+      if (this.dockerEnabled) {
+        PressableImageIcon({
+          icon: $r('app.media.ic_docker'),
+          tip: '容器管理',
+          onTap: (): void => {
+            this.onDocker();
+          },
+        })
+      }
 
       // 命令片段按钮（点击弹出片段面板：发送常用命令到当前终端）
-      PressableIcon({
-        icon: $r('sys.symbol.keyboard'),
-        tip: '命令片段',
-        onTap: (): void => {
-          this.onSnippets();
-        },
-      })
+      // 由插件中心的开关键控制显隐（停用 → 入口一并收起，避免开关形同装饰）
+      if (this.snippetsEnabled) {
+        PressableIcon({
+          icon: $r('sys.symbol.keyboard'),
+          tip: '命令片段',
+          onTap: (): void => {
+            this.onSnippets();
+          },
+        })
+      }
 
       // SSH 密钥管理按钮（生成 / 导入 / 查看公钥 / 装到服务器）
-      PressableIcon({
-        icon: $r('sys.symbol.key'),
-        tip: 'SSH 密钥',
-        onTap: (): void => {
-          this.onKeys();
-        },
-      })
+      if (this.keysEnabled) {
+        PressableIcon({
+          icon: $r('sys.symbol.key'),
+          tip: 'SSH 密钥',
+          onTap: (): void => {
+            this.onKeys();
+          },
+        })
+      }
 
       // 设置按钮（顶部工具栏齿轮；菜单由 Index 按本按钮窗口坐标自绘定位）
       PressableIcon({
