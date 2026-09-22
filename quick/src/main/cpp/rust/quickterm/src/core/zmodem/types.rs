@@ -59,6 +59,15 @@ pub enum ZmodemEvent {
         direction: ZmodemDirection,
         #[serde(rename = "fileCount")]
         file_count: u32,
+        /// 远端拒绝接收、因而**没有传过去**的文件名（上传方向）。
+        ///
+        /// lrzsz 的 `rz` 默认是 protect：目标文件已存在就不写，除非本机带 `-y`（或发送端在
+        /// ZFILE 里请求 clobber 且不被 `-p`/受限模式覆盖）。协议上这只影响这一个文件，
+        /// 所以传输照常收尾 —— 前端必须把这份名单明确告诉用户，不能只说「已发送 N 个」。
+        ///
+        /// 空列表不序列化：下载方向永远为空，前端也能把缺失字段当空数组处理。
+        #[serde(rename = "skippedFiles", skip_serializing_if = "Vec::is_empty")]
+        skipped_files: Vec<String>,
     },
     /// The ZMODEM session failed.
     Failed { reason: String },

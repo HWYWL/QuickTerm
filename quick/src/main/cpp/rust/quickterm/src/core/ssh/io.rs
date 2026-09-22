@@ -11,8 +11,8 @@ use crate::core::terminal_session::{
     TerminalOutputDecoder, encode_terminal_input, split_startup_passthrough,
 };
 use crate::core::zmodem::{
-    ZmodemAction, ZmodemDetectResult, ZmodemDetector, ZmodemDirection, ZmodemDownloadOoDrain,
-    ZmodemEvent, ZmodemTransfer, ZmodemUploadDrain, start_zmodem_transfer,
+    ZmodemAbortDrain, ZmodemAction, ZmodemDetectResult, ZmodemDetector, ZmodemDirection,
+    ZmodemDownloadOoDrain, ZmodemEvent, ZmodemTransfer, ZmodemUploadDrain, start_zmodem_transfer,
 };
 use crate::core::{
     InputOrigin, RecordingManager, SessionCommand, SessionCommandReceiver, SessionCommandSender,
@@ -1329,6 +1329,7 @@ pub(super) async fn ssh_io_loop(
     let mut zmodem_transfer: Option<ZmodemTransfer> = None;
     let mut zmodem_upload_drain = ZmodemUploadDrain::new();
     let mut zmodem_download_oo_drain = ZmodemDownloadOoDrain::new();
+    let mut zmodem_abort_drain = ZmodemAbortDrain::new();
     let zmodem_event_name = format!("zmodem-event-{session_id}");
 
     let mut close_reason: &'static str;
@@ -1484,8 +1485,21 @@ pub(super) async fn ssh_io_loop(
                         Some(SessionCommand::ZmodemCancel) => {
                             manager.clear_pending_zmodem_upload(&session_id).await;
                             if let Some(ref mut transfer) = zmodem_transfer {
+                                let direction = transfer.direction();
                                 let actions = transfer.cancel();
                                 handle_zmodem_actions(&app, &zmodem_event_name, &mut channel, actions).await;
+                                // 取消后同样要排水，且必须按方向分开：
+                                //   download —— `sz` 是发送方，在途的二进制块还会继续到达，不拦就是
+                                //     满屏乱码（真机现象），所以开「丢弃到对端安静为止」的排水窗；
+                                //   upload —— `rz` 是接收方，收到 CAN 立刻退出；这里**不能**开 upload
+                                //     排水窗：它同时抑制用户输入，会把前端紧接着发来的 `stty sane`
+                                //     终端复位一起吞掉，那就是「按啥都没反应」的下一种成因。
+                                if direction == ZmodemDirection::Download {
+                                    zmodem_abort_drain.start(std::time::Instant::now());
+                                }
+                                // 被丢弃的那一路可能留下半截头部，清了它 ——
+                                // 否则残留会被当成「下一个 ZMODEM 头」的前缀，影响下一次传输
+                                zmodem_detector.reset();
                             }
                             zmodem_transfer = None;
                         }
@@ -1558,6 +1572,11 @@ pub(super) async fn ssh_io_loop(
                             }
 
                             let data = zmodem_upload_drain.filter(data, std::time::Instant::now());
+                            if data.is_empty() {
+                                continue;
+                            }
+                            // 取消下载后丢弃在途二进制（见 ZmodemAbortDrain）
+                            let data = zmodem_abort_drain.filter(data, std::time::Instant::now());
                             if data.is_empty() {
                                 continue;
                             }

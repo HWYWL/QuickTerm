@@ -545,6 +545,125 @@ pub extern "C" fn quick_respond_host_key(request_id: *const c_char, accepted: i3
     0
 }
 
+/// 导出 known_hosts 全文（主机密钥管理页展示 / 导出）。
+///
+/// 同步返回即可：只读一次本地存储，没有网络与异步等待，因此不需要走事件通道。
+/// 返回的字符串由调用方用 `quick_free_string` 释放；失败返回 null。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_known_hosts_export() -> *mut c_char {
+    match crate::storage::render_known_hosts_export() {
+        Ok(text) => match CString::new(text) {
+            Ok(s) => s.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// 用给定文本整体覆盖 known_hosts（删除单条 / 清空 / 导入都走它）。
+///
+/// 为什么是「整体替换」而不是「按行删除」：known_hosts 的分组、去重与排序规则归存储层管，
+/// 逐条删就得在这里再实现一套解析；而管理页本来就把全文交给用户改，删一条 = 改文本 + 写回，
+/// 语义最直白，顺带白拿了「导入别人的 known_hosts」能力。
+/// 返回 0 = 成功，-1 = 失败。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_known_hosts_replace(content: *const c_char) -> i32 {
+    let text = cstr(content);
+    match crate::storage::replace_known_hosts_export(&text) {
+        Ok(_) => 0,
+        Err(_) => -1,
+    }
+}
+
+/// ZMODEM：接受一次下载（远端 `sz`），把它保存到 `save_dir`。
+///
+/// 命令是**异步投递**的（会话的 I/O 循环在另一个任务里消费它），所以返回 0 只表示「已投递」；
+/// 真正的进度与结果由 `zmodem-event-{session_id}` 事件回报
+/// （detected / progress / complete / failed）。会话不存在时在后台记一条 warn ——
+/// 与 quick_write 同一套错误口径（同步返回值只用来表达参数错误）。
+///
+/// 语义前提（来自 ZmodemTransfer）：只有在传输仍处于「等待用户决定」状态时接受才生效，
+/// 中途重连或取消后再调用是静默空操作。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_zmodem_accept_download(
+    session_id: *const c_char,
+    save_dir: *const c_char,
+) -> i32 {
+    let session_id = cstr(session_id);
+    let save_dir = cstr(save_dir);
+    if session_id.is_empty() || save_dir.is_empty() {
+        return -1;
+    }
+    let manager = manager();
+    crate::runtime::spawn(async move {
+        let cmd = SessionCommand::ZmodemAcceptDownload {
+            save_dir: PathBuf::from(save_dir),
+        };
+        if let Err(error) = manager.send_command(&session_id, cmd).await {
+            tracing::warn!(session_id = %session_id, error = %error, "zmodem accept download failed");
+        }
+    });
+    0
+}
+
+/// ZMODEM：接受一次上传（远端 `rz`）——把 `files_json`（JSON 字符串数组，本地沙箱路径）发过去。
+///
+/// `conflict_mode`：`"overwrite"`（默认）或 `"skip"`，转成原生枚举由 `from_wire` 兜底；
+/// `preserve_timestamps != 0` 时把本地 mtime 通过 ZFILE 带上，远端保存后时间不变。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_zmodem_accept_upload(
+    session_id: *const c_char,
+    files_json: *const c_char,
+    conflict_mode: *const c_char,
+    preserve_timestamps: i32,
+) -> i32 {
+    let session_id = cstr(session_id);
+    let files_json = cstr(files_json);
+    let mode = cstr(conflict_mode);
+    if session_id.is_empty() || files_json.is_empty() {
+        return -1;
+    }
+    let files: Vec<PathBuf> = match serde_json::from_str::<Vec<String>>(&files_json) {
+        Ok(list) => list.into_iter().map(PathBuf::from).collect(),
+        Err(_) => return -1,
+    };
+    if files.is_empty() {
+        return -1;
+    }
+    let conflict = crate::core::zmodem::ZmodemUploadConflictMode::from_wire(Some(mode.as_str()));
+    let manager = manager();
+    crate::runtime::spawn(async move {
+        let cmd = SessionCommand::ZmodemAcceptUpload {
+            files,
+            conflict_mode: conflict,
+            preserve_timestamps: preserve_timestamps != 0,
+        };
+        if let Err(error) = manager.send_command(&session_id, cmd).await {
+            tracing::warn!(session_id = %session_id, error = %error, "zmodem accept upload failed");
+        }
+    });
+    0
+}
+
+/// ZMODEM：取消当前传输（原生侧同时清掉「预置上传」并给远端发取消序列）。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_zmodem_cancel(session_id: *const c_char) -> i32 {
+    let session_id = cstr(session_id);
+    if session_id.is_empty() {
+        return -1;
+    }
+    let manager = manager();
+    crate::runtime::spawn(async move {
+        if let Err(error) = manager
+            .send_command(&session_id, SessionCommand::ZmodemCancel)
+            .await
+        {
+            tracing::warn!(session_id = %session_id, error = %error, "zmodem cancel failed");
+        }
+    });
+    0
+}
+
 /// Respond to an `ssh-auth-request` (password / passphrase / key). `response_json`
 /// is a JSON `SshAuthResponse`, or `"null"`/empty to cancel.
 #[unsafe(no_mangle)]

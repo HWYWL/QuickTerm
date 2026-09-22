@@ -33,6 +33,7 @@ export const PLUGIN_KEYBAR: string = 'keybar';
 export const PLUGIN_BATCH_EXEC: string = 'batch-exec';
 export const PLUGIN_SNIPPETS: string = 'snippets';
 export const PLUGIN_SSH_KEYS: string = 'ssh-keys';
+export const PLUGIN_HOST_KEYS: string = 'host-keys';
 
 // 持久化键（uiprefs 库内）
 export const PLUGIN_PREF_KEY: string = 'plugins';
@@ -146,6 +147,17 @@ export const PLUGIN_LIST: PluginDef[] = [
     id: PLUGIN_SSH_KEYS,
     name: 'SSH 密钥',
     desc: '生成 / 导入密钥，查看公钥，一键装到服务器。',
+    icon: $r('sys.symbol.key'),
+    kind: PLUGIN_KIND_OPEN,
+    category: PLUGIN_CAT_SECURITY,
+    defaultOn: true,
+  },
+  {
+    // 复用 sys.symbol.key：符号名写错会在构建/运行时炸，这里刻意沿用已验证存在的图标，
+    // 不为一个图标去冒未知资源名的风险
+    id: PLUGIN_HOST_KEYS,
+    name: '主机密钥',
+    desc: '查看 / 删除已信任的服务器主机密钥（换机器、重装系统后连不上时来这儿清理）。',
     icon: $r('sys.symbol.key'),
     kind: PLUGIN_KIND_OPEN,
     category: PLUGIN_CAT_SECURITY,

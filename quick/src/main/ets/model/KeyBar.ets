@@ -39,6 +39,20 @@ export const KEYBAR_KEYS: KeyBarKey[] = [
   { id: 'pgup', label: 'PgUp', bytes: ESC + '[5~' },
   { id: 'pgdn', label: 'PgDn', bytes: ESC + '[6~' },
   { id: 'del', label: 'Del', bytes: ESC + '[3~' },
+  { id: 'ins', label: 'Ins', bytes: ESC + '[2~' },
+  // 功能键：xterm 序列（F1–F4 走 SS3，F5 起走 CSI ~）。与 model/KeyEncoder.ets 的物理键盘通路一致
+  { id: 'f1', label: 'F1', bytes: ESC + 'OP' },
+  { id: 'f2', label: 'F2', bytes: ESC + 'OQ' },
+  { id: 'f3', label: 'F3', bytes: ESC + 'OR' },
+  { id: 'f4', label: 'F4', bytes: ESC + 'OS' },
+  { id: 'f5', label: 'F5', bytes: ESC + '[15~' },
+  { id: 'f6', label: 'F6', bytes: ESC + '[17~' },
+  { id: 'f7', label: 'F7', bytes: ESC + '[18~' },
+  { id: 'f8', label: 'F8', bytes: ESC + '[19~' },
+  { id: 'f9', label: 'F9', bytes: ESC + '[20~' },
+  { id: 'f10', label: 'F10', bytes: ESC + '[21~' },
+  { id: 'f11', label: 'F11', bytes: ESC + '[23~' },
+  { id: 'f12', label: 'F12', bytes: ESC + '[24~' },
   // 常用 Ctrl 组合（对照 ASCII：Ctrl+A..Z = 0x01..0x1A）
   { id: 'ctrl-c', label: 'C-c', bytes: '\u0003' },
   { id: 'ctrl-d', label: 'C-d', bytes: '\u0004' },
@@ -81,9 +95,9 @@ export const KEYBAR_KEYS: KeyBarKey[] = [
 ];
 
 /**
- * 按键栏显示哪些键（顺序即上表顺序；逗号分隔）。目前是固定集合 —— 键位选择还没有 UI，
- * 但格式本身就是「可自定义」的形态：将来做编辑器时改这里或改一份配置即可，
- * 不需要动按键栏的渲染（它已经按 parseKeyBarKeys 的结果去画）
+ * 按键栏默认显示哪些键（顺序即上表顺序；逗号分隔）。用户可在插件中心点「打开」逐个勾选，
+ * 选择结果以同样的 csv 形式存偏好（见 KeyBarDialog 与 toggleKeyBarKey）；
+ * 这里只是**首次使用时的默认集合**，改它不影响已自定义过的用户
  */
 export const KEYBAR_DEFAULT: string = 'esc,tab,ctrl,alt,up,down,left,right,ctrl-c,slash,minus,pipe,tilde';
 

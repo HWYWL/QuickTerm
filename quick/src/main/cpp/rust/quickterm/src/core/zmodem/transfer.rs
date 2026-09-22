@@ -7,6 +7,9 @@ pub struct ZmodemTransfer {
     file_count: u32,
     progress_throttle: ProgressThrottle,
     send_buf: Vec<u8>,
+    /// 上传方向被远端拒绝（lrzsz 的 rz 默认 protect：目标已存在就不写）而跳过的文件名。
+    /// 收尾时随 Complete 事件报给前端 —— 不能只说「已发送 N 个」，否则用户以为覆盖成功了。
+    skipped: Vec<String>,
 }
 
 enum TransferState {
@@ -176,6 +179,77 @@ impl ZmodemUploadDrain {
     }
 }
 
+/// 取消传输后用来擦掉**在途数据**的排水窗。
+///
+/// 为什么下载方向非要它：`sz` 是**发送方**，我们发去的 5×CAN 要等它下一次读输入才生效，
+/// 而这段时间里它已经写进 TCP / SSH 管道的数据还会继续到达 —— 那些是**文件二进制**，
+/// 不拦就被当成终端输出渲染出来（真机现象：`sz` 传到一半取消 → 满屏乱码、看着像终端坏了）。
+/// 上传方向不需要：`rz` 是接收方，收到 CAN 立刻退出，基本没有在途数据。
+///
+/// 为什么不能复用 `ZmodemDownloadOoDrain`：那个只负责剥「成功收完时的尾部两个 O」，
+/// 且一见到非 O 字节就自解除 —— 对二进制洪流毫无作用。
+///
+/// 为什么不用 `looks_like_terminal_text` 判「shell 回来了」：它只判「是不是合法 UTF-8 可打印」，
+/// 文本内容、ASCII 偏多的二进制都能骗过它，一旦误判就又开始糊屏。这里改用**静默间隔**：
+/// 在途数据是一波连续流，流完了对端才会安静下来 —— 安静即说明被中止的 sz 已经退出。
+pub struct ZmodemAbortDrain {
+    until: Option<Instant>,
+    last_data_at: Option<Instant>,
+}
+
+impl Default for ZmodemAbortDrain {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ZmodemAbortDrain {
+    pub fn new() -> Self {
+        Self {
+            until: None,
+            last_data_at: None,
+        }
+    }
+
+    pub fn start(&mut self, now: Instant) {
+        self.until = now.checked_add(ZMODEM_ABORT_DRAIN_MAX);
+        self.last_data_at = Some(now);
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.until.is_some()
+    }
+
+    fn clear(&mut self) {
+        self.until = None;
+        self.last_data_at = None;
+    }
+
+    /// 活跃期返回空切片（丢弃该块输出），一旦判定结束立刻把本次数据原样放行。
+    pub fn filter<'a>(&mut self, data: &'a [u8], now: Instant) -> &'a [u8] {
+        let Some(until) = self.until else {
+            return data;
+        };
+
+        if now > until {
+            self.clear();
+            return data;
+        }
+
+        // 与上一块之间有静默间隔 → 那一波在途数据已经流完，取消的 sz 已经退出
+        if self
+            .last_data_at
+            .is_some_and(|prev| now.duration_since(prev) >= ZMODEM_FINISH_DRAIN_IDLE)
+        {
+            self.clear();
+            return data;
+        }
+
+        self.last_data_at = Some(now);
+        &data[data.len()..]
+    }
+}
+
 #[derive(Default)]
 pub struct ZmodemDownloadOoDrain {
     suppress_until: Option<Instant>,
@@ -236,6 +310,7 @@ impl ZmodemTransfer {
             file_count: 0,
             progress_throttle: ProgressThrottle::new(),
             send_buf: Vec::new(),
+            skipped: Vec::new(),
         }
     }
 
@@ -486,6 +561,7 @@ impl ZmodemTransfer {
                         actions.push(ZmodemAction::EmitEvent(ZmodemEvent::Complete {
                             direction: ZmodemDirection::Download,
                             file_count: self.file_count,
+                            skipped_files: Vec::new(),
                         }));
                         return actions;
                     }
@@ -663,19 +739,21 @@ impl ZmodemTransfer {
                     }
                 }
                 zmodem2::SenderEvent::FileSkipped => {
+                    // 远端拒绝接收这个文件。lrzsz 的 `rz` 默认是 protect：目标已存在就不写
+                    //（要覆盖得在远端用 `rz -y`；发送端的 ZMCLOB 请求也会被 `-p` / 受限模式压掉），
+                    // 目标目录不可写同样落到这里。
+                    //
+                    // 协议上这**只影响这一个文件**，后面的还能接着传。以前这里把整个传输判失败、
+                    // 中止掉剩下的文件、还报「目标目录不可写」这种误导原因 —— 现在改为
+                    // 记名、跳过、继续，收尾时随 Complete 把名单交给前端，由用户决定怎么办
+                    //（重新用 rz -y 传，或改用会覆盖的 SFTP 上传）。
                     if *conflict_mode != ZmodemUploadConflictMode::Skip {
                         let file_name = current_file
                             .as_ref()
                             .map(|file| file.name.clone())
                             .unwrap_or_else(|| "file".to_string());
-                        self.state = TransferState::Done;
-                        actions.push(ZmodemAction::SendToRemote(cancel_sequence()));
-                        actions.push(ZmodemAction::EmitEvent(ZmodemEvent::Failed {
-                            reason: format!(
-                                "Remote refused {file_name}; the destination may be unwritable."
-                            ),
-                        }));
-                        return actions;
+                        tracing::warn!(file = %file_name, "ZMODEM upload refused by remote");
+                        self.skipped.push(file_name);
                     }
 
                     *current_file = None;
@@ -710,6 +788,7 @@ impl ZmodemTransfer {
                     actions.push(ZmodemAction::EmitEvent(ZmodemEvent::Complete {
                         direction: ZmodemDirection::Upload,
                         file_count: self.file_count,
+                        skipped_files: std::mem::take(&mut self.skipped),
                     }));
                     return actions;
                 }

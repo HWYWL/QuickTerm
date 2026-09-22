@@ -84,6 +84,9 @@ export class Session {
   sshReconnectMaxAttempts: number = 5;    // 最大连续重连次数
   sshTmuxAttach: boolean = false;         // 连接后自动附着远端 tmux 会话
   sshTmuxSession: string = '';            // tmux 会话名，'' = 使用会话名称
+  // agent 转发：把本机保存的密钥通过 agent 通道转发到远端（私钥不出本机），
+  // 使远端能直接 git push / scp 到别的机器。开通后需重新连接才生效（连接期协商）。
+  sshAgentForward: boolean = false;
   // 登录后自动执行（SSH）：shell 就绪并等待 postLoginDelayMs 后自动发送一次命令
   postLoginEnabled: boolean = false;
   postLoginCommand: string = '';
@@ -157,6 +160,7 @@ export class Session {
     s.sshReconnectMaxAttempts = this.sshReconnectMaxAttempts;
     s.sshTmuxAttach = this.sshTmuxAttach;
     s.sshTmuxSession = this.sshTmuxSession;
+    s.sshAgentForward = this.sshAgentForward;
     s.postLoginEnabled = this.postLoginEnabled;
     s.postLoginCommand = this.postLoginCommand;
     s.postLoginDelayMs = this.postLoginDelayMs;
@@ -236,6 +240,7 @@ export class Session {
     s.sshReconnectMaxAttempts = (o['sshReconnectMaxAttempts'] as number) ?? 5;
     s.sshTmuxAttach = (o['sshTmuxAttach'] as boolean) ?? false;
     s.sshTmuxSession = (o['sshTmuxSession'] as string) ?? '';
+    s.sshAgentForward = (o['sshAgentForward'] as boolean) ?? false;
     s.postLoginEnabled = (o['postLoginEnabled'] as boolean) ?? false;
     s.postLoginCommand = (o['postLoginCommand'] as string) ?? '';
     s.postLoginDelayMs = (o['postLoginDelayMs'] as number) ?? 1000;

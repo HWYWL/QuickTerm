@@ -42,6 +42,8 @@ export struct TransferManagerDialog {
   onCancelUpload: () => void = (): void => {};
   onTogglePauseDownload: () => void = (): void => {};
   onTogglePauseUpload: () => void = (): void => {};
+  /** 重试某条传输记录（失败/取消项才有按钮，见 TransferRow） */
+  onRetryItem: (item: TransferItem) => void = (): void => {};
 
   // 进度描述：百分比 · 已传/总量（目录传输再追加"已完成/总数 个文件"）
   private progressText(done: number, total: number, acc: number,
@@ -200,7 +202,7 @@ export struct TransferManagerDialog {
     List() {
       ForEach(this.transfers, (t: TransferItem): void => {
         ListItem() {
-          TransferRow({ item: t })
+          TransferRow({ item: t, onRetry: this.onRetryItem })
         }
       }, (t: TransferItem): string =>
         t.name + ':' + t.time + ':' + t.status + ':' + t.dir + ':' + t.path)

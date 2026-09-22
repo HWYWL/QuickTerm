@@ -91,6 +91,32 @@ export class KeyEncoder {
         return KeyEncoder.strBytes('\x1b[2~');
       case KeyCode.KEYCODE_FORWARD_DEL:
         return KeyEncoder.strBytes('\x1b[3~');
+      // 功能键 F1–F12：xterm 序列（F1–F4 走 SS3，F5 起走 CSI ~ 形式）。
+      // 序列必须与 model/KeyBar.ets 的按键栏一致 —— 同一个终端的另一条输入路径
+      case KeyCode.KEYCODE_F1:
+        return KeyEncoder.strBytes('\x1bOP');
+      case KeyCode.KEYCODE_F2:
+        return KeyEncoder.strBytes('\x1bOQ');
+      case KeyCode.KEYCODE_F3:
+        return KeyEncoder.strBytes('\x1bOR');
+      case KeyCode.KEYCODE_F4:
+        return KeyEncoder.strBytes('\x1bOS');
+      case KeyCode.KEYCODE_F5:
+        return KeyEncoder.strBytes('\x1b[15~');
+      case KeyCode.KEYCODE_F6:
+        return KeyEncoder.strBytes('\x1b[17~');
+      case KeyCode.KEYCODE_F7:
+        return KeyEncoder.strBytes('\x1b[18~');
+      case KeyCode.KEYCODE_F8:
+        return KeyEncoder.strBytes('\x1b[19~');
+      case KeyCode.KEYCODE_F9:
+        return KeyEncoder.strBytes('\x1b[20~');
+      case KeyCode.KEYCODE_F10:
+        return KeyEncoder.strBytes('\x1b[21~');
+      case KeyCode.KEYCODE_F11:
+        return KeyEncoder.strBytes('\x1b[23~');
+      case KeyCode.KEYCODE_F12:
+        return KeyEncoder.strBytes('\x1b[24~');
       default:
         break;
     }

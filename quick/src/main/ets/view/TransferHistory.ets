@@ -10,9 +10,19 @@ import { T_TEXT_PRIMARY as COL_FG, T_TEXT_MUTED as COL_FG_DIM,
   T_BORDER_SUBTLE as COL_BORDER, T_SUCCESS as COL_GREEN,
   T_DANGER as COL_RED } from '../model/Theme';
 
+/** 这条记录能不能重试：失败/取消，且记下了两端原始路径（老记录没有 → 不给按钮，避免猜错位置） */
+export function transferRetryable(item: TransferItem): boolean {
+  if (item.status === '已完成') {
+    return false;
+  }
+  return item.src !== undefined && item.src.length > 0
+    && item.dst !== undefined && item.dst.length > 0;
+}
+
 @Component
 export struct TransferRow {
   item: TransferItem = { name: '', size: 0, time: '', status: '', path: '', dir: '' };
+  onRetry: (item: TransferItem) => void = (): void => {};
 
   build() {
     Row() {
@@ -35,6 +45,20 @@ export struct TransferRow {
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
+      // 失败/取消的记录：一键按原路径重来（不必回文件面板重新找一遍那个文件）
+      if (transferRetryable(this.item)) {
+        Text('重试')
+          .fontSize(FONT_XS)
+          .fontColor(COL_GREEN)
+          .padding({ left: SP_S, right: SP_S, top: 2, bottom: 2 })
+          .borderRadius(4)
+          .border({ width: 1, color: COL_BORDER })
+          .margin({ left: SP_S })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+          .onClick((): void => {
+            this.onRetry(this.item);
+          })
+      }
       Text(this.item.status === '已完成' ? '✓' : (this.item.status === '已取消' ? '⦸' : '✗'))
         .fontSize(14)
         .fontColor(this.item.status === '已完成' ? COL_GREEN : COL_RED)
@@ -52,6 +76,8 @@ export struct TransferHistoryBody {
   // @Prop：传输完成后记录会追加，需跟随父状态刷新
   @Prop transfers: TransferItem[] = [];
   onClear: () => void = (): void => {};
+  /** 重试入口（由 Index 传入；不传则不留重试按钮） */
+  onRetry: (item: TransferItem) => void = (): void => {};
 
   build() {
     Column() {
@@ -87,7 +113,7 @@ export struct TransferHistoryBody {
         List() {
           ForEach(this.transfers, (t: TransferItem): void => {
             ListItem() {
-              TransferRow({ item: t })
+              TransferRow({ item: t, onRetry: this.onRetry })
             }
           }, (t: TransferItem): string =>
             t.name + ':' + t.time + ':' + t.status + ':' + t.dir + ':' + t.path)

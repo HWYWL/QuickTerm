@@ -53,6 +53,7 @@ export struct SessionDialogView {
   @State sshReconnectMaxAttempts: string = '5'; // 最大连续重连次数
   @State sshTmuxAttach: boolean = false;        // 连接后自动附着 tmux
   @State sshTmuxSession: string = '';           // tmux 会话名，'' = 使用会话名称
+  @State sshAgentForward: boolean = false;      // 转发本机保存的密钥到远端（agent 转发）
   @State postLoginEnabled: boolean = false;     // 登录后自动执行命令
   @State postLoginCommand: string = '';         // 待执行命令
   @State postLoginDelayMs: string = '1000';     // 延迟（毫秒）
@@ -127,6 +128,7 @@ export struct SessionDialogView {
       this.sshReconnectMaxAttempts = s.sshReconnectMaxAttempts > 0 ? String(s.sshReconnectMaxAttempts) : '5';
       this.sshTmuxAttach = s.sshTmuxAttach;
       this.sshTmuxSession = s.sshTmuxSession;
+      this.sshAgentForward = s.sshAgentForward;
       this.postLoginEnabled = s.postLoginEnabled;
       this.postLoginCommand = s.postLoginCommand;
       this.postLoginDelayMs = s.postLoginDelayMs > 0 ? String(s.postLoginDelayMs) : '1000';
@@ -232,6 +234,7 @@ export struct SessionDialogView {
     s.sshReconnectMaxAttempts = isNaN(maxAttempts) ? 5 : Math.max(1, Math.min(50, maxAttempts));
     s.sshTmuxAttach = this.sshTmuxAttach;
     s.sshTmuxSession = this.sshTmuxSession.trim();
+    s.sshAgentForward = this.sshAgentForward;
     s.postLoginEnabled = this.postLoginEnabled;
     s.postLoginCommand = this.postLoginCommand;
     const postDelay = parseInt(this.postLoginDelayMs);
@@ -1153,6 +1156,40 @@ export struct SessionDialogView {
             .alignItems(VerticalAlign.Center)
           }
           this.advNote('每次连接（含重连）执行 tmux new-session -A，网络抖动不丢失工作现场；远端需已安装 tmux。')
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .margin({ top: SP_M })
+
+        // ── agent 转发 ──
+        Column() {
+          Row() {
+            Row() {
+              if (this.sshAgentForward) {
+                Text('✓')
+                  .fontSize(FONT_XS)
+                  .fontColor(Color.White)
+              }
+            }
+            .width(18)
+            .height(18)
+            .borderRadius(3)
+            .backgroundColor(this.sshAgentForward ? T_ACCENT : Color.Transparent)
+            .border({ width: 1, color: this.sshAgentForward ? T_ACCENT : T_BORDER_STRONG })
+            .alignItems(VerticalAlign.Center)
+            .justifyContent(FlexAlign.Center)
+            Text('转发本机密钥（agent 转发）')
+              .fontSize(FONT_XS)
+              .fontColor(T_TEXT_PRIMARY)
+              .margin({ left: SP_S })
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .onClick((): void => {
+            this.sshAgentForward = !this.sshAgentForward;
+          })
+          this.advNote('转发的是 agent 通道，私钥不出本机：连上后远端可直接 git push / scp / ssh 到别的机器。范围为「密钥管理」中保存的全部密钥；改动需重新连接后生效。')
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)

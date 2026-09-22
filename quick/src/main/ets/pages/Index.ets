@@ -93,8 +93,10 @@ import { AiChatPanel } from '../view/AiChatPanel';
 import { PluginCenterDialog } from '../view/PluginCenterDialog';
 import { AiStore } from '../model/ai/AiStore';
 import { PluginStore, PLUGIN_PREF_KEY, PLUGIN_DASHBOARD, PLUGIN_DOCKER, PLUGIN_MINIMAP,
-  PLUGIN_KEYBAR, PLUGIN_BATCH_EXEC, PLUGIN_SNIPPETS, PLUGIN_SSH_KEYS, defaultEnabledIds,
-  defaultPinnedIds } from '../model/Plugin';
+  PLUGIN_KEYBAR, PLUGIN_BATCH_EXEC, PLUGIN_SNIPPETS, PLUGIN_SSH_KEYS, PLUGIN_HOST_KEYS,
+  defaultEnabledIds, defaultPinnedIds } from '../model/Plugin';
+import { KnownHostsDialog } from '../view/KnownHostsDialog';
+import { ZmodemDialog } from '../view/ZmodemDialog';
 import { minimapGrid, minimapLineAt, minimapLineOf, MinimapGrid } from '../model/LogMinimap';
 import { AiCustomAction, AiHistoryEntry, AiSettings, AiTurn, AI_MAX_CTX_TURNS,
   AI_TOOL_MAX_ROUNDS, aiToolDefs, AI_MONITOR_TOOL_NAME, AI_CONTAINERS_TOOL_NAME,
@@ -315,6 +317,8 @@ struct Index {
   @State showUIPrefs: boolean = false;
   // SSH 密钥管理弹窗（顶部工具栏钥匙按钮入口）
   @State showKeys: boolean = false;
+  // 主机密钥管理弹窗（known_hosts：查看 / 删除已信任的服务器主机密钥）
+  @State showKnownHosts: boolean = false;
   // 插件中心弹窗（顶部工具栏 puzzle 图标入口，占原「批量命令执行」图标的位置）
   @State showPluginCenter: boolean = false;
   // 启用中的插件 id。真值是 pluginStore（默认值 + 覆盖项），这里只是给 UI 用的镜像 ——
@@ -934,6 +938,8 @@ struct Index {
       this.activeTab.dockerInspectId = '';
     } else if (id === PLUGIN_SSH_KEYS) {
       this.showKeys = false;
+    } else if (id === PLUGIN_HOST_KEYS) {
+      this.showKnownHosts = false;
     } else if (id === PLUGIN_KEYBAR) {
       // 停用按键栏时把它自己的键位弹窗一并收起（与其它插件同一条约定）
       this.showKeyBar = false;
@@ -968,6 +974,9 @@ struct Index {
     } else if (id === PLUGIN_SSH_KEYS) {
       this.showPluginCenter = false;
       this.showKeys = true;
+    } else if (id === PLUGIN_HOST_KEYS) {
+      this.showPluginCenter = false;
+      this.showKnownHosts = true;
     } else if (id === PLUGIN_KEYBAR) {
       // 按键栏的「打开」= 键位选择弹窗（开关本身在插件中心那一拨，不在这里）
       this.showPluginCenter = false;
@@ -1267,6 +1276,20 @@ struct Index {
         });
       }
     }, 1000);
+    // 启动自检：已信任的主机密钥条数。低噪声一条 —— 连接卡在「主机密钥已变更」时，
+    // 先看这行就知道是不是本机存着旧记录（要清理去插件中心的「主机密钥」）
+    try {
+      const khText = testNapi.quickKnownHostsExport();
+      let khCount = 0;
+      for (const line of khText.split('\n')) {
+        if (line.trim().length > 0) {
+          khCount++;
+        }
+      }
+      hilog.info(DOMAIN, 'quickcore', 'known_hosts loaded: %{public}d', khCount);
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'known_hosts export err: %{public}s', JSON.stringify(e));
+    }
     // 首次启动请求通知授权（拒绝则静默，不影响功能）
     notificationManager.requestEnableNotification(
       this.getUIContext().getHostContext() as common.UIAbilityContext).catch((): void => {
@@ -2396,7 +2419,19 @@ struct Index {
     // 登录后自动执行：命令非空才下发，否则不带该字段（Rust 侧即不执行）
     // 测试不下发它：post_login 通常是「进容器 / 起日志 / 切目录」这类**有副作用**的命令，
     // 点一下「测试连接」不应该真的把它们跑一遍
-    if (!forTest && s.postLoginEnabled && s.postLoginCommand.trim().length > 0) {
+    // agent 转发：把本机保存的密钥转发到远端，使远端能直接 git push / scp 到别的机器
+  // （凭据不出本机：转发的是 agent 通道，私钥本身不落到远端）。
+  // 必须显式给 policy.mode='all' —— Rust 侧 policy 默认是「Allowlist 空列表」＝允许零个密钥。
+  // 测试也一并带上：本规则就是「测试与正式走同一条路」，漏掉它就会出现"正式能用、测试说不行"
+  // 这类自相矛盾的结论（agent 通道建不起来时也应该在测试阶段暴露）。
+  if (s.sshAgentForward) {
+    cfg.agent_forwarding_config = {
+      enabled: true,
+      sources: { external_agent: false, external_agent_endpoints: [], stored_keys: true },
+      policy: { mode: 'all', fingerprints: [] },
+    };
+  }
+  if (!forTest && s.postLoginEnabled && s.postLoginCommand.trim().length > 0) {
       cfg.post_login = {
         command: s.postLoginCommand,
         delay_ms: s.postLoginDelayMs > 0 ? s.postLoginDelayMs : 1000,
@@ -3397,6 +3432,11 @@ struct Index {
       // 2.5 RDP 远程桌面：状态/证书/剪贴板均由原生 rdpSetEventCallback 直接回调，
       //     逐帧画面直接投递到 XComponent 上的 GL 渲染器，不再经由 quickterm 事件通道。
       // 3. 终端流式输出（前端 VtTerminal 模拟器渲染）
+      // ZMODEM（终端内 rz/sz）：事件名同样带 sessionId，与 terminal-output-* 一套写法
+      if (event.startsWith('zmodem-event-')) {
+        this.onZmodemEvent(event.substring('zmodem-event-'.length), payload);
+        return;
+      }
       if (event.startsWith('terminal-output-')) {
         const sid = event.substring('terminal-output-'.length);
         const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === sid);
@@ -5802,10 +5842,12 @@ struct Index {
       if (this.uploading && reqId === this.uploadReqId) {
         this.cleanupUploadTmp();
         if (ok) {
-          this.addTransfer(this.uploadName, this.uploadTotal, '已完成', '上传');
+          this.addTransfer(this.uploadName, this.uploadTotal, '已完成', '上传',
+            this.uploadSrcUri, this.joinPath(this.sftpPath, this.uploadName));
           this.getUIContext().getPromptAction().showToast({ message: '上传完成: ' + this.uploadName });
         } else {
-          this.addTransfer(this.uploadName, this.uploadAcc, '失败', '上传');
+          this.addTransfer(this.uploadName, this.uploadAcc, '失败', '上传',
+            this.uploadSrcUri, this.joinPath(this.sftpPath, this.uploadName));
           this.getUIContext().getPromptAction().showToast({ message: '上传失败: ' + String(p['error'] ?? '') });
         }
         this.uploadReqId = -1;
@@ -7184,6 +7226,9 @@ struct Index {
   @State downloadAcc: number = 0;
   private downloadTmpPath: string = '';  // 后端直写临时路径，完成后复制到用户所选 uri
   private downloadSaveUri: string = '';
+  // 本次下载的远端路径：失败/取消要写进传输记录，重试时按它原样再下一次
+  // （不能等失败时再用 sftpPath 现算：传输期间用户可能已经切了目录）
+  private downloadRemote: string = '';
   private downloadCanceled: boolean = false;
   private downloadReqId: number = -1;    // quickSftpDownload 返回的 requestId，用于匹配完成事件
   // 传输控制：transferId 取自 transfer-event 的 id 字段，作为暂停/恢复/取消的目标
@@ -7395,12 +7440,34 @@ struct Index {
       this.getUIContext().getPromptAction().showToast({ message: '保存位置选择不可用' });
       return;
     }
+    // 启动逻辑与「重试」共用（见 startDownloadTo）：那个入口已经有保存位置了
+    this.startDownloadTo(this.joinPath(this.sftpPath, e.name), e.name, uri);
+  }
+
+  /**
+   * 单文件下载的启动段（保存位置已确定）。拆出来是为了让「重试」复用 ——
+   * 重试不该再让用户选一次保存位置（位置就记在那条传输记录里）。
+   *
+   * 进度经 transfer-event 持续回报、结果经 quick-sftp-done 回报；不自动弹传输管理窗
+   * （进度本就在文件面板顶部，弹窗会在每次下载时盖住终端）。
+   */
+  private startDownloadTo(remotePath: string, name: string, saveUri: string): void {
+    const t = this.activeTab;
+    if (t.kind !== 'terminal' || !t.connected) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
+      return;
+    }
+    if (this.downloading) {
+      this.getUIContext().getPromptAction().showToast({ message: '已有下载进行中' });
+      return;
+    }
     // quickterm 整文件下载：后端直写缓存临时文件，完成后复制到用户所选 uri
     const ctx2 = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    const tmpPath = ctx2.cacheDir + '/dl_' + Date.now() + '_' + e.name;
+    const tmpPath = ctx2.cacheDir + '/dl_' + Date.now() + '_' + name;
     this.downloadTmpPath = tmpPath;
-    this.downloadSaveUri = uri;
-    this.downloadName = e.name;
+    this.downloadSaveUri = saveUri;
+    this.downloadRemote = remotePath;
+    this.downloadName = name;
     this.downloadDone = 0;
     this.downloadAcc = 0;
     this.downloadTotal = 0;
@@ -7410,15 +7477,13 @@ struct Index {
     this.downloading = true;
     this.sftpLoading = true;
     this.resetTransferSpeed();
-    // 不再自动弹出传输管理窗：进度本来就在文件面板顶部显示，弹窗会在每次下载时
-    // 盖住终端（用户刚点的目录还没看两眼）。要看明细去工具栏的传输入口，或设置里的「下载」
-    // 进度经 transfer-event 持续回报，结果经 quick-sftp-done 回报
-    const rc = testNapi.quickSftpDownload(t.sessionId, this.joinPath(this.sftpPath, e.name), tmpPath);
+    const rc = testNapi.quickSftpDownload(t.sessionId, remotePath, tmpPath);
     if (rc < 0) {
       this.downloading = false;
       this.sftpLoading = false;
       this.downloadTmpPath = '';
       this.downloadSaveUri = '';
+      this.downloadRemote = '';
       this.downloadReqId = -1;
       this.getUIContext().getPromptAction().showToast({ message: '下载启动失败(' + rc + ')' });
     } else {
@@ -7455,11 +7520,26 @@ struct Index {
       this.getUIContext().getPromptAction().showToast({ message: '保存位置选择不可用' });
       return;
     }
+    this.startDownloadDirTo(this.joinPath(this.sftpPath, e.name), e.name, uri);
+  }
+
+  /** 目录下载的启动段（保存目录已确定）：与单文件版同理，供「重试」复用 */
+  private startDownloadDirTo(remotePath: string, name: string, saveUri: string): void {
+    const t = this.activeTab;
+    if (t.kind !== 'terminal' || !t.connected) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
+      return;
+    }
+    if (this.downloading) {
+      this.getUIContext().getPromptAction().showToast({ message: '已有下载进行中' });
+      return;
+    }
     const ctx2 = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const tmpDir = ctx2.cacheDir + '/dldir_' + Date.now();
     this.downloadTmpPath = tmpDir;
-    this.downloadSaveUri = uri;
-    this.downloadName = e.name;
+    this.downloadSaveUri = saveUri;
+    this.downloadRemote = remotePath;
+    this.downloadName = name;
     this.downloadDone = 0;
     this.downloadAcc = 0;
     this.downloadTotal = 0;
@@ -7472,12 +7552,13 @@ struct Index {
     this.resetTransferSpeed();
     // 同单文件下载：不自动弹传输管理窗
     // 进度经 transfer-event（kind=directory + 子项计数）持续回报
-    const rc = testNapi.quickSftpDownloadDir(t.sessionId, this.joinPath(this.sftpPath, e.name), tmpDir);
+    const rc = testNapi.quickSftpDownloadDir(t.sessionId, remotePath, tmpDir);
     if (rc < 0) {
       this.downloading = false;
       this.sftpLoading = false;
       this.downloadTmpPath = '';
       this.downloadSaveUri = '';
+      this.downloadRemote = '';
       this.downloadReqId = -1;
       this.resetDownloadDirState();
       this.getUIContext().getPromptAction().showToast({ message: '目录下载启动失败(' + rc + ')' });
@@ -7562,7 +7643,8 @@ struct Index {
     this.downloading = false;
     this.resetTransferSpeed();
     if (saved) {
-      this.addTransfer(this.downloadName, this.downloadAcc, '已完成');
+      this.addTransfer(this.downloadName, this.downloadAcc, '已完成', '下载',
+        this.downloadRemote, this.downloadSaveUri, this.downloadIsDir ? 'dir' : 'file');
       this.getUIContext().getPromptAction().showToast({ message: '下载完成: ' + this.downloadName });
     } else {
       // 写入用户所选位置失败：清理可能残留的半成品
@@ -7572,7 +7654,8 @@ struct Index {
         } catch (e) {
         }
       }
-      this.addTransfer(this.downloadName, this.downloadAcc, '失败');
+      this.addTransfer(this.downloadName, this.downloadAcc, '失败', '下载',
+        this.downloadRemote, this.downloadSaveUri, this.downloadIsDir ? 'dir' : 'file');
       this.getUIContext().getPromptAction().showToast({ message: '下载保存失败: ' + this.downloadName });
     }
     this.downloadSaveUri = '';
@@ -7585,7 +7668,8 @@ struct Index {
     this.cleanupDownloadTmp();
     this.downloading = false;
     this.resetTransferSpeed();
-    this.addTransfer(this.downloadName, this.downloadAcc, this.downloadCanceled ? '已取消' : '失败');
+    this.addTransfer(this.downloadName, this.downloadAcc, this.downloadCanceled ? '已取消' : '失败', '下载',
+      this.downloadRemote, this.downloadSaveUri, this.downloadIsDir ? 'dir' : 'file');
     this.downloadSaveUri = '';
     this.downloadReqId = -1;
     this.downloadTransferId = '';
@@ -7594,7 +7678,10 @@ struct Index {
   }
 
   // 追加一条传输记录并持久化（最多保留 50 条）
-  private addTransfer(name: string, size: number, status: string, dir: string = '下载'): void {
+  // src / dst / kind：两端原始信息与类型，供「重试」用（见 retryTransfer）。
+  // 不传则为空 = 这条记录不可重试（老记录、或路径已无从确定的场景）
+  private addTransfer(name: string, size: number, status: string, dir: string = '下载',
+    src: string = '', dst: string = '', kind: string = 'file'): void {
     const now = new Date();
     const pad = (n: number): string => (n < 10 ? '0' + n : '' + n);
     const disp = dir === '上传'
@@ -7606,7 +7693,10 @@ struct Index {
       time: pad(now.getHours()) + ':' + pad(now.getMinutes()),
       status: status,
       path: disp,
-      dir: dir
+      dir: dir,
+      src: src,
+      dst: dst,
+      kind: kind
     };
     this.transfers = [item, ...this.transfers].slice(0, 50);
     this.saveTransfers();
@@ -7617,6 +7707,405 @@ struct Index {
     const list = await this.transfersRepo.load(this.getUIContext().getHostContext() as common.UIAbilityContext);
     if (list !== null) {
       this.transfers = list;
+    }
+  }
+
+  // ── ZMODEM（终端内 rz / sz）──────────────────────────────────────────
+  // 原生侧只做两件事：在原始字节流里**检测** ZMODEM 头、按协议驱动状态机；
+  // 「收不收 / 发什么」必须由用户在这里决定（原生为此留了三个命令，此前没有生产者，
+  // 这三个 FFI 就是补上它）。方向语义：
+  //   download —— 远端 `sz` 发文件过来 → 本机收；落盘目录只能是**沙箱路径**（用户选的位置是
+  //               uri，Rust 用标准文件路径写盘识别不了），收完再由导出流程搬到用户选的位置
+  //   upload   —— 远端 `rz` 要文件 → 本机发；先把选择器挑的文件复制进缓存，把**缓存路径**
+  //               交给原生（与 SFTP 上传同一条经验），结束后清理
+  @State zmodemBusy: boolean = false;
+  @State zmodemText: string = '';
+  @State zmodemDirection: string = 'download';
+  private zmodemSid: string = '';
+  private zmodemUploadTmp: string[] = [];
+  private zmodemRecvFiles: string[] = [];
+
+  /** 沙箱 zmodem 目录（不存在就建）：下载方向的落点 */
+  private zmodemDirPath(): string {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const dir = ctx.filesDir + '/zmodem';
+    try {
+      fs.mkdirSync(dir, true);
+    } catch (e) {
+      // 已存在会抛：忽略
+    }
+    return dir;
+  }
+
+  private onZmodemEvent(sid: string, payload: string): void {
+    let msg: Record<string, Object>;
+    try {
+      msg = JSON.parse(payload) as Record<string, Object>;
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'zmodem payload parse err');
+      return;
+    }
+    const type = (msg['type'] as string) ?? '';
+    const direction = (msg['direction'] as string) ?? 'download';
+    if (type === 'detected') {
+      this.onZmodemDetected(sid, direction);
+      return;
+    }
+    if (type === 'progress') {
+      const name = (msg['fileName'] as string) ?? '';
+      const done = (msg['bytesTransferred'] as number) ?? 0;
+      const total = (msg['totalSize'] as number) ?? 0;
+      const pct = total > 0 ? Math.floor(done * 100 / total) : 0;
+      this.zmodemText = (direction === 'upload' ? '发送 ' : '接收 ') + name + '  ' + pct + '%';
+      if (direction === 'download') {
+        const lp = msg['localPath'];
+        if (typeof lp === 'string' && lp.length > 0 && this.zmodemRecvFiles.indexOf(lp) < 0) {
+          this.zmodemRecvFiles.push(lp);
+        }
+      }
+      return;
+    }
+    if (type === 'complete') {
+      // 被远端拒收（rz 默认 protect：同名已存在就不写）的文件名单；为空时字段根本不出现
+      const rawSkipped = msg['skippedFiles'];
+      const skipped: string[] = Array.isArray(rawSkipped) ? rawSkipped as string[] : [];
+      this.finishZmodem(true, direction, (msg['fileCount'] as number) ?? 0, '', skipped);
+      return;
+    }
+    if (type === 'failed') {
+      this.finishZmodem(false, direction, 0, (msg['reason'] as string) ?? '');
+    }
+  }
+
+  /** 检测到 ZMODEM：先把「收不收 / 发什么」问清楚，再回原生 —— 不回的话远端会一直等 */
+  private onZmodemDetected(sid: string, direction: string): void {
+    this.zmodemSid = sid;
+    this.zmodemDirection = direction;
+    this.zmodemRecvFiles = [];
+    if (direction === 'download') {
+      this.getUIContext().getPromptAction().showDialog({
+        title: '远端要发送文件',
+        message: '对方执行了 sz。接收后文件先落在应用沙箱，可再导出到本地或上传到当前会话。',
+        buttons: [
+          { text: '拒绝', color: COL_FG_DIM },
+          { text: '接收', color: COL_ACCENT },
+        ],
+      }).then((res: promptAction.ShowDialogSuccessResponse): void => {
+        if (res.index === 1) {
+          this.zmodemAcceptDownload(sid);
+        } else {
+          this.zmodemCancel(sid);
+        }
+      }).catch((_e: BusinessError): void => {
+        // 弹窗都弹不出来时也必须给原生一个交代，否则远端一直挂着等协议应答
+        this.zmodemCancel(sid);
+      });
+      return;
+    }
+    // 上传：先挑文件再接受。原生支持「检测之后再传文件」（accept_upload 不依赖预置上传），
+    // 所以这里可以等用户选完再回命令
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const pk = new picker.DocumentViewPicker(ctx);
+      const opts = new picker.DocumentSelectOptions();
+      opts.maxSelectNumber = 10;
+      pk.select(opts).then((uris: string[]): void => {
+        if (uris.length === 0) {
+          this.zmodemCancel(sid);
+          return;
+        }
+        const copies: string[] = [];
+        const stamp = Date.now();
+        try {
+          for (const uri of uris) {
+            const src = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+            const name = src.name;
+            // 临时副本必须**放进独立子目录、文件名保持原样**：原生发送时用的就是本地路径的
+            // 文件名（见 core/zmodem/filename.rs 的 sanitize_filename），临时名上带什么前缀，
+            // 远端收到的文件就叫什么 —— 真机上收到的是 `zm_1758…_原文件名`。
+            // 重名用「一个文件一个子目录」隔开，而不是给文件改名。
+            const dir = ctx.cacheDir + '/zm_' + stamp + '_' + copies.length.toString();
+            try {
+              fs.mkdirSync(dir, true);
+            } catch (e) {
+              // 已存在：忽略
+            }
+            const dstPath = dir + '/' + name;
+            const dst = fs.openSync(dstPath,
+              fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+            fs.copyFileSync(src.fd, dst.fd);
+            fs.closeSync(src.fd);
+            fs.closeSync(dst.fd);
+            copies.push(dstPath);
+          }
+        } catch (e) {
+          hilog.error(DOMAIN, 'quickcore', 'zmodem prepare err: %{public}s', JSON.stringify(e));
+          this.getUIContext().getPromptAction().showToast({ message: '读取所选文件失败' });
+          this.zmodemCancel(sid);
+          return;
+        }
+        this.zmodemUploadTmp = copies;
+        const rc = testNapi.quickZmodemAcceptUpload(sid, JSON.stringify(copies), 'overwrite', 1);
+        if (rc !== 0) {
+          // 同上：失败要收尾（zmodemCancel 内含清理缓存副本），不能让远端 rz 干等而用户无中止入口
+          this.getUIContext().getPromptAction().showToast({ message: '发送失败(' + rc + ')' });
+          this.zmodemCancel(sid);
+          return;
+        }
+        this.zmodemText = '正在发送 ' + copies.length + ' 个文件…';
+        this.zmodemBusy = true;
+      }).catch((_e: BusinessError): void => {
+        this.zmodemCancel(sid);
+      });
+    } catch (e) {
+      this.zmodemCancel(sid);
+    }
+  }
+
+  private zmodemAcceptDownload(sid: string): void {
+    const rc = testNapi.quickZmodemAcceptDownload(sid, this.zmodemDirPath());
+    if (rc !== 0) {
+      // 接受失败也必须给原生一个交代：否则远端 sz 一直等协议应答，而此刻**弹窗还没出现**
+      // （zmodemBusy 仍为 false），用户连中止的入口都没有 —— 与「窗口先消失、传输还活着」同一类坑
+      this.getUIContext().getPromptAction().showToast({ message: '接收失败(' + rc + ')' });
+      this.zmodemCancel(sid);
+      return;
+    }
+    this.zmodemText = '等待远端开始发送…';
+    this.zmodemBusy = true;
+  }
+
+  private zmodemCancel(sid: string): void {
+    try {
+      testNapi.quickZmodemCancel(sid);
+    } catch (e) {
+      // 取消失败不影响前端收尾
+    }
+    this.zmodemRescue(sid);
+    this.cleanupZmodemTmp();
+    this.zmodemBusy = false;
+    this.zmodemText = '';
+    this.zmodemSid = '';
+  }
+
+  /**
+   * 中止 ZMODEM 之后的「远端终端复位」—— 不是锦上添花，是必需的收尾。
+   *
+   * rz / sz 会把远端 tty 切进 raw 模式：中止时它若没来得及自己改回来，用户接下来撞到的就是
+   * 「敲什么屏幕都不动、Ctrl+C 也没反应」—— 那是**远端终端被协议占着**，不是应用卡了。
+   * 而且此时 Ctrl+C 不会产生 SIGINT：raw 模式关掉了 ISIG，那个字节只是协议流里的垃圾，
+   * 所以「按 Ctrl+C 退出」对卡住的 rz 本来就不成立。
+   *
+   * 于是中止后补两条：
+   *   1. 立刻重发一遍协议中止序列（5×CAN + 5×BS）。原生取消时已发过一次，这里兜住
+   *      「取消命令没赶上/被丢」；rz 若已退出，这串字节只是终端上的垃圾输入，无害。
+   *   2. 隔一拍发 ` stty sane`，把 tty 从 raw 拉回来。前置空格是为了让开了
+   *      HISTCONTROL=ignorespace 的 shell 不把它记进历史。必须延后：rz 还在读 tty 时
+   *      这些字符会被它吞掉，等它退出后才轮到 shell 读到。前面先补一个 \r 清掉可能的半行。
+   */
+  private zmodemRescue(sid: string): void {
+    if (sid.length === 0) {
+      return;
+    }
+    // 8×CAN + 8×BS：ZMODEM 规定的中止序列是 8 个连续 CAN。比 5 个多给的代价是 16 字节，
+    // 换来对「远端只在写数据间隙读输入」的容错。BS 是顺手擦掉 rz/sz 留在屏幕上的字符。
+    const abort = new Uint8Array(16);
+    for (let i = 0; i < 8; i++) {
+      abort[i] = 0x18;      // CAN
+      abort[i + 8] = 0x08;  // BS
+    }
+    const burst = (): void => {
+      try {
+        testNapi.quickWrite(sid, abort);
+      } catch (e) {
+        // 会话已断：没有可复位的终端
+      }
+    };
+    // 打三轮（0 / 300 / 600ms）：中止序列要求**连续** CAN 才计数，中间混进别的字节就重新计数；
+    // 而远端 sz 只在写数据的间隙里读输入，一次没赶上就靠下一轮。真机反馈过「点 × 后对端不退、
+    // 终端再也敲不动」，多打两轮是最便宜的兜底。
+    burst();
+    setTimeout(burst, 300);
+    setTimeout(burst, 600);
+
+    // 复位远端终端。下载方向要多等：远端 `sz` 是发送方，得先把在途数据吐完、下一次读输入才看到
+    // 我们发去的 CAN；这段时间 shell 还没拿回控制权（tty 也还是 raw），此时发的复位字符只会被
+    // sz 当协议输入吞掉，等于白发。上传方向的 `rz` 是接收方，收 CAN 即退，400ms 足够。
+    const download = this.zmodemDirection === 'download';
+    setTimeout((): void => {
+      try {
+        // 下载方向先补一个 Ctrl+C：sz 若已退出、tty 还留在 raw 模式，readline 收到 C-c 会丢弃
+        // 当前半行，让随后的 stty sane 落在一个干净的提示符上（raw 模式下 C-c 不产生 SIGINT，
+        // 所以它不会误杀什么，只是让行编辑状态归位）
+        testNapi.quickWrite(sid, this.strBytes(download ? '\u0003\r stty sane\r' : '\r stty sane\r'));
+      } catch (e) {
+        // 会话已断：忽略
+      }
+    }, download ? 1200 : 400);
+  }
+
+  /** 清理上传方向复制到缓存的源文件（沙箱副本，传完/失败/取消都要删） */
+  private cleanupZmodemTmp(): void {
+    for (const p of this.zmodemUploadTmp) {
+      try {
+        fs.unlinkSync(p);
+      } catch (e) {
+        // 已不在：忽略
+      }
+      // 顺带删掉文件所在的临时子目录（本轮新建、里面只有这一个文件的副本），
+      // 否则 cacheDir 下会留下一堆空目录
+      const cut = p.lastIndexOf('/');
+      if (cut > 0) {
+        try {
+          fs.rmdirSync(p.substring(0, cut));
+        } catch (e) {
+          // 目录不空或已不在：忽略
+        }
+      }
+    }
+    this.zmodemUploadTmp = [];
+  }
+
+  private finishZmodem(ok: boolean, direction: string, count: number, reason: string,
+    skipped: string[] = []): void {
+    this.zmodemBusy = false;
+    this.zmodemText = '';
+    this.zmodemSid = '';
+    this.cleanupZmodemTmp();
+    if (!ok) {
+      // 用户主动中止不算「失败」：报失败会让人以为出了问题，实际是收尾成功
+      if (reason === 'cancelled') {
+        this.getUIContext().getPromptAction().showToast({ message: '已中止 ZMODEM 传输' });
+        return;
+      }
+      const who = direction === 'upload' ? '发送' : '接收';
+      this.getUIContext().getPromptAction().showToast({
+        message: 'ZMODEM ' + who + '失败：' + (reason.length > 0 ? reason : '未知原因'),
+      });
+      return;
+    }
+    if (direction === 'upload') {
+      if (skipped.length > 0) {
+        // 远端拒收不是失败、也不能当没发生：lrzsz 的 rz 默认 protect（目标已存在就不写），
+        // 所以必须说清「哪些没传过去」和「怎么才能真正覆盖」——只报「已发送 N 个」会让人
+        // 以为覆盖成功了。（按需覆盖：远端用 rz -y 启动，或直接用 SFTP 面板上传）
+        this.getUIContext().getPromptAction().showDialog({
+          title: '部分文件未发送',
+          message: '已发送 ' + count.toString() + ' 个；以下 ' + skipped.length.toString() +
+            ' 个被远端拒绝（同名文件已存在），未覆盖：\n' + skipped.join('、') +
+            '\n\n远端 rz 默认保护已存在文件，需在远端以 rz -y 启动才允许覆盖；' +
+            '也可以直接用 SFTP 面板上传（SFTP 会覆盖）。',
+          buttons: [{ text: '知道了', color: COL_ACCENT }],
+        }).catch((_e: BusinessError): void => {
+        });
+        this.sftpList(); // 远端目录多了文件，刷新列表
+        return;
+      }
+      this.getUIContext().getPromptAction().showToast({ message: '已发送 ' + count + ' 个文件到远端' });
+      this.sftpList(); // 远端目录多了文件，刷新列表
+      return;
+    }
+    const files = this.zmodemRecvFiles.slice();
+    this.zmodemRecvFiles = [];
+    this.getUIContext().getPromptAction().showToast({ message: '已接收 ' + count + ' 个文件' });
+    if (files.length > 0) {
+      this.askExportZmodem(files);
+    }
+  }
+
+  private askExportZmodem(files: string[]): void {
+    this.getUIContext().getPromptAction().showDialog({
+      title: '接收完成',
+      message: '共 ' + files.length + ' 个文件已存进应用沙箱。现在导出到本地？',
+      buttons: [
+        { text: '稍后', color: COL_FG_DIM },
+        { text: '导出', color: COL_ACCENT },
+      ],
+    }).then((res: promptAction.ShowDialogSuccessResponse): void => {
+      if (res.index === 1) {
+        this.exportZmodemAt(files, 0);
+      }
+    }).catch((_e: BusinessError): void => {
+    });
+  }
+
+  /** 逐个导出：每个文件弹一次系统保存选择器（用户取消即停在这里，已导出的保留） */
+  private exportZmodemAt(files: string[], i: number): void {
+    if (i >= files.length) {
+      this.getUIContext().getPromptAction().showToast({ message: '导出完成' });
+      return;
+    }
+    const path = files[i];
+    const name = path.substring(path.lastIndexOf('/') + 1);
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const savePicker = new picker.DocumentViewPicker(ctx);
+      const opts = new picker.DocumentSaveOptions();
+      opts.newFileNames = [name];
+      savePicker.save(opts).then((uris: string[]): void => {
+        if (uris.length === 0) {
+          return;
+        }
+        try {
+          const src = fs.openSync(path, fs.OpenMode.READ_ONLY);
+          const dst = fs.openSync(uris[0],
+            fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+          fs.copyFileSync(src.fd, dst.fd);
+          fs.closeSync(src.fd);
+          fs.closeSync(dst.fd);
+        } catch (e) {
+          this.getUIContext().getPromptAction().showToast({ message: '导出失败: ' + name });
+        }
+        this.exportZmodemAt(files, i + 1);
+      }).catch((_e: BusinessError): void => {
+      });
+    } catch (e) {
+      this.getUIContext().getPromptAction().showToast({ message: '保存选择器不可用' });
+    }
+  }
+
+  /**
+   * 重试一条传输记录（失败 / 已取消）。
+   *
+   * 只认记录里存下来的两端原始路径（src/dst）；找不到就明确回「不可重试」，**不去猜**：
+   * 猜出来的路径可能把文件下到/传到错误的位置，那比不给重试更糟。
+   * 老记录天然没有这两个字段 —— 界面上连重试按钮都不会出现（见 transferRetryable）。
+   */
+  retryTransfer(item: TransferItem): void {
+    if (item.status === '已完成') {
+      return;
+    }
+    const src = item.src ?? '';
+    const dst = item.dst ?? '';
+    if (src.length === 0 || dst.length === 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '这条记录没有可重试的路径信息' });
+      return;
+    }
+    if (item.dir === '上传') {
+      // 复用「上传」那条队列：正在传就排队，传完自动续上
+      if (this.activeTab.kind !== 'terminal' || !this.activeTab.connected) {
+        this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
+        return;
+      }
+      const queued = this.uploading;
+      this.uploadQueue.push(src);
+      if (!queued) {
+        this.uploading = true;
+        this.uploadTransferId = '';
+        this.uploadPaused = false;
+        this.resetTransferSpeed();
+        this.uploadStartNext();
+      }
+      this.getUIContext().getPromptAction().showToast({
+        message: (queued ? '已加入上传队列: ' : '重新上传: ') + item.name,
+      });
+      return;
+    }
+    // 下载：按记录里的远端路径与保存位置原样重来；目录记录走目录接口
+    if (item.kind === 'dir') {
+      this.startDownloadDirTo(src, item.name, dst);
+    } else {
+      this.startDownloadTo(src, item.name, dst);
     }
   }
 
@@ -7949,7 +8438,8 @@ struct Index {
     this.sftpLoading = false;
     this.cleanupDownloadTmp();
     this.resetTransferSpeed();
-    this.addTransfer(this.downloadName, this.downloadAcc, '已取消');
+    this.addTransfer(this.downloadName, this.downloadAcc, '已取消', '下载',
+      this.downloadRemote, this.downloadSaveUri, this.downloadIsDir ? 'dir' : 'file');
     this.downloadSaveUri = '';
     this.downloadReqId = -1;
     this.downloadTransferId = '';
@@ -7997,6 +8487,8 @@ struct Index {
   private uploadQueue: string[] = [];
   private uploadReqId: number = -1;   // 当前文件 quickSftpUpload 的 requestId
   private uploadTmpPath: string = ''; // 当前文件复制到缓存的临时路径（上传完删除）
+  // 本批上传的**源 uri**：失败/取消要写进传输记录，重试时按它重新排队
+  private uploadSrcUri: string = '';
   private uploadTransferId: string = '';
   @State uploadPaused: boolean = false;
 
@@ -8043,6 +8535,8 @@ struct Index {
       return;
     }
     const uri = this.uploadQueue.shift() as string;
+    // 记下本项的源 uri：失败/取消要写进传输记录，重试时按它重新排队
+    this.uploadSrcUri = uri;
     let name = '';
     let size = 0;
     let tmpPath = '';
@@ -8063,7 +8557,8 @@ struct Index {
       fs.closeSync(dst.fd);
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'upload prepare err: %{public}s', JSON.stringify(e));
-      this.addTransfer(name.length > 0 ? name : uri, 0, '失败', '上传');
+      this.addTransfer(name.length > 0 ? name : uri, 0, '失败', '上传',
+        uri, name.length > 0 ? this.joinPath(this.sftpPath, name) : '');
       this.uploadStartNext();
       return;
     }
@@ -8077,7 +8572,8 @@ struct Index {
       this.joinPath(this.sftpPath, name));
     if (rc < 0) {
       this.cleanupUploadTmp();
-      this.addTransfer(name, size, '失败', '上传');
+      this.addTransfer(name, size, '失败', '上传',
+        uri, this.joinPath(this.sftpPath, name));
       this.uploadStartNext();
       return;
     }
@@ -8106,7 +8602,8 @@ struct Index {
     this.uploading = false;
     this.uploadQueue = [];
     if (this.uploadName.length > 0) {
-      this.addTransfer(this.uploadName, this.uploadAcc, '已取消', '上传');
+      this.addTransfer(this.uploadName, this.uploadAcc, '已取消', '上传',
+        this.uploadSrcUri, this.joinPath(this.sftpPath, this.uploadName));
     }
     this.cleanupUploadTmp();
     this.uploadName = '';
@@ -9648,6 +10145,10 @@ struct Index {
       this.showKeys = false;
       return true;
     }
+    if (this.showKnownHosts) {
+      this.showKnownHosts = false;
+      return true;
+    }
     if (this.showAbout) {
       this.showAbout = false;
       return true;
@@ -10651,6 +11152,22 @@ struct Index {
           return;
           }
       }
+    }
+    // 诊断：提交一行时记下**应用实际送出的那一行**（JSON 转义 → 控制字符、全角空格、
+    // 多余参数一眼可见）。为什么值得常驻：远端报「命令行上有垃圾」「参数不对」这类怪象时，
+    // 第一件事就是确认应用到底送了什么 —— 有这行日志，一次复现就能分清是应用多发字节，
+    // 还是远端自己的问题（例如 lrzsz 收到位置参数会直接报 garbage on commandline）。
+    // 必须在 trackCdInput 之前取：它遇到回车就把缓冲清空。
+    if (bytes.indexOf(13) >= 0 && this.cdBuf.length > 0) {
+      // 拼出「这一行送出去的完整内容」：已缓冲的部分 + 本次载荷里的可打印字节
+      // （与 trackCdInput 用同一条可打印规则，所以它与远端 shell 看到的行一致）
+      let shown = this.cdBuf;
+      for (const b of bytes) {
+        if (b >= 32 && b < 127) {
+          shown += String.fromCharCode(b);
+        }
+      }
+      hilog.info(DOMAIN, 'quickcore', 'term line submit: %{public}s', JSON.stringify(shown));
     }
     this.trackCdInput(bytes);
     // 资产大盘：从统一入口还原「用户敲了哪些命令」（回车结算一条，见 CmdLineTracker）
@@ -13635,6 +14152,9 @@ struct Index {
       onClear: (): void => {
         this.clearTransfers();
       },
+      onRetry: (t: TransferItem): void => {
+        this.retryTransfer(t);
+      },
     })
   }
 
@@ -15139,6 +15659,24 @@ struct Index {
           },
         })
       }
+      if (this.showKnownHosts) {
+        KnownHostsDialog({
+          dialogOpacity: $dialogOpacity,
+          onClose: (): void => {
+            this.showKnownHosts = false;
+          },
+        })
+      }
+      if (this.zmodemBusy) {
+        ZmodemDialog({
+          dialogOpacity: $dialogOpacity,
+          flow: this.zmodemDirection,
+          text: this.zmodemText,
+          onCancel: (): void => {
+            this.zmodemCancel(this.zmodemSid);
+          },
+        })
+      }
       if (this.showPluginCenter) {
         PluginCenterDialog({
           enabledIds: this.pluginEnabledIds,
@@ -15365,6 +15903,9 @@ struct Index {
           },
           onTogglePauseUpload: (): void => {
             this.togglePauseUpload();
+          },
+          onRetryItem: (t: TransferItem): void => {
+            this.retryTransfer(t);
           },
         })
       }

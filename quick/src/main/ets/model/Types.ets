@@ -396,6 +396,12 @@ export interface TransferItem {
   status: string; // 已完成 | 已取消 | 失败
   path: string;   // 保存位置（下载=本地路径，上传=远程路径）
   dir: string;    // 方向：下载 | 上传
+  // ── 重试所需的两端原始信息 ──
+  // 老记录没有这两个字段（读出来是 undefined）→ 界面按「不可重试」处理，
+  // 不去猜路径：猜错会把文件下/传到别的地方，比不给重试更糟
+  src?: string;   // 来源：下载=远端路径，上传=本地 uri
+  dst?: string;   // 目标：下载=本地保存 uri，上传=远端路径
+  kind?: string;  // 'file' | 'dir'（目录下载重试要走目录接口）
 }
 
 // 命令片段（名称 + 命令内容，点击发送执行）

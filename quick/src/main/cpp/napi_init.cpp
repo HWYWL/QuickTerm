@@ -57,6 +57,14 @@ extern "C" {
 
     // 认证交互应答
     int32_t quick_respond_host_key(const char* request_id, int32_t accepted);
+    // known_hosts 管理（主机密钥）
+    char* quick_known_hosts_export();
+    int32_t quick_known_hosts_replace(const char* content);
+    // ZMODEM（rz/sz 终端内文件传输）
+    int32_t quick_zmodem_accept_download(const char* session_id, const char* save_dir);
+    int32_t quick_zmodem_accept_upload(const char* session_id, const char* files_json,
+                                       const char* conflict_mode, int32_t preserve_timestamps);
+    int32_t quick_zmodem_cancel(const char* session_id);
     int32_t quick_respond_ssh_auth(const char* request_id, const char* response_json);
     int32_t quick_respond_otp(const char* request_id, const char* responses_json);
 
@@ -417,6 +425,63 @@ static napi_value QuickMakeInt(napi_env env, int32_t rc) {
     napi_value result;
     napi_create_int32(env, rc, &result);
     return result;
+}
+
+// ArkTS: quickKnownHostsExport(): string — known_hosts 全文（失败回空串，调用方不必判 null）
+static napi_value QuickKnownHostsExport(napi_env env, napi_callback_info info) {
+    char* out = quick_known_hosts_export();
+    napi_value result;
+    if (!out) {
+        napi_create_string_utf8(env, "", 0, &result);
+        return result;
+    }
+    napi_create_string_utf8(env, out, NAPI_AUTO_LENGTH, &result);
+    quick_free_string(out);
+    return result;
+}
+
+// ArkTS: quickKnownHostsReplace(content): number — 用文本整体覆盖（0 = 成功）
+static napi_value QuickKnownHostsReplace(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string content = QuickGetStr(env, args[0]);
+    return QuickMakeInt(env, quick_known_hosts_replace(content.c_str()));
+}
+
+// ── ZMODEM（终端内 rz / sz 文件传输）────────────────────────────────────────
+
+// ArkTS: quickZmodemAcceptDownload(sessionId, saveDir): number
+static napi_value QuickZmodemAcceptDownload(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    std::string dir = QuickGetStr(env, args[1]);
+    return QuickMakeInt(env, quick_zmodem_accept_download(sid.c_str(), dir.c_str()));
+}
+
+// ArkTS: quickZmodemAcceptUpload(sessionId, filesJson, conflictMode, preserveTimestamps): number
+static napi_value QuickZmodemAcceptUpload(napi_env env, napi_callback_info info) {
+    size_t argc = 4;
+    napi_value args[4] = {nullptr, nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    std::string files = QuickGetStr(env, args[1]);
+    std::string mode = QuickGetStr(env, args[2]);
+    int32_t preserve = 1;
+    napi_get_value_int32(env, args[3], &preserve);
+    return QuickMakeInt(env,
+        quick_zmodem_accept_upload(sid.c_str(), files.c_str(), mode.c_str(), preserve));
+}
+
+// ArkTS: quickZmodemCancel(sessionId): number
+static napi_value QuickZmodemCancel(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    return QuickMakeInt(env, quick_zmodem_cancel(sid.c_str()));
 }
 
 // ArkTS: quickRespondHostKey(requestId, accepted): number
@@ -1069,7 +1134,12 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickDockerInspectQuery", nullptr, QuickDockerInspectQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
     { "quickDockerComposeServicesQuery", nullptr, QuickDockerComposeServicesQuery, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickDockerLogsFollowStart", nullptr, QuickDockerLogsFollowStart, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "quickDockerLogsFollowStop", nullptr, QuickDockerLogsFollowStop, nullptr, nullptr, nullptr, napi_default, nullptr }
+        { "quickDockerLogsFollowStop", nullptr, QuickDockerLogsFollowStop, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickKnownHostsExport", nullptr, QuickKnownHostsExport, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickKnownHostsReplace", nullptr, QuickKnownHostsReplace, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickZmodemAcceptDownload", nullptr, QuickZmodemAcceptDownload, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickZmodemAcceptUpload", nullptr, QuickZmodemAcceptUpload, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickZmodemCancel", nullptr, QuickZmodemCancel, nullptr, nullptr, nullptr, napi_default, nullptr }
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
 

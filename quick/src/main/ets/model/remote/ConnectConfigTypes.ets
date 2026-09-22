@@ -19,6 +19,35 @@ export interface QuickPostLogin {
   delay_ms: number;
 }
 
+/**
+ * agent 转发的密钥来源（SshConfig.agent_forwarding_config.sources）。
+ * 本应用没有"外部 agent"可转发，所以固定：只用**本机保存的密钥**（stored_keys=true）。
+ */
+export interface QuickAgentSources {
+  external_agent: boolean;
+  external_agent_endpoints?: string[];
+  stored_keys: boolean;
+}
+
+/**
+ * agent 转发的密钥筛选策略（policy）。
+ *
+ * 注意默认值陷阱：Rust 侧 `SshAgentForwardingPolicy` 的默认是 **Allowlist 且指纹列表为空**
+ * —— 也就是"允许转发零个密钥"。所以开关打开时必须显式下发 `mode: 'all'`，
+ * 否则会出现「开关开了但远端一个 key 都拿不到」这种极难排查的现象。
+ */
+export interface QuickAgentPolicy {
+  mode: string;                 // 'all' = 转发全部本机保存的密钥 | 'allowlist' = 仅 fingerprints 列表
+  fingerprints?: string[];
+}
+
+/** agent 转发配置（SshConfig.agent_forwarding_config，Rust 侧字段为 snake_case） */
+export interface QuickAgentForwarding {
+  enabled: boolean;
+  sources: QuickAgentSources;
+  policy: QuickAgentPolicy;
+}
+
 /** quickterm SSH 配置（QuickTerm SshConfig JSON，snake_case 字段） */
 export interface QuickSshConfig {
   name: string;
@@ -37,6 +66,8 @@ export interface QuickSshConfig {
   // 跳板机（ProxyJump）：嵌套同构配置，对应原生 SshConfig.proxy_jump。
   // 目标机不可直连、只能经跳板机访问时必须下发，否则会退化成直连并一直超时。
   proxy_jump?: QuickSshConfig;
+  // agent 转发（对应原生 SshConfig.agent_forwarding_config）
+  agent_forwarding_config?: QuickAgentForwarding;
 }
 
 /** quickterm Telnet 配置（QuickTerm TelnetSessionConfig JSON，snake_case 字段） */

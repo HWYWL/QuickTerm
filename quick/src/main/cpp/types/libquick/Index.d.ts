@@ -49,6 +49,15 @@ export const quickDisconnect: (sessionId: string) => number;
 
 // 认证交互应答
 export const quickRespondHostKey: (requestId: string, accepted: number) => number;
+// known_hosts 管理：导出全文 / 用文本整体覆盖（0 = 成功）。删除单条 = 改文本 + 写回
+export const quickKnownHostsExport: () => string;
+export const quickKnownHostsReplace: (content: string) => number;
+// ZMODEM（终端内 rz/sz）：接受下载 / 接受上传 / 取消。
+// 返回 0 只表示「命令已投递」——进度与结果经 zmodem-event-{sessionId} 事件回报
+export const quickZmodemAcceptDownload: (sessionId: string, saveDir: string) => number;
+export const quickZmodemAcceptUpload: (sessionId: string, filesJson: string,
+  conflictMode: string, preserveTimestamps: number) => number;
+export const quickZmodemCancel: (sessionId: string) => number;
 export const quickRespondSshAuth: (requestId: string, responseJson: string) => number;
 export const quickRespondOtp: (requestId: string, responsesJson: string) => number;
 

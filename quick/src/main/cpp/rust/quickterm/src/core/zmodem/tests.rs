@@ -81,6 +81,16 @@ mod tests {
         })
     }
 
+    /// Complete 事件里「被远端拒绝、没传过去」的文件名
+    fn complete_skipped_files(actions: &[ZmodemAction]) -> Option<Vec<String>> {
+        actions.iter().find_map(|action| match action {
+            ZmodemAction::EmitEvent(ZmodemEvent::Complete { skipped_files, .. }) => {
+                Some(skipped_files.clone())
+            }
+            _ => None,
+        })
+    }
+
     #[test]
     fn detects_complete_zhex_download_header() {
         let mut detector = ZmodemDetector::new();
@@ -157,6 +167,7 @@ mod tests {
         let complete = serde_json::to_value(ZmodemEvent::Complete {
             direction: ZmodemDirection::Download,
             file_count: 1,
+            skipped_files: Vec::new(),
         })
         .expect("complete event json");
         assert_eq!(
@@ -170,8 +181,9 @@ mod tests {
     }
 
     #[test]
-    fn upload_zskip_fails_overwrite_transfer() {
+    fn upload_zskip_in_overwrite_mode_reports_without_aborting() {
         let path = temp_upload_file("overwrite-refused");
+        let expected = path.file_name().unwrap().to_string_lossy().to_string();
         let mut transfer = ZmodemTransfer::new(ZmodemDirection::Upload, &write_zrinit());
         let accept_actions =
             transfer.accept_upload(vec![path.clone()], ZmodemUploadConflictMode::Overwrite, false);
@@ -180,23 +192,31 @@ mod tests {
 
         let actions = transfer.feed_incoming(&write_zskip());
 
-        assert!(transfer.is_done());
+        // 远端拒绝（通常是同名已存在）**不再中止传输**：不报失败、不发中止序列，只是记名跳过，
+        // 由前端在收尾时明确告诉用户「这些没覆盖过去」
+        assert!(!transfer.is_done());
         assert_eq!(transfer.file_count, 0);
-        assert!(has_cancel_sequence(&actions));
+        assert!(!has_cancel_sequence(&actions));
+        assert!(failed_reason(&actions).is_none());
         assert!(!has_complete_event(&actions));
-        assert!(
-            failed_reason(&actions)
-                .expect("failed event")
-                .contains("destination may be unwritable")
+
+        let finish_actions = transfer.feed_incoming(&write_zfin());
+
+        assert!(transfer.is_done());
+        assert_eq!(
+            complete_skipped_files(&finish_actions).expect("complete event"),
+            vec![expected]
         );
 
         cleanup_temp_files(&[path]);
     }
 
     #[test]
-    fn upload_zskip_fails_batch_without_counting_skipped_file() {
+    fn upload_zskip_skips_only_that_file_and_keeps_batch_alive() {
         let first = temp_upload_file("batch-refused-first");
         let second = temp_upload_file("batch-refused-second");
+        let skipped_name = first.file_name().unwrap().to_string_lossy().to_string();
+        let second_name = second.file_name().unwrap().to_string_lossy().to_string();
         let mut transfer = ZmodemTransfer::new(ZmodemDirection::Upload, &write_zrinit());
         let accept_actions = transfer.accept_upload(
             vec![first.clone(), second.clone()],
@@ -208,11 +228,24 @@ mod tests {
 
         let actions = transfer.feed_incoming(&write_zskip());
 
-        assert!(transfer.is_done());
+        // 被拒的只是第一个：传输继续，第二个照常开始发（批量的意义就在这里）
+        assert!(!transfer.is_done());
         assert_eq!(transfer.file_count, 0);
-        assert!(has_cancel_sequence(&actions));
-        assert!(!has_complete_event(&actions));
-        assert!(failed_reason(&actions).is_some());
+        assert!(!has_cancel_sequence(&actions));
+        assert!(failed_reason(&actions).is_none());
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            ZmodemAction::EmitEvent(ZmodemEvent::Progress { file_name, .. })
+                if *file_name == second_name
+        )));
+
+        let finish_actions = transfer.feed_incoming(&write_zfin());
+
+        assert!(transfer.is_done());
+        assert_eq!(
+            complete_skipped_files(&finish_actions).expect("complete event"),
+            vec![skipped_name]
+        );
 
         cleanup_temp_files(&[first, second]);
     }
