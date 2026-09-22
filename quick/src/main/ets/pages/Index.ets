@@ -2,12 +2,16 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
 import { KeyCode, pointer } from '@kit.InputKit';
 import { inputMethod } from '@kit.IMEKit';
-import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
+import { BusinessError, deviceInfo, pasteboard } from '@kit.BasicServicesKit';
 import { promptAction, display, window } from '@kit.ArkUI';
 import { abilityAccessCtrl, common, PermissionRequestResult } from '@kit.AbilityKit';
 import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
-import { systemShare } from '@kit.ShareKit';
+import { systemShare, harmonyShare } from '@kit.ShareKit';
+import { MigrationCrypto, MigrationPayload, MergeOutcome, MIGRATION_KIND, MIGRATION_SUFFIX,
+  MIGRATION_VERSION, DEFAULT_MIGRATION_PASS, mergeSessions, mergeSnippets, mergeFavorites,
+  mergeHighlightRules, mergeGroups } from '../model/migration/MigrationBundle';
+import { MigrationPanel } from '../view/MigrationPanel';
 import { notificationManager } from '@kit.NotificationKit';
 import { statistics } from '@kit.NetworkKit';
 import testNapi from 'libquick.so';
@@ -44,7 +48,7 @@ import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVA
   DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_SCROLL, SP_S, SP_XS, SP_M, SP_XL, SP_L,
   applyUiPalette } from '../model/Theme';
 import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, migrateWallpaperId,
-  WALLPAPER_MASK_IMAGE } from '../model/Wallpaper';
+  WALLPAPER_PRESETS, WALLPAPER_MASK_IMAGE } from '../model/Wallpaper';
 import { APP_THEME_DEFAULT, appThemeOf } from '../model/AppTheme';
 import { DialogShell } from '../view/DialogShell';
 import { RedisClientDialog } from '../view/RedisClientDialog';
@@ -538,6 +542,31 @@ struct Index {
   // 「显示哪些键」由该插件条目的「打开」进 KeyBarDialog 逐个勾选，结果存在这里
   @State keyBarKeys: string = KEYBAR_DEFAULT;
   @State showKeyBar: boolean = false;
+
+  // ── 配置迁移（设置 →「配置迁移」；隔空传送「一抓一放」）──────────────────
+  // 口令两端各输一次：迁移包用它派生密钥加密，所以不需要搬运本机的 .credkey
+  // （那个是随机的 32 字节、只在本机，搬过去也解不开）
+  @State migrationPass: string = DEFAULT_MIGRATION_PASS;
+  @State migrationStatus: string = '';
+  @State migrationReport: string = '';
+  @State migrationBusy: boolean = false;
+  @State migrationPackPath: string = '';     // 已生成的配置包（沙箱路径）
+  @State migrationPackInfo: string = '';     // 包内条数摘要（界面展示）
+  @State migrationSendActive: boolean = false; // 手势发送监听已注册
+  @State migrationRecvActive: boolean = false; // 沙箱接收监听已注册
+  @State migrationCanGesture: boolean = false; // 本机是否支持隔空传送（能力探测）
+  // 常驻抓取：打开后监听常驻、配置包随配置变更自动刷新，
+  // 于是**主界面直接抓放**即可，不必停在「配置迁移」页
+  @State migrationGrabGlobal: boolean = true;
+  private migrationRefreshTimer: number = -1;  // 配置变更后刷新配置包的防抖
+  // 配置包是否已落后于当前配置：抓取那一刻据此决定要不要当场重建
+  private migrationPackDirty: boolean = true;
+  private migrationWindowId: number = -1;      // 注册 Share Kit 事件要的 windowId
+  private migrationLastFile: string = '';      // 最近收到的包：口令补上后可再导一次
+  // 注册时用的 capability 必须留着：off 时要原样传回（dataReceive 只有「带 capability」
+  // 一个重载，不传 capability 的 off 根本编译不过）
+  private migrationSendCap: harmonyShare.SendCapabilityRegistry = { windowId: -1 };
+  private migrationRecvCap: harmonyShare.RecvCapabilityRegistry = { windowId: -1, capabilities: [] };
   // 粘滞修饰键：点按键栏上的 Ctrl/Alt 后，让**下一个键**带上修饰。
   // 不能只靠 ctrlDown：那是物理键盘的「按住」状态，软键盘没有 up 事件来复位它，
   // 一旦置上就会一直挂着。粘滞标记负责「用完即撤」
@@ -957,6 +986,10 @@ struct Index {
       this.pasteExtraShortcuts = this.uiPrefs.getBool('pasteExtraShortcuts', true);
       // 触屏按键栏：开关走插件存储（PLUGIN_KEYBAR），键位选择另存一份 csv
       this.keyBarKeys = this.uiPrefs.getString('keyBarKeys', KEYBAR_DEFAULT);
+      // 隔空传送：常驻抓取开关（默认开）。口令是内置常量，不需要用户输入，
+      // 因此也没有「记住口令」这件事 —— 两端同版本即同一把密钥。
+      this.migrationGrabGlobal = this.uiPrefs.getBool('migrationGrab', true);
+      this.migrationPass = DEFAULT_MIGRATION_PASS;
       this.rendererFps = this.uiPrefs.getNumber('rendererFps', 0);
       const savedWallpaper = this.uiPrefs.getString('wallpaper', 'img:ms_cyan');
       // 旧纯色预设 id（light/dark/fantasy/ms）迁移为新的渐变预设
@@ -1101,6 +1134,8 @@ struct Index {
       this.uiPrefs.put('containerMonitor', this.containerMonitorEnabled);
       this.uiPrefs.put('sftpCollapsed', this.sftpCollapsed);
       this.uiPrefs.put('customWallpaperPath', this.customWallpaperPath);
+      // 隔空传送：常驻抓取开关（口令是内置常量，无需落盘）
+      this.uiPrefs.put('migrationGrab', this.migrationGrabGlobal);
       this.syncWallpaperTint();
       this.uiPrefs.flush();
     } catch (e) {
@@ -1186,6 +1221,14 @@ struct Index {
       this.loadTransfers();
       this.loadSnippets();
       this.loadFavorites();
+      // 隔空传送：能力探测只做一次（本机能力集在运行期不会变）
+      this.migrationCanGesture = this.detectMigrationCapability();
+      // 默认开启「主界面直接抓放」：启动就把配置包备好、监听挂上，
+      // 于是主界面随手一抓就能发，不必先去设置页
+      if (this.migrationGrabGlobal) {
+        this.buildMigrationPack();
+        this.armMigration();
+      }
       // 会话同步：启动时静默检查云端（开启「记住主密码」时自动解锁）
       this.startupCloudCheck();
     }
@@ -6488,6 +6531,8 @@ struct Index {
   saveAll(): void {
     this.saveAllSilent();
     this.scheduleAutoSync();
+    // 常驻抓取：配置变了就把配置包刷新，否则主界面抓走的是「上次生成那一刻」的旧配置
+    this.scheduleMigrationPackRefresh();
   }
 
   // 仅落盘，不触发云同步（避免拉取后回写引起自动上传循环）
@@ -9780,7 +9825,8 @@ struct Index {
 
   // 打开设置并直接定位到「AI 助手」分类（省去用户在分类列表里翻找）
   private openAiSettings(): void {
-    this.uiPrefSel = 11;
+    // 12 = AI 助手（分类列表里「隔空传送」插在会话同步之后，整体后移了一位）
+    this.uiPrefSel = 12;
     this.showUIPrefs = true;
   }
 
@@ -12459,6 +12505,648 @@ struct Index {
     });
   }
 
+  // ── 配置迁移（隔空传送「一抓一放」）────────────────────────────────────────
+  // 一期只迁「工作配置」：会话 / 分组 / 命令片段 / SFTP 收藏 / 文本高亮规则。
+  // 主题、壁纸、插件开关、按键栏、录制与传输记录都是**设备级偏好**，按约定一律不动
+  // （换了设备本就该用本机的观感，覆盖过去反而是破坏）。
+  //
+  // 通道：Share Kit 隔空传送（gesturesShare 发出、dataReceive 沙箱接收），另留一条
+  // 「从文件导入」的兜底 —— 对端没装应用、或本机不支持隔空传送时，配置包（一个密文文件）
+  // 仍可经任意方式传过来再导入。
+
+  /** 打包版本：与 AppScope/app.json5 的 versionName 同步（发版清单里已有这一项） */
+  private migrationAppVersion(): string {
+    return '2.3.2';
+  }
+
+  /**
+   * ISO 时间 → 本地「YYYY-MM-DD HH:mm」。
+   * `toISOString()` 是 UTC，直接截字符串会差一个时区（东八区差 8 小时），
+   * 报告里显示成「8 小时前导出」会让人以为配置包不对。
+   */
+  private migrationLocalTime(iso: string): string {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) {
+      return iso;
+    }
+    const p2 = (n: number): string => n < 10 ? '0' + n.toString() : n.toString();
+    return d.getFullYear().toString() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate())
+      + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+  }
+
+  /** 沙箱目录（不存在就建）：outbox 放生成的包，inbox 是对端投过来的落点 */
+  private migrationDir(sub: string): string {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const dir = ctx.filesDir + '/migration/' + sub;
+    try {
+      fs.mkdirSync(dir, true);
+    } catch (e) {
+      // 目录已存在会抛：忽略
+    }
+    return dir;
+  }
+
+  /** 能力探测：不支持时界面只留文件通道 */
+  private detectMigrationCapability(): boolean {
+    try {
+      const ok = canIUse('SystemCapability.Collaboration.HarmonyShare');
+      // 留痕：这条决定界面给不给「抓取/接收」两个动作，排障时第一眼要看的就是它
+      hilog.info(DOMAIN, 'quickcore', 'migration share kit: %{public}s', String(ok));
+      return ok;
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'migration canIUse err');
+      return false;
+    }
+  }
+
+  /**
+   * 当前窗口 id。平板 / 2in1 是多窗口形态：Share Kit 的事件注册**必须**带 windowId，
+   * 否则回调可能落到非当前窗口（官方在 off 的说明里也建议这类设备一律带 windowId 注册）。
+   */
+  private async migrationWindow(): Promise<number> {
+    if (this.migrationWindowId >= 0) {
+      return this.migrationWindowId;
+    }
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const win = await window.getLastWindow(ctx);
+      this.migrationWindowId = win.getWindowProperties().id;
+      return this.migrationWindowId;
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'migration window err');
+      return -1;
+    }
+  }
+
+  /** 本机设备名：包上带来源，对端导入后能看出「这份配置是谁给的」 */
+  private migrationDeviceName(): string {
+    try {
+      const name = deviceInfo.marketName;
+      return name.length > 0 ? name : deviceInfo.deviceType;
+    } catch (e) {
+      return '未知设备';
+    }
+  }
+
+  /**
+   * 生成配置包：收集 → 加密 → 落沙箱。
+   *
+   * 之所以先「生成」再「发送」，是因为手势回调有 **3 秒铁律**（官方：收到回调后必须尽快
+   * 调 share()，超时即失败）。加密是异步的、还要遍历全部会话，绝不能放在回调里 ——
+   * 回调只组装 SharedData 直接发。
+   */
+  async buildMigrationPack(): Promise<void> {
+    if (this.migrationBusy) {
+      return;
+    }
+    if (this.migrationPass.length < 6) {
+      this.migrationStatus = '口令至少 6 位';
+      return;
+    }
+    this.migrationBusy = true;
+    this.migrationStatus = '正在生成配置包...';
+    this.migrationReport = '';
+    try {
+      const payload: MigrationPayload = {
+        kind: MIGRATION_KIND,
+        version: MIGRATION_VERSION,
+        exportedAt: new Date().toISOString(),
+        appVersion: this.migrationAppVersion(),
+        fromDevice: this.migrationDeviceName(),
+        // 会话按持久化形态序列化（与「导出连接」同一套字段），解出后交 Session.fromObject 还原
+        sessions: JSON.parse(JSON.stringify(this.sessions)) as object[],
+        extraGroups: this.extraGroups,
+        snippets: this.snippets,
+        favorites: this.favorites,
+        highlightRules: this.highlightRules,
+      };
+      const text = await MigrationCrypto.seal(JSON.stringify(payload), this.migrationPass,
+        payload.fromDevice, payload.appVersion);
+      // 固定文件名（覆盖写）：常驻抓取会反复刷新，用时间戳命名会让 outbox 越堆越多
+      const path = this.migrationDir('outbox') + '/quickterm-config' + MIGRATION_SUFFIX;
+      const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.writeSync(file.fd, text);
+      fs.closeSync(file);
+      this.migrationPackPath = path;
+      this.migrationPackDirty = false;
+      this.migrationPackInfo = this.sessions.length.toString() + ' 个会话 · '
+        + this.snippets.length.toString() + ' 条片段 · '
+        + this.favorites.length.toString() + ' 个收藏 · '
+        + this.highlightRules.length.toString() + ' 条高亮规则';
+      this.migrationStatus = '配置包已就绪：现在做「抓取」手势，再对另一台设备放手';
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'build migration pack err: %{public}s', JSON.stringify(e));
+      this.migrationStatus = '生成配置包失败';
+      this.migrationPackPath = '';
+    }
+    this.migrationBusy = false;
+  }
+
+  /**
+   * 常驻抓取开关（设置 → 隔空传送 →「主界面直接抓放」，默认开）。
+   *
+   * 开关只决定「监听是否常驻」；配置包不再需要用户操心：口令是内置常量，
+   * 抓取那一刻若发现配置变了就当场重建（见 shareMigrationPack）。
+   */
+  private setMigrationGrabGlobal(on: boolean): void {
+    this.migrationGrabGlobal = on;
+    this.saveTermPrefs();
+    // 留痕：常驻开关决定「离开本页后监听是否保留」，排障时一眼可辨
+    hilog.info(DOMAIN, 'quickcore', 'migration grab global=%{public}s', String(on));
+    if (on) {
+      this.buildMigrationPack();
+      this.armMigration();
+      this.migrationStatus = '已开启：主界面直接做抓取手势即可（每次抓取都用最新配置）';
+    } else {
+      this.stopMigrationAll();
+      this.migrationStatus = '已关闭常驻抓取：请在本页做抓取手势';
+    }
+  }
+
+  /**
+   * 配置变更后把配置包标记为「待重建」（2 秒防抖）。
+   * 但真正保证「每次抓取都是最新配置」的不是这个定时器 —— 抓取那一刻还会再查一次这个
+   * 标记（见 shareMigrationPack），标记仍为脏就当场重建。
+   */
+  private scheduleMigrationPackRefresh(): void {
+    if (!this.migrationGrabGlobal) {
+      return;
+    }
+    this.migrationPackDirty = true;
+    if (this.migrationRefreshTimer !== -1) {
+      clearTimeout(this.migrationRefreshTimer);
+    }
+    this.migrationRefreshTimer = setTimeout((): void => {
+      this.migrationRefreshTimer = -1;
+      this.buildMigrationPack();
+    }, 2000);
+  }
+
+  /**
+   * 进入「配置迁移」页就自动挂上监听（面板 aboutToAppear 调）。
+   *
+   * 为什么必须**自动**注册：隔空传送是系统级手势 —— 抓取时系统向前台窗口要「可分享的内容」，
+   * 没人应答就弹「内容不支持分享」。所以「先点按钮再抓」是错的设计（实测踩到：
+   * CollaborationFwk 日志报 `focusWin have no publish listener`，随后
+   * OneHopNotifyConnectFailed errorCode 1224，用户侧看到的就是那句含糊提示）。
+   *
+   * 发送侧**即使还没生成配置包也要挂着**：这样抓取时至少能走 reject(NO_CONTENT_ERROR)，
+   * 系统会提示「没有可分享的内容」，而不是让人以为这个功能不支持。
+   */
+  async armMigration(): Promise<void> {
+    if (!this.migrationCanGesture) {
+      return;
+    }
+    const winId = await this.migrationWindow();
+    if (winId < 0) {
+      this.migrationStatus = '取窗口信息失败，无法注册隔空传送';
+      return;
+    }
+    this.registerMigrationSend(winId);
+    this.registerMigrationRecv(winId);
+  }
+
+  /**
+   * 离开「配置迁移」页时撤掉监听。
+   * 常驻模式下**不撤** —— 那正是「主界面直接抓放」的前提。
+   */
+  private disarmMigration(): void {
+    if (this.migrationGrabGlobal) {
+      return;
+    }
+    this.stopMigrationAll();
+  }
+
+  /** 注册手势发送（幂等：已挂则跳过，否则一次手势会触发两个回调、重复发送） */
+  private registerMigrationSend(winId: number): void {
+    if (this.migrationSendActive) {
+      return;
+    }
+    // 显式声明配置对象并留档：on 有「带 capability」和「不带」两个重载，传对象字面量
+    // ArkTS 推断不出走哪个；且 off 必须传回同一份
+    this.migrationSendCap = { windowId: winId };
+    try {
+      harmonyShare.on('gesturesShare', this.migrationSendCap,
+        (target: harmonyShare.SharableTarget): void => {
+          this.shareMigrationPack(target);
+        });
+      this.migrationSendActive = true;
+      // 留痕：这里的 windowId 必须与系统查询时用的那个一致（平板 / 2in1 绑错就收不到回调）
+      hilog.info(DOMAIN, 'quickcore', 'migration send armed win=%{public}d pid-ok',
+        winId);
+      this.migrationStatus = this.migrationPackPath === ''
+        ? '已就绪：填写传输口令即自动生成配置包，随后做抓取手势'
+        : '已就绪：现在做「抓取」手势，再对另一台设备放手';
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'migration send register err: %{public}s', JSON.stringify(e));
+      this.migrationStatus = '注册隔空传送失败';
+    }
+  }
+
+  /** 手动暂停 / 恢复抓取发送（进页面已自动挂上，这里只给用户一个临时开关） */
+  async toggleMigrationSend(): Promise<void> {
+    if (this.migrationSendActive) {
+      this.stopMigrationSend('已暂停抓取发送');
+      return;
+    }
+    const winId = await this.migrationWindow();
+    if (winId < 0) {
+      this.migrationStatus = '取窗口信息失败，无法注册隔空传送';
+      return;
+    }
+    this.registerMigrationSend(winId);
+  }
+
+  private stopMigrationSend(status: string): void {
+    try {
+      harmonyShare.off('gesturesShare', this.migrationSendCap);
+      hilog.info(DOMAIN, 'quickcore', 'migration send disarmed');
+    } catch (e) {
+      // 未注册时 off 会抛：忽略
+    }
+    this.migrationSendActive = false;
+    if (status.length > 0) {
+      this.migrationStatus = status;
+    }
+  }
+
+  /**
+   * 手势回调：**只组装并发送**，不做任何耗时动作（3 秒铁律）。
+   * 包还没生成时用 reject 明确告知「当前没有可分享的内容」，而不是静默失败。
+   */
+  private shareMigrationPack(target: harmonyShare.SharableTarget): void {
+    hilog.info(DOMAIN, 'quickcore', 'migration gesture: dirty=%{public}s pack=%{public}s',
+      String(this.migrationPackDirty), this.migrationPackPath.length > 0 ? 'ready' : 'none');
+    if (this.migrationPackDirty) {
+      // 抓取瞬间重建：这样「每次抓取都是最新配置」不依赖任何定时器。
+      // 官方要求回调里尽快调 share（3 秒内），而加密 23KB 是毫秒级，这一跳是安全的；
+      // 万一重建失败，退回已有的旧包（有包总比没有强）。
+      this.buildMigrationPack().then((): void => {
+        this.sharePackNow(target);
+      }).catch((): void => {
+        this.sharePackNow(target);
+      });
+      return;
+    }
+    this.sharePackNow(target);
+  }
+
+  /** 真正发包（不含重建）：没包时回 NO_CONTENT，让系统给出明确提示而不是含糊的「不支持」 */
+  private sharePackNow(target: harmonyShare.SharableTarget): void {
+    const path = this.migrationPackPath;
+    if (path === '') {
+      // 明确回一个「没有内容」让系统提示，别让用户看到那句含糊的「内容不支持分享」
+      target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch((): void => {
+      });
+      this.migrationStatus = '配置包还没就绪：稍等一两秒后再抓一次即可（会自动生成）';
+      return;
+    }
+    // 先备好卡片图再发：图是按壁纸色现场画的 PNG（毫秒级），失败就不带图发（有降级）
+    this.buildMigrationCardImage().then((card: string): void => {
+      this.doSharePack(target, path, card);
+    }).catch((): void => {
+      this.doSharePack(target, path, '');
+    });
+  }
+
+  /** 组装并发送卡片（不含重建与画图） */
+  private doSharePack(target: harmonyShare.SharableTarget, path: string, card: string): void {
+    try {
+      const record: systemShare.SharedRecord = {
+        utd: 'general.file',
+        uri: fileUri.getUriFromPath(path),
+        // 隔空传送的卡片：系统按 title / description / thumbnailUri 三者的有无套用不同模板
+        // （纯图 / 沉浸大卡 / 白卡上下），**布局与配色由系统定**，应用只能给这三样内容。
+        // 所以「自定义卡片」实际就是自定义这里：标题写是什么、描述写对端怎么接。
+        title: 'QuickTerm 配置',
+        // 只报会话数（片段/收藏/高亮规则不进卡片：卡片放不下，也没有决策价值）
+        description: this.sessions.length.toString() + ' 个会话（对端只新增，不覆盖）',
+      };
+      if (card.length > 0) {
+        // 有图才走沉浸式大卡模板；无图时系统按文件类型给默认图标（白卡）
+        record.thumbnailUri = fileUri.getUriFromPath(card);
+      }
+      target.share(new systemShare.SharedData(record))
+        .then((): void => {
+          hilog.info(DOMAIN, 'quickcore', 'migration share requested ok card=%{public}s',
+            card.length > 0 ? 'yes' : 'no');
+          this.migrationStatus = '配置包已发出，等待对端导入';
+        })
+        .catch((_e: BusinessError): void => {
+          hilog.error(DOMAIN, 'quickcore', 'migration share failed');
+          this.migrationStatus = '发送失败';
+        });
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'migration share err: %{public}s', JSON.stringify(e));
+      target.reject(harmonyShare.SharableErrorCode.DOWNLOAD_ERROR).catch((): void => {
+      });
+    }
+  }
+
+  /**
+   * 生成卡片图：**每次抓取随机抽一个壁纸预设**（纯色 / 渐变那批），按它的配色画一张小 PNG。
+   *
+   * 为什么自己画而不是用现成图片：卡片图要经 thumbnailUri 传沙箱文件 URI，而我们没有随包
+   * 预置的品牌图；用壁纸预设现画还有个好处 —— 卡片颜色与用户本机观感同源，且每次抓取都不一样。
+   * 画布走 drawing.Canvas（与本项目大盘快照同一套），避免直接写像素时的 BGRA/RGBA 通道歧义。
+   */
+  private async buildMigrationCardImage(): Promise<string> {
+    if (WALLPAPER_PRESETS.length === 0) {
+      return '';
+    }
+    const preset = WALLPAPER_PRESETS[Math.floor(Math.random() * WALLPAPER_PRESETS.length)];
+    const w = 360;
+    const h = 240;
+    const pm = image.createPixelMapSync({
+      size: { width: w, height: h },
+      pixelFormat: image.PixelMapFormat.RGBA_8888,
+      editable: true,
+    });
+    try {
+      const c0 = this.migrationRgbOf(preset.stops.length > 0 ? String(preset.stops[0][0]) : preset.base);
+      const c1 = this.migrationRgbOf(preset.stops.length > 0
+        ? String(preset.stops[preset.stops.length - 1][0]) : preset.base);
+      // 直接写像素（不经画布）：本平台像素序是 **BGRA**，与本项目读像素时的约定一致
+      // （见 extractDominantFrom 的注释），而且 image 文档也明确要求写入缓冲必须是 BGRA_8888。
+      // 之前用 drawing.Canvas ＋ Brush 画出来是一张灰白图 —— 那条路没生效，别再走。
+      const buf = new ArrayBuffer(w * h * 4);
+      const u8 = new Uint8Array(buf);
+      for (let y = 0; y < h; y++) {
+        const t = h > 1 ? y / (h - 1) : 0;
+        const r = Math.round(c0[0] + (c1[0] - c0[0]) * t);
+        const g = Math.round(c0[1] + (c1[1] - c0[1]) * t);
+        const b = Math.round(c0[2] + (c1[2] - c0[2]) * t);
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          u8[i] = b;
+          u8[i + 1] = g;
+          u8[i + 2] = r;
+          u8[i + 3] = 255;
+        }
+      }
+      pm.writeBufferToPixelsSync(buf);
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'migration card fill err');
+    }
+    const path = this.migrationDir('card') + '/card-' + Date.now().toString() + '.png';
+    try {
+      const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      await image.createImagePacker().packToFile(pm, file.fd, { format: 'image/png', quality: 90 });
+      fs.closeSync(file);
+      await pm.release();
+      return path;
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'migration card pack err');
+      try {
+        await pm.release();
+      } catch (err) {
+      }
+      return '';
+    }
+  }
+
+  /** '#RRGGBB' / '#AARRGGBB' → [r, g, b]（brush 要分开的分量） */
+  private migrationRgbOf(hex: string): number[] {
+    const s = hex.charAt(0) === '#' ? hex.substring(1) : hex;
+    const body = s.length > 6 ? s.substring(s.length - 6) : s;
+    if (body.length < 6) {
+      return [40, 44, 52];
+    }
+    return [
+      Number.parseInt(body.substring(0, 2), 16),
+      Number.parseInt(body.substring(2, 4), 16),
+      Number.parseInt(body.substring(4, 6), 16),
+    ];
+  }
+
+  /** 接收开关：注册沙箱接收（落点固定为 migration/inbox）；幂等 */
+  async toggleMigrationRecv(): Promise<void> {
+    if (this.migrationRecvActive) {
+      this.stopMigrationRecv('已停止接收');
+      return;
+    }
+    const winId = await this.migrationWindow();
+    if (winId < 0) {
+      this.migrationStatus = '取窗口信息失败，无法注册接收';
+      return;
+    }
+    this.registerMigrationRecv(winId);
+  }
+
+  /** 注册沙箱接收（幂等：已挂则跳过） */
+  private registerMigrationRecv(winId: number): void {
+    if (this.migrationRecvActive) {
+      return;
+    }
+    const inbox = this.migrationDir('inbox');
+    this.migrationRecvCap = {
+      windowId: winId,
+      // 只声明「通用文件 / 1 个」：迁移包就是一个文件，收多了反而要挑
+      capabilities: [{ utd: 'general.file', maxSupportedCount: 1 }],
+    };
+    try {
+      harmonyShare.on('dataReceive', this.migrationRecvCap,
+        (target: harmonyShare.ReceivableTarget): void => {
+          // 目录必须**已存在**（Share Kit 只负责授权与投递）；结束后它会自动回收该目录授权
+          target.receive(inbox, {
+            onDataReceived: (_data: systemShare.SharedData): void => {
+              // 稍等一下再读：文件按「inbox 里最新的那个」找，不解析对端给的 URI 形态
+              setTimeout((): void => {
+                this.onMigrationFileArrived();
+              }, 500);
+            },
+            onResult: (code: harmonyShare.ShareResultCode): void => {
+              if (code !== harmonyShare.ShareResultCode.SHARE_SUCCESS) {
+                this.migrationStatus = '接收未完成（code ' + code.toString() + '）';
+              }
+            },
+          }).catch((_e: BusinessError): void => {
+            this.migrationStatus = '接收失败';
+          });
+        });
+      this.migrationRecvActive = true;
+      hilog.info(DOMAIN, 'quickcore', 'migration recv armed win=%{public}d', winId);
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'migration recv register err: %{public}s', JSON.stringify(e));
+      this.migrationStatus = '注册接收失败';
+    }
+  }
+
+  private stopMigrationRecv(status: string): void {
+    try {
+      harmonyShare.off('dataReceive', this.migrationRecvCap);
+      hilog.info(DOMAIN, 'quickcore', 'migration recv disarmed');
+    } catch (e) {
+      // 未注册时 off 会抛：忽略
+    }
+    this.migrationRecvActive = false;
+    if (status.length > 0) {
+      this.migrationStatus = status;
+    }
+  }
+
+  /** 收尾：不留监听（残留监听会与其它应用的碰一碰 / 隔空传送冲突） */
+  private stopMigrationAll(): void {
+    if (this.migrationSendActive) {
+      this.stopMigrationSend('');
+    }
+    if (this.migrationRecvActive) {
+      this.stopMigrationRecv('');
+    }
+  }
+
+  /** inbox 里最新的文件（刚投过来的那个） */
+  private newestInboxFile(): string {
+    const dir = this.migrationDir('inbox');
+    let best = '';
+    let bestTime = -1;
+    try {
+      const names = fs.listFileSync(dir);
+      for (const n of names) {
+        const p = dir + '/' + n;
+        const st = fs.statSync(p);
+        if (st.mtime > bestTime) {
+          bestTime = st.mtime;
+          best = p;
+        }
+      }
+    } catch (e) {
+      return '';
+    }
+    return best;
+  }
+
+  private onMigrationFileArrived(): void {
+    const path = this.newestInboxFile();
+    if (path.length === 0) {
+      this.migrationStatus = '收到投递事件，但沙箱里没有文件';
+      return;
+    }
+    this.migrationLastFile = path;
+    if (this.migrationPass.length < 6) {
+      this.migrationStatus = '已收到配置包，请填写传输口令后重新导入（从文件导入 → 选最近这个包）';
+      return;
+    }
+    this.importMigrationFile(path);
+  }
+
+  /** 选文件导入：对端没装应用 / 本机不支持隔空传送时的兜底通道 */
+  private importMigrationFromPicker(): void {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const pk = new picker.DocumentViewPicker(ctx);
+    const opts = new picker.DocumentSelectOptions();
+    opts.fileSuffixFilters = [MIGRATION_SUFFIX, '.json'];
+    pk.select(opts).then((uris: Array<string>): void => {
+      if (uris.length === 0) {
+        return; // 用户取消
+      }
+      this.importMigrationFile(uris[0]);
+    }).catch((_e: BusinessError): void => {
+      this.migrationStatus = '打开文件选择器失败';
+    });
+  }
+
+  /**
+   * 导入配置包：解密 → **只新增**合并 → 落盘 → 报告。
+   * 口令错会在解密时抛（GCM 认证失败），这里统一翻成一句话，不把底层异常抛给用户。
+   */
+  async importMigrationFile(path: string): Promise<void> {
+    if (this.migrationBusy) {
+      return;
+    }
+    if (path.length === 0) {
+      this.migrationStatus = '没有可导入的配置包';
+      return;
+    }
+    if (this.migrationPass.length < 6) {
+      this.migrationStatus = '请先填写传输口令（至少 6 位）';
+      return;
+    }
+    this.migrationBusy = true;
+    this.migrationStatus = '正在解密配置包...';
+    try {
+      const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+      const stat = fs.statSync(file.fd);
+      const buf = new ArrayBuffer(stat.size);
+      fs.readSync(file.fd, buf);
+      fs.closeSync(file.fd);
+      const text = this.decoder.decodeToString(new Uint8Array(buf));
+      const payloadJson = await MigrationCrypto.open(text, this.migrationPass);
+      const payload = JSON.parse(payloadJson) as MigrationPayload;
+      this.migrationReport = this.applyMigrationPayload(payload);
+      this.migrationStatus = '导入完成';
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'migration import err: %{public}s', JSON.stringify(e));
+      this.migrationStatus = '导入失败：口令不对，或文件不是有效的配置包';
+    }
+    this.migrationBusy = false;
+  }
+
+  /**
+   * 应用迁移载荷：**只新增，绝不覆盖**。
+   *
+   * 判重口径见 model/migration/MigrationBundle：id 相同跳过；id 不同但
+   * name+host+port+user 四项全同也跳过。后一条必须有 —— id 是各设备自己生成的 UUID，
+   * 同一台服务器在两边是两条不同 id 的记录，只按 id 判等于不判，迁一次就多一份重复。
+   */
+  private applyMigrationPayload(p: MigrationPayload): string {
+    const rawSessions = Array.isArray(p.sessions) ? p.sessions : [];
+    const incoming: Session[] = [];
+    for (const item of rawSessions) {
+      incoming.push(Session.fromObject(item as Record<string, Object>));
+    }
+    const sm: MergeOutcome<Session> = mergeSessions(this.sessions, incoming);
+    const snippetM = mergeSnippets(this.snippets,
+      Array.isArray(p.snippets) ? p.snippets : []);
+    const favM = mergeFavorites(this.favorites,
+      Array.isArray(p.favorites) ? p.favorites : []);
+    const ruleM = mergeHighlightRules(this.highlightRules,
+      Array.isArray(p.highlightRules) ? p.highlightRules : []);
+    const incomingGroups = Array.isArray(p.extraGroups) ? p.extraGroups : [];
+
+    const sessionsBefore = this.sessions.length;
+    this.sessions = this.sessions.concat(sm.added);
+    this.extraGroups = mergeGroups(this.extraGroups, incomingGroups);
+    if (snippetM.added.length > 0) {
+      this.snippets = this.snippets.concat(snippetM.added);
+      this.saveSnippets();
+    }
+    if (favM.added.length > 0) {
+      this.favorites = this.favorites.concat(favM.added);
+      this.saveFavorites();
+    }
+    if (ruleM.added.length > 0) {
+      this.highlightRules = this.highlightRules.concat(ruleM.added);
+      this.saveHighlightRules();
+    }
+    // 会话与分组一起落盘；已打开的标签页要跟着换到新实例
+    this.syncTabsSession();
+    this.saveAll();
+
+    const from = p.fromDevice.length > 0 ? p.fromDevice : '未知设备';
+    const when = this.migrationLocalTime(p.exportedAt);
+    let report = '来自 ' + from + '（' + when + ' 导出）\n';
+    report += '新增：会话 ' + sm.added.length.toString()
+      + ' / 片段 ' + snippetM.added.length.toString()
+      + ' / 收藏 ' + favM.added.length.toString()
+      + ' / 高亮 ' + ruleM.added.length.toString();
+    const skippedTotal = sm.skipped + snippetM.skipped + favM.skipped + ruleM.skipped;
+    if (skippedTotal > 0) {
+      report += '\n跳过已存在：会话 ' + sm.skipped.toString()
+        + ' / 片段 ' + snippetM.skipped.toString()
+        + ' / 收藏 ' + favM.skipped.toString()
+        + ' / 高亮 ' + ruleM.skipped.toString()
+        + '（判重：id，或名称+地址+端口+用户名）';
+    }
+    if (sm.added.length > 0) {
+      report += '\n本机会话数：' + sessionsBefore.toString()
+        + ' → ' + this.sessions.length.toString();
+    }
+    hilog.info(DOMAIN, 'quickcore', 'migration applied: +%{public}d sessions (skip %{public}d)',
+      sm.added.length, sm.skipped);
+    return report;
+  }
+
 
   // 右栏「运行状态」监控栏已抽出（MVVM 整改 P4）：view/MonitorRail.ets
 
@@ -14512,6 +15200,11 @@ struct Index {
           onClose: (): void => {
             this.showUIPrefs = false;
             this.uiPrefSel = -1;
+            // 配置迁移：不留监听（残留的手势/接收监听会与其它应用的碰一碰、隔空传送冲突）。
+            // 注意必须走 disarmMigration 而不是 stopMigrationAll —— 后者是无条件撤销，
+            // 会把「主界面直接抓放」的常驻监听一起杀掉：
+            // 表现就是「在配置迁移页抓得到、一关设置弹窗就报内容不支持分享」（真机日志实测）
+            this.disarmMigration();
             // 设置面板可能刚改过 AI 配置，回到终端后刷新右键菜单动作
             this.reloadAiSettings();
             this.aiModelLabel = AiClient.describeTarget(this.aiSettings);
@@ -14538,6 +15231,42 @@ struct Index {
           onApplySyncedSessions: this.applySyncedSessions,
           onSyncUnlocked: (): void => {
             this.checkCloudRemote();
+          },
+          // 配置迁移（隔空传送「一抓一放」）：状态在页面侧，面板只按回调驱动
+          migrationPass: $migrationPass,
+          migrationCanGesture: this.migrationCanGesture,
+          migrationPackReady: this.migrationPackPath !== '',
+          migrationPackInfo: this.migrationPackInfo,
+          migrationSendActive: this.migrationSendActive,
+          migrationRecvActive: this.migrationRecvActive,
+          migrationBusy: this.migrationBusy,
+          migrationStatus: this.migrationStatus,
+          migrationReport: this.migrationReport,
+          migrationHasLastReceived: this.migrationLastFile !== '',
+          migrationGrabGlobal: this.migrationGrabGlobal,
+          onToggleMigrationGrab: (on: boolean): void => {
+            this.setMigrationGrabGlobal(on);
+          },
+          onBuildMigrationPack: (): void => {
+            this.buildMigrationPack();
+          },
+          onToggleMigrationSend: (): void => {
+            this.toggleMigrationSend();
+          },
+          onToggleMigrationRecv: (): void => {
+            this.toggleMigrationRecv();
+          },
+          onImportMigrationFile: (): void => {
+            this.importMigrationFromPicker();
+          },
+          onImportLastMigrationFile: (): void => {
+            this.importMigrationFile(this.migrationLastFile);
+          },
+          onArmMigration: (): void => {
+            this.armMigration();
+          },
+          onDisarmMigration: (): void => {
+            this.disarmMigration();
           },
           transferBody: (): void => {
             this.transferHistoryBody();

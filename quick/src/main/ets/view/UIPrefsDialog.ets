@@ -9,6 +9,7 @@ import { HighlightRule, TERM_THEMES, TermTheme, ShortcutGroup, ShortcutRowData, 
   setTermThemeByKey } from '../model/Types';
 import { AboutContent } from './AboutDialog';
 import { CloudSyncPanel } from './CloudSyncPanel';
+import { MigrationPanel } from './MigrationPanel';
 import { AiPanel } from './AiPanel';
 import { Session } from '../model/Session';
 import { SyncPayload } from '../model/cloud/CloudSyncEngine';
@@ -65,6 +66,29 @@ export struct UIPrefsDialog {
   onSetContainerMonitor: (on: boolean) => void = (on: boolean): void => {};
   @Link sftpCollapsed: boolean;
   @Link sidebarCollapsed: boolean;
+  // ── 配置迁移（设置 →「配置迁移」分类）──────────────────────────────────
+  // 口令与状态都放在页面侧（Index）：Share Kit 的收发、持久化都在那里做，
+  // 本组件只负责显示与转达用户动作
+  @Link migrationPass: string;
+  @Prop migrationCanGesture: boolean = false;
+  @Prop migrationPackReady: boolean = false;
+  @Prop migrationPackInfo: string = '';
+  @Prop migrationSendActive: boolean = false;
+  @Prop migrationRecvActive: boolean = false;
+  @Prop migrationBusy: boolean = false;
+  @Prop migrationStatus: string = '';
+  @Prop migrationReport: string = '';
+  @Prop migrationHasLastReceived: boolean = false;
+  @Prop migrationGrabGlobal: boolean = false;
+  onBuildMigrationPack: () => void = (): void => {};
+  onToggleMigrationSend: () => void = (): void => {};
+  onToggleMigrationRecv: () => void = (): void => {};
+  onImportMigrationFile: () => void = (): void => {};
+  onImportLastMigrationFile: () => void = (): void => {};
+  onToggleMigrationGrab: (on: boolean) => void = (_on: boolean): void => {};
+  onArmMigration: () => void = (): void => {};
+  onDisarmMigration: () => void = (): void => {};
+  onMigrationPassChanged: () => void = (): void => {};
   @Link highlightRules: HighlightRule[];
   @Link showHlDialog: boolean;
   @Link hlName: string;
@@ -220,6 +244,9 @@ export struct UIPrefsDialog {
     { icon: $r('sys.symbol.square_grid_2x2'), label: '侧栏' },
     { icon: $r('sys.symbol.record_circle'), label: '录制' },
     { icon: $r('sys.symbol.icloud'), label: '会话同步' },
+    // 紧跟「会话同步」：两者都是「把配置搬到别处」，放一起最顺手。
+    // 注意分类索引被 Index 的 uiPrefSel 引用（12 = AI 助手），这里插一行就要同步改 Index
+    { icon: $r('sys.symbol.doc_text'), label: '隔空传送' },
     { icon: $r('sys.symbol.square_and_pencil'), label: 'AI 助手' },
     { icon: $r('sys.symbol.arrow_down'), label: '下载' },
     { icon: $r('sys.symbol.info_circle'), label: '关于' },
@@ -1999,16 +2026,52 @@ export struct UIPrefsDialog {
                 onUnlocked: this.onSyncUnlocked,
               })
             } else if (this.uiPrefSel === 11) {
+              // 隔空传送：紧跟在「会话同步」之下（两者都是「把配置搬到别处」），
+              // 「一抓一放」把工作配置送到另一台设备（只新增，不覆盖）
+              MigrationPanel({
+                canGesture: this.migrationCanGesture,
+                packReady: this.migrationPackReady,
+                packInfo: this.migrationPackInfo,
+                sendActive: this.migrationSendActive,
+                recvActive: this.migrationRecvActive,
+                busy: this.migrationBusy,
+                status: this.migrationStatus,
+                report: this.migrationReport,
+                hasLastReceived: this.migrationHasLastReceived,
+                grabGlobal: this.migrationGrabGlobal,
+                onToggleGrab: (on: boolean): void => {
+                  this.onToggleMigrationGrab(on);
+                },
+                onToggleSend: (): void => {
+                  this.onToggleMigrationSend();
+                },
+                onToggleRecv: (): void => {
+                  this.onToggleMigrationRecv();
+                },
+                onImportFile: (): void => {
+                  this.onImportMigrationFile();
+                },
+                onImportLastReceived: (): void => {
+                  this.onImportLastMigrationFile();
+                },
+                onArm: (): void => {
+                  this.onArmMigration();
+                },
+                onDisarm: (): void => {
+                  this.onDisarmMigration();
+                },
+              })
+            } else if (this.uiPrefSel === 12) {
               // AI 助手：服务商 / 模型 / 密钥 / 终端动作 / 参数 / 历史
               AiPanel()
-            } else if (this.uiPrefSel === 12) {
+            } else if (this.uiPrefSel === 13) {
               // 下载分类：内容与文件模块传输记录一致
               Column() {
                 this.transferBody()
                 }
               .layoutWeight(1)
               .width('100%')
-            } else if (this.uiPrefSel === 13) {
+            } else if (this.uiPrefSel === 14) {
               // 关于分类：内容与关于弹窗一致
               Scroll() {
                 Column() {

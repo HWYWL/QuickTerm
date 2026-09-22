@@ -1196,7 +1196,7 @@ export struct MonitorPanel {
 
       // 版本行 + 关于入口（exclamationmark_circle，颜色对齐上方系统信息图标的 accent）
       Row({ space: 5 }) {
-        Text('QuickTerm v2.2.1')
+        Text('QuickTerm v2.3.2')
           .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
         SymbolGlyph($r('sys.symbol.exclamationmark_circle'))

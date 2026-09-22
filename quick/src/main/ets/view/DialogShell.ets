@@ -33,6 +33,26 @@ import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_BORDER_STRONG, T_BORDER_SUBTLE, T_BG_EL
   DIALOG_MASK, DIALOG_RADIUS, DIALOG_BLUR, DIALOG_MAX_H, DIALOG_W_RATIO,
   DIALOG_ENTER_SCALE, withAlpha } from '../model/Theme';
 import { PressableIcon } from './Pressable';
+import { image } from '@kit.ImageKit';
+import { componentSnapshot } from '@kit.ArkUI';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { DOMAIN } from '../common/AppConstants';
+
+/** 关闭动效里的一个粒子（都是 vp） */
+interface DissolveParticle {
+  left: number;   // 在窗口中的落点
+  top: number;
+  size: number;   // 粒子边长
+  srcX: number;   // 从快照里取样的位置（把该点挪到粒子容器左上角）
+  srcY: number;
+  dx: number;     // 飞散位移
+  dy: number;
+  rot: number;    // 飞散时旋转角度
+  delay: number;  // 起飞延迟，制造层次
+}
+
+// DialogShell 实例序号：panelId 为空时用它兜底生成唯一 id（截图取组件要求 id 全应用唯一）
+let DIALOG_SHELL_SEQ: number = 1;
 
 @Component
 export struct DialogShell {
@@ -99,6 +119,140 @@ export struct DialogShell {
   // 期间传 0，省掉每次增量重绘都要做一遍的全屏高斯采样），默认即全局标准值。
   @Prop panelBlurAmount: number = DIALOG_BLUR;
   onClose: () => void = (): void => {};
+
+  // ── 关闭动效：面板快照碎成粒子飞散 ──────────────────────────────────────
+  // 兼容性：只用 componentSnapshot.getSync（API 12+）与基础动画属性，不碰高版本 API，
+  // 因此鸿蒙 6（本项目 compatibleSdkVersion 6.1.0(23)）上同样可用；
+  // 快照失败 / 取不到尺寸时**直接关闭**，不引入任何「弹窗关不掉」的风险。
+  //
+  // 为什么用快照切片、而不是 Particle 组件：Particle 只能另撒一把粒子，面板本体还在原地，
+  // 看起来是「旁边冒火花」；把面板自己的像素切成小块飞散，才是鸿蒙 7 那种「面板化粒子消失」。
+  @State dissolving: boolean = false;
+  @State dispersed: boolean = false;   // false→true 触发飞散动画
+  @State particles: DissolveParticle[] = [];
+  @State hidePanel: boolean = false;   // 粒子出现后藏掉真面板（保留占位，避免布局跳动）
+  private dissolvePm: image.PixelMap | null = null;
+  // panelId 由调用方传、可能为空；为空时用实例序号兜底，保证「按 id 取组件」唯一
+  private dissolveId: string = 'dlgshell_' + (DIALOG_SHELL_SEQ++).toString();
+
+  /** 统一关闭入口：先播飞散动画，再真正关（任何一步失败都立刻关，绝不卡住弹窗） */
+  private requestClose(): void {
+    if (this.dissolving) {
+      return;
+    }
+    this.dissolving = true;
+    this.prepareDissolve().then((ok: boolean): void => {
+      if (!ok) {
+        this.onClose();
+        return;
+      }
+      // 硬兜底：无论动画是否跑完，620ms 后一定关掉 —— 关闭的可靠性优先于观感
+      setTimeout((): void => {
+        this.releaseDissolve();
+        this.onClose();
+      }, 620);
+      // 先渲染一帧粒子的初始态（与原面板重合），下一帧再置 dispersed，动画才有起点
+      setTimeout((): void => {
+        this.dispersed = true;
+      }, 24);
+    }).catch((): void => {
+      this.onClose();
+    });
+  }
+
+  /** 取快照并切粒子；返回 false 表示不做动效（调用方直接关） */
+  private async prepareDissolve(): Promise<boolean> {
+    const id = this.panelId.length > 0 ? this.panelId : this.dissolveId;
+    let rect: number[] = [];
+    let pm: image.PixelMap | null = null;
+    try {
+      rect = this.panelRectVp(id);
+      pm = componentSnapshot.getSync(id);
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'dissolve snapshot err');
+      return false;
+    }
+    if (pm === null || rect.length < 4 || rect[2] <= 1 || rect[3] <= 1) {
+      return false;
+    }
+    let imgW = 0;
+    let imgH = 0;
+    try {
+      const info = await pm.getImageInfo();
+      imgW = info.size.width;
+      imgH = info.size.height;
+    } catch (e) {
+      return false;
+    }
+    if (imgW <= 0 || imgH <= 0) {
+      return false;
+    }
+    this.dissolvePm = pm;
+    this.particles = this.buildParticles(rect[0], rect[1], rect[2], rect[3]);
+    if (this.particles.length === 0) {
+      return false;
+    }
+    this.hidePanel = true;
+    hilog.info(DOMAIN, 'quickcore', 'dissolve start particles=%{public}d rect=%{public}d,%{public}d',
+      this.particles.length, Math.round(rect[2]), Math.round(rect[3]));
+    return true;
+  }
+
+  /** 面板矩形（窗口 vp）：left/top/width/height */
+  private panelRectVp(id: string): number[] {
+    const ui = this.getUIContext();
+    const r = ui.getComponentUtils().getRectangleById(id);
+    return [ui.px2vp(r.windowOffset.x), ui.px2vp(r.windowOffset.y),
+      ui.px2vp(r.size.width), ui.px2vp(r.size.height)];
+  }
+
+  /**
+   * 把面板切成网格粒子：每个粒子是一小块「从面板随机位置取样」的像素。
+   * 网格 12×6 + 随机抖动，尺寸与位移都带随机，避免看出整齐的行列。
+   */
+  private buildParticles(left: number, top: number, w: number, h: number): DissolveParticle[] {
+    const cols = 12;
+    const rows = 6;
+    const tile = Math.max(6, Math.round(w / cols));
+    const out: DissolveParticle[] = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        // 取样点：该格中心再随机偏移，让粒子内容看起来是「碎的」
+        const jx = (Math.random() - 0.5) * tile;
+        const jy = (Math.random() - 0.5) * tile;
+        const px = c * (w / cols);
+        const py = r * (h / rows);
+        // 位移：以面板中心为原点朝外飞，越靠外飞得越远；再叠加一点随机
+        const cx = px + tile / 2 - w / 2;
+        const cy = py + tile / 2 - h / 2;
+        const dist = Math.max(1, Math.sqrt(cx * cx + cy * cy));
+        const spread = 26 + Math.random() * 54;
+        out.push({
+          left: left + px,
+          top: top + py,
+          size: tile,
+          srcX: left + px + jx,
+          srcY: top + py + jy,
+          dx: (cx / dist) * spread,
+          dy: (cy / dist) * spread - 18 - Math.random() * 26,
+          rot: (Math.random() - 0.5) * 90,
+          delay: Math.round(Math.random() * 90),
+        });
+      }
+    }
+    return out;
+  }
+
+  /** 释放快照位图（不释放会一直占着整屏大小的内存） */
+  private releaseDissolve(): void {
+    const pm = this.dissolvePm;
+    this.dissolvePm = null;
+    if (pm !== null) {
+      pm.release().catch((): void => {
+      });
+    }
+    this.particles = [];
+  }
   // 标题栏右侧、关闭按钮之前的附加操作区（如刷新）。
   // 缺省为空 builder —— 绝大多数弹窗没有附加操作，不传即可。
   @Builder
@@ -167,7 +321,7 @@ export struct DialogShell {
         .backgroundColor(this.themeMask)
         .onClick((): void => {
           if (this.maskClosable) {
-            this.onClose();
+            this.requestClose();
           }
         })
         .transition(TransitionEffect.OPACITY
@@ -198,7 +352,7 @@ export struct DialogShell {
                 padY: 6,
                 marginRight: 0,
                 onTap: (): void => {
-                  this.onClose();
+                  this.requestClose();
                 },
               })
             }
@@ -230,8 +384,13 @@ export struct DialogShell {
           this.dialogOpacity))
       .backdropBlur(this.panelBlurAmount)
       .borderRadius(DIALOG_RADIUS)
-      // 组件 id：供调用方按 id 取组件（截图等），默认值见 panelId 声明
-      .id(this.panelId)
+      // 组件 id：供调用方按 id 取组件（截图等），默认值见 panelId 声明；
+      // 调用方没传时用自己的实例 id 兜底 —— 关闭动效要按 id 取快照，没 id 就取不到
+      .id(this.panelId.length > 0 ? this.panelId : this.dissolveId)
+      // 飞散期间藏掉真面板：粒子已经在原地接管画面，两份同时出现会重影。
+      // 用 Visibility.Hidden（保留占位）而不是条件渲染：一旦移出布局树，
+      // Stack 的中心会重新算，粒子坐标（按旧面板矩形算的）立刻错位
+      .visibility(this.hidePanel ? Visibility.Hidden : Visibility.Visible)
       // 描边：Win98 双圈浮雕 / 高对比 2px 白 / 液态玻璃镜面高光 / 其余常规强描边
       .border(this.panelBorder())
       .outline(this.panelOutline())
@@ -261,6 +420,37 @@ export struct DialogShell {
       .transition(TransitionEffect.scale({ x: DIALOG_ENTER_SCALE, y: DIALOG_ENTER_SCALE })
         .combine(TransitionEffect.OPACITY)
         .animation({ duration: DUR_PANEL, curve: CURVE_ENTER }))
+
+      // ── 关闭动效的粒子层 ──
+      // 每个粒子是一小块「从面板快照取样」的像素：外层容器裁成 tile 大小，
+      // 内层整图用负偏移把要取的那块挪进容器。整层压在真面板之上（同级后置即在上），
+      // hitTestBehavior(None) 保证它不吃点击 —— 否则动画那 600ms 里蒙层点不动。
+      if (this.dissolving && this.particles.length > 0 && this.dissolvePm !== null) {
+        // 外层 Stack 只是给 ForEach 一个可挂属性的容器（ForEach 本身不是组件）
+        Stack() {
+          ForEach(this.particles, (p: DissolveParticle, idx: number): void => {
+          Stack() {
+            Image(this.dissolvePm)
+              .objectFit(ImageFit.None)
+              .translate({ x: p.srcX - p.left, y: p.srcY - p.top })
+          }
+          .width(p.size)
+          .height(p.size)
+          .clip(true)
+          .position({ x: p.left, y: p.top })
+          .translate({ x: this.dispersed ? p.dx : 0, y: this.dispersed ? p.dy : 0 })
+          .rotate({ angle: this.dispersed ? p.rot : 0 })
+          .scale({ x: this.dispersed ? 0.55 : 1, y: this.dispersed ? 0.55 : 1 })
+          .opacity(this.dispersed ? 0 : 1)
+          // Friction：起步快、末端收住，像被撒出去而不是匀速平移
+          .animation({ duration: 520, curve: Curve.Friction, delay: p.delay })
+        }, (p: DissolveParticle, idx: number): string => idx.toString() + '_' + p.left)
+        }
+        .width('100%')
+        .height('100%')
+        // 粒子层不能吃点击：否则动画那 600ms 内蒙层点不动（关闭的最后一拍反而卡住）
+        .hitTestBehavior(HitTestMode.None)
+      }
     }
     .width('100%')
     .height('100%')
