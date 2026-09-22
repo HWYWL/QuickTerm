@@ -87,7 +87,7 @@ import { DockerPanel } from '../view/DockerPanel';
 import { HlRuleDialog } from '../view/HlRuleDialog';
 import { SnippetsDialog } from '../view/SnippetsDialog';
 import { RecordingDialog } from '../view/RecordingDialog';
-import { RecStartReq, RecRotationReq, RecContextReq, REC_ROT_SIZE, REC_MODE_RAW,
+import { RecStartReq, RecRotationReq, RecContextReq, RecFileEntry, REC_ROT_SIZE, REC_MODE_RAW,
   REC_MODE_TRANSCRIPT } from '../model/RecConfig';
 import { AiResultDialog } from '../view/AiResultDialog';
 import { AiChatPanel } from '../view/AiChatPanel';
@@ -157,6 +157,10 @@ import { SftpHlBody } from '../view/SftpHlBody';
 import { SftpPathToolbar } from '../view/SftpPathToolbar';
 import { ConnDiagnosticsDialog } from '../view/ConnDiagnosticsDialog';
 import { SftpLogDialog } from '../view/SftpLogDialog';
+import { DangerGuardDialog } from '../view/DangerGuardDialog';
+import { DangerGuard } from '../model/DangerGuard';
+import { SessionReplayDialog } from '../view/SessionReplayDialog';
+import { parseReplay, ReplayTimeline } from '../model/SessionReplay';
 import { SftpTreePanel } from '../view/SftpTreePanel';
 import { MonitorRail, MONITOR_RAIL_W } from '../view/MonitorRail';
 import { SftpFilePanel } from '../view/SftpFilePanel';
@@ -1054,6 +1058,8 @@ struct Index {
       this.recRotation = this.uiPrefs.getString('recRotation', 'session');
       this.recRotationMb = this.uiPrefs.getNumber('recRotationMb', 8);
       this.recPathTemplate = this.uiPrefs.getString('recPathTemplate', '');
+      // 危险命令防火墙：默认开。它只多问一次，误报的代价远小于数据被清掉
+      this.guardEnabled = this.uiPrefs.getBool('dangerGuard', true);
       // 文本高亮规则：首次无数据时写入预设
       const savedHl = this.uiPrefs.getString('highlightRules', '');
       if (savedHl.length > 0) {
@@ -1147,6 +1153,7 @@ struct Index {
       this.uiPrefs.put('recRotation', this.recRotation);
       this.uiPrefs.put('recRotationMb', this.recRotationMb);
       this.uiPrefs.put('recPathTemplate', this.recPathTemplate);
+      this.uiPrefs.put('dangerGuard', this.guardEnabled);
       this.uiPrefs.put('sidebarCollapsed', this.sidebarCollapsed);
       this.uiPrefs.put('activityTab', this.activityTab);
       this.uiPrefs.put('monitorCollapsed', this.monitorCollapsed);
@@ -3300,6 +3307,41 @@ struct Index {
     this.getUIContext().getPromptAction().showToast({
       message: (recording ? '已开始录制: ' : '录制已保存: ') + fileName,
     });
+  }
+
+  // ── 会话回放（时间机器）───────────────────────────────────────────────────
+  // 把录制文件还原成可按时间播放的「录像」：解析与时间轴在 model/SessionReplay.ets，
+  // 播放与画面重建在 view/SessionReplayDialog.ets（复用终端自己的 VtTerminal）。
+  @State showReplay: boolean = false;
+  @State replayName: string = '';
+  private replayTimeline: ReplayTimeline | null = null;
+  private replayPath: string = '';
+
+  /**
+   * 打开回放。只读文件**末尾** 2MB：回放关心的是「最后那几分钟」，
+   * 而几 MB 的 transcript 全量解析会让开窗明显卡顿。
+   */
+  openReplay(path: string, name: string): void {
+    try {
+      const size = fs.statSync(path).size;
+      const cap = 2 * 1024 * 1024;
+      const offset = size > cap ? size - cap : 0;
+      const text = fs.readTextSync(path,
+        { offset: offset, length: size - offset, encoding: 'utf-8' });
+      const timeline = parseReplay(text, true);
+      if (timeline.records.length === 0) {
+        this.getUIContext().getPromptAction().showToast({ message: '该录制没有可回放的内容' });
+        return;
+      }
+      this.replayTimeline = timeline;
+      this.replayName = name;
+      this.replayPath = path;
+      this.showReplay = true;
+      this.sftpLog('▶ 回放 ' + name + '（' + timeline.records.length.toString() + ' 条记录）');
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'replay read err: %{public}s', JSON.stringify(e));
+      this.getUIContext().getPromptAction().showToast({ message: '无法读取该录制文件' });
+    }
   }
 
   // 手动导出当前会话最近一次的录制文件（右键菜单"导出录制"）
@@ -11452,6 +11494,111 @@ struct Index {
     this.getUIContext().getPromptAction().showToast({ message: '已粘贴' });
   }
 
+  // ── 危险命令防火墙（拦截点：回车）─────────────────────────────────────────
+  // 为什么拦「回车」而不是整行输入：终端里命令文本随敲键就发往远端 readline 了，
+  // **只有回车会让它执行**。扣住回车 = 拦住执行；取消时再补一个 Ctrl+U 清掉远端那一行
+  // （否则用户以为取消了，那行还挂在提示符上，下一次回车就执行了）。
+  // 判定对象是本地还原的命令行（CmdLineTracker），规则表在 model/DangerGuard.ets。
+  @State guardEnabled: boolean = true;
+  @State guardCmd: string = '';        // 被拦下的命令（非空 = 有待确认的）
+  @State guardLevel: string = 'warn';
+  @State guardRule: string = '';
+  @State guardWhy: string = '';
+  @State guardInexact: boolean = false; // 该行经过行编辑，本地还原不完整
+  @State guardCount: number = 0;        // 本次运行累计拦截次数
+  private guardHeld: Uint8Array | null = null; // 被扣下的那次回车字节
+
+  /**
+   * 判定并（必要时）扣下这一次输入；返回 true 表示已拦下，调用方必须直接 return。
+   *
+   * 判定对象 = 本地命令行缓冲 + 本次载荷里的可打印字符（粘贴会一次送来整行），
+   * 与 trackCdInput 用同一条可打印规则，尽量贴近远端真正会看到的那一行。
+   */
+  private guardIntercept(bytes: Uint8Array): boolean {
+    if (!this.guardEnabled || this.guardCmd.length > 0 || bytes.indexOf(13) < 0) {
+      return false;
+    }
+    const sid = this.activeTab.sessionId;
+    if (sid.length === 0) {
+      return false;
+    }
+    let line = this.cmdTracker.peek(sid);
+    for (const b of bytes) {
+      if (b >= 32 && b < 127) {
+        line += String.fromCharCode(b);
+      }
+    }
+    const edited = this.cmdTracker.edited(sid);
+    const hit = DangerGuard.evaluate(line, edited);
+    if (hit === null) {
+      return false;
+    }
+    this.guardHeld = bytes;
+    this.guardCmd = line;
+    this.guardLevel = hit.level;
+    this.guardRule = hit.rule;
+    this.guardWhy = hit.why;
+    this.guardInexact = edited;
+    this.guardCount++;
+    // 拦截记入日志（与 SFTP 操作同一条时间线）＋ hilog 便于 hdc 侧追溯
+    this.sftpLog('⛔ 拦截 [' + hit.rule + '] ' + line);
+    hilog.warn(DOMAIN, 'guard', 'blocked rule=%{public}s cmd=%{public}s', hit.rule, line);
+    return true;
+  }
+
+  private guardReset(): void {
+    this.guardHeld = null;
+    this.guardCmd = '';
+    this.guardLevel = 'warn';
+    this.guardRule = '';
+    this.guardWhy = '';
+    this.guardInexact = false;
+  }
+
+  /** 用户确认执行：把扣下的回车补发出去（统计也照常结算这一条） */
+  private guardApprove(): void {
+    const held = this.guardHeld;
+    const cmd = this.guardCmd;
+    this.guardReset();
+    if (held === null) {
+      return;
+    }
+    const sid = this.activeTab.sessionId;
+    this.sftpLog('⚠ 已放行执行：' + cmd);
+    hilog.warn(DOMAIN, 'guard', 'approved: %{public}s', cmd);
+    this.cmdTracker.feed(sid, held);
+    testNapi.quickWrite(sid, held);
+  }
+
+  /** 取消：清掉远端那一行，什么都不执行 */
+  private guardReject(): void {
+    const cmd = this.guardCmd;
+    this.guardReset();
+    const sid = this.activeTab.sessionId;
+    this.sftpLog('✔ 已取消：' + cmd);
+    try {
+      // Ctrl+U（0x15）：kill line。远端那一行还挂在提示符上，必须清掉
+      testNapi.quickWrite(sid, Uint8Array.of(21));
+    } catch (e) {
+      // 会话已断：远端那行也随之消失，无需处理
+    }
+    // 本地缓冲一并清掉：drop 只清状态、不把这条命令计入统计（它并没有执行）
+    this.cmdTracker.drop(sid);
+    this.cdBuf = '';
+  }
+
+  /** 开关（终端右键菜单）：关掉时把待确认的那条按取消处理，不留半截状态 */
+  toggleDangerGuard(): void {
+    this.guardEnabled = !this.guardEnabled;
+    if (!this.guardEnabled && this.guardCmd.length > 0) {
+      this.guardReject();
+    }
+    this.saveTermPrefs();
+    this.getUIContext().getPromptAction().showToast({
+      message: this.guardEnabled ? '危险命令防火墙已开启' : '危险命令防火墙已关闭',
+    });
+  }
+
   // 统一的终端发送入口：cd 补全弹窗打开时拦截导航键操作弹窗，其余跟踪缓冲后写入 PTY
   private sendTermBytes(bytes: Uint8Array): void {
     // 回看中一有输入就回到实时区。放在最前面（含被 cd 补全弹窗拦截的按键）：
@@ -11527,6 +11674,10 @@ struct Index {
         }
       }
       hilog.info(DOMAIN, 'quickcore', 'term line submit: %{public}s', JSON.stringify(shown));
+    }
+    // 危险命令防火墙：在回车生效前判定，命中就把这次输入扣下（见 guardIntercept）
+    if (this.guardIntercept(bytes)) {
+      return;
     }
     this.trackCdInput(bytes);
     // 资产大盘：从统一入口还原「用户敲了哪些命令」（回车结算一条，见 CmdLineTracker）
@@ -15800,6 +15951,10 @@ struct Index {
           onOpenDiagnostics: (): void => {
             this.openConnDiag();
           },
+          guardOn: this.guardEnabled,
+          onToggleGuard: (): void => {
+            this.toggleDangerGuard();
+          },
           aiActions: this.aiMenuActions,
           aiEnabled: this.aiSettings.enabled,
           onAiAction: (id: string): void => {
@@ -16092,6 +16247,26 @@ struct Index {
           onClose: (): void => {
             this.showRecManager = false;
           },
+          onReplay: (file: RecFileEntry): void => {
+            this.openReplay(file.path, file.name);
+          },
+        })
+      }
+      // 会话回放窗（时间机器）：可拖进度、倍速、跳到某条命令，画面由 VtTerminal 重建
+      if (this.showReplay) {
+        SessionReplayDialog({
+          dialogOpacity: $dialogOpacity,
+          name: this.replayName,
+          timeline: this.replayTimeline,
+          onExport: (): void => {
+            if (this.replayPath.length > 0) {
+              this.exportRecordingFile(this.replayPath,
+                this.replayPath.substring(this.replayPath.lastIndexOf('/') + 1));
+            }
+          },
+          onClose: (): void => {
+            this.showReplay = false;
+          },
         })
       }
       if (this.showUIPrefs) {
@@ -16232,6 +16407,24 @@ struct Index {
           },
           hlRuleCardBuilder: (r: HighlightRule): void => {
             this.hlRuleCard(r);
+          },
+        })
+      }
+      // 危险命令防火墙：有待确认的命令时弹确认窗（block 档要求逐字打出确认词）
+      if (this.guardCmd.length > 0) {
+        DangerGuardDialog({
+          dialogOpacity: $dialogOpacity,
+          command: this.guardCmd,
+          level: this.guardLevel,
+          ruleName: this.guardRule,
+          why: this.guardWhy,
+          blockedCount: this.guardCount,
+          inexact: this.guardInexact,
+          onApprove: (): void => {
+            this.guardApprove();
+          },
+          onReject: (): void => {
+            this.guardReject();
           },
         })
       }

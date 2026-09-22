@@ -23,6 +23,8 @@ export struct RecordingDialog {
   // 弹窗面板不透明度（%），由 Index 传入；底色合成统一交给 DialogShell
   @Prop dialogOpacity: number = 30;
   onClose: () => void = (): void => {};
+  /** 回放该录制（时间机器）：由父组件解析时间轴后开回放窗 */
+  onReplay: (file: RecFileEntry) => void = (): void => {};
 
   @State files: RecFileEntry[] = [];
   @State selIndex: number = -1;
@@ -369,9 +371,16 @@ export struct RecordingDialog {
                   .layoutWeight(1)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text('回放')
+                  .fontSize(FONT_XS)
+                  .fontColor(T_ACCENT)
+                  .onClick((): void => {
+                    this.onReplay(this.files[this.selIndex]);
+                  })
                 Text('导出')
                   .fontSize(FONT_XS)
                   .fontColor(T_ACCENT)
+                  .margin({ left: SP_M })
                   .onClick((): void => {
                     this.doExport(this.files[this.selIndex]);
                   })

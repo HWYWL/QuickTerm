@@ -405,6 +405,19 @@ export class CmdLineTracker {
     this.dirty.set(sid, dy);
   }
 
+  // 危险命令防火墙用：在回车到达、命令**尚未执行**时读出当前行。
+  // 只读，不改变缓冲（清理由 feed / commit 负责）
+  peek(sid: string): string {
+    return (this.bufs.get(sid) ?? '').trim();
+  }
+
+  // 本行是否经过行编辑（方向键 / Home / End）。经过编辑时本地缓冲可能与远端真实命令行
+  // 不一致（例如按上箭头翻出历史命令），风险判定要据此放宽：
+  // 拿不准就问一次，不能因为缓冲不准就放过去
+  edited(sid: string): boolean {
+    return this.dirty.get(sid) === true;
+  }
+
   // cd 补全弹窗会拦下回车、自己发命令（见 Index.sendTermBytes 的 cdPopupOpen 分支），
   // 此时缓冲内容已由弹窗处理：主动结算并清空，避免残留下来和下一条命令粘成一条
   commit(sid: string): void {

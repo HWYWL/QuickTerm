@@ -28,6 +28,9 @@ export struct TermCtxMenu {
   onToggleRecord: () => void = (): void => {};
   // 连接诊断面板（连接信息 + 延迟实测 + ssh-diag.log 尾部）
   onOpenDiagnostics: () => void = (): void => {};
+  // 危险命令防火墙开关（命中 rm -rf / 之类时要求确认）；guardOn 决定文案
+  guardOn: boolean = true;
+  onToggleGuard: () => void = (): void => {};
   // 导出录制文件（沙箱内 rec_*.log）到用户指定位置
   onExportRecord: () => void = (): void => {};
   // 打开录制文件管理面板（浏览 / 预览 / 重命名 / 删除 / 导出）
@@ -269,6 +272,24 @@ export struct TermCtxMenu {
           setTimeout((): void => {
             this.onOpenDiagnostics();
           }, 150);
+        })
+        Row() {
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(FONT_XS)
+            .fontColor([this.guardOn ? T_TEXT_PRIMARY : T_TEXT_SECONDARY])
+            .width(24)
+          Text(this.guardOn ? '危险命令防护：开' : '危险命令防护：关')
+            .fontSize(FONT_S)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+          }
+        .width('100%')
+        .height(38)
+        .padding({ left: SP_M, right: SP_M })
+        .borderRadius(RAD_XS)
+        .onClick((): void => {
+          this.onClose();
+          this.onToggleGuard();
         })
         Divider().color(T_BORDER_SUBTLE).margin({ top: 3, bottom: 3 })
         Row() {
