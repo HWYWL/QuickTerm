@@ -14,6 +14,8 @@ import { MigrationCrypto, MigrationPayload, MergeOutcome, MIGRATION_KIND, MIGRAT
 import { MigrationPanel } from '../view/MigrationPanel';
 import { notificationManager } from '@kit.NotificationKit';
 import { statistics } from '@kit.NetworkKit';
+import { BackgroundKeepAlive } from '../model/BackgroundKeepAlive';
+
 import testNapi from 'libquick.so';
 
 import { RdpDiagnosticsHud, RdpRenderStats, EMPTY_RDP_RENDER_STATS } from '../view/RdpDiagnosticsHud';
@@ -1325,6 +1327,9 @@ struct Index {
     // 远端运行状态轮询：活动标签每 2s 采监控、每 3s 采进程（监控栏展开时）。
     // 数据直接写入 tab 的一级属性，MonitorPanel 经 @ObjectLink 直读自动刷新。
     this.monitorTimer = setInterval((): void => {
+      // 长时任务兜底对齐（幂等，状态最多 2s 收敛）。必须放在下面所有早退守卫**之前**：
+      // 监控栏折叠、传输进行中、非终端标签都会让守卫直接 return，保活就跟着漏掉了
+      this.syncKeepAlive();
       const t = this.activeTab;
       // Redis 直连会话必须在这道守卫**之前**处理：它没有 native session（sessionId 恒为空），
       // 会被下面那句直接挡掉。它也不参与监控/进程/加速卡那几路采集，只需一次 RESP 查询。
@@ -2837,6 +2842,38 @@ struct Index {
     }
   }
 
+  // ── 连续任务（长时任务）────────────────────────────────────────────────
+  // 退到后台后系统会**冻结**应用：传输停在中途、录制断掉；更隐蔽的是监控阈值告警
+  // 也不会再判定（告警通知只在应用处于后台时推送，冻结后就永远推不出来）。
+  // 这里把「当前有哪些长活儿在跑」报给系统换一次连续任务，让它们在后台真的能跑完。
+  private keepAlive: BackgroundKeepAlive = new BackgroundKeepAlive();
+
+  /**
+   * 重算保活理由并同步给系统。**幂等，且不依赖调用时机** —— 因此由监控定时器每 2 秒
+   * 兜底调用一次（见 aboutToAppear）：各长活儿的启停点无需逐一接线，状态最多 2 秒后收敛，
+   * 漏接一处也不会漏保活；而一旦所有长活儿结束，理由集合为空即刻释放，不白占系统名额。
+   */
+  private syncKeepAlive(): void {
+    const reasons: string[] = [];
+    if (this.downloading || this.uploading || this.uploadQueue.length > 0) {
+      reasons.push('transfer');
+    }
+    if (this.recordingSids.size > 0) {
+      reasons.push('record');
+    }
+    if (this.batchRunning) {
+      reasons.push('batch');
+    }
+    if (this.dockerBusyId.length > 0 || this.dockerComposeBusy.length > 0) {
+      reasons.push('docker');
+    }
+    try {
+      this.keepAlive.sync(this.getUIContext().getHostContext() as common.UIAbilityContext, reasons);
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'keepAlive sync err: %{public}s', JSON.stringify(e));
+    }
+  }
+
   // ── 会话录制 ───────────────────────────────────────────────────────────
   // 落盘位置：应用沙箱 filesDir/recordings（持久化，不会被系统清理缓存），
   // 文件名带会话名与时间戳，避免多会话 / 多次录制互相覆盖。
@@ -2983,6 +3020,8 @@ struct Index {
     this.updateRecElapsed();
     // 通知标签栏重算红点（Set 内容变化不产生可观察依赖）
     this.recVersion++;
+    // 录制的启停在这里收敛，顺手对齐长时任务：录制是后台最容易被冻断的长活儿
+    this.syncKeepAlive();
   }
 
   // 录制启停结果（quick-rec-state 负载：session_id / recording / file_path）
@@ -12947,6 +12986,8 @@ struct Index {
     try {
       harmonyShare.on('dataReceive', this.migrationRecvCap,
         (target: harmonyShare.ReceivableTarget): void => {
+          // 这一行能证明「系统的投递确实落到了本应用」——排障时第一眼看它
+          hilog.info(DOMAIN, 'quickcore', 'dataReceive callback');
           // 目录必须**已存在**（Share Kit 只负责授权与投递）；结束后它会自动回收该目录授权
           target.receive(inbox, {
             onDataReceived: (_data: systemShare.SharedData): void => {
@@ -12956,12 +12997,15 @@ struct Index {
               }, 500);
             },
             onResult: (code: harmonyShare.ShareResultCode): void => {
+              hilog.info(DOMAIN, 'quickcore', 'dataReceive result code=%{public}d', code);
               if (code !== harmonyShare.ShareResultCode.SHARE_SUCCESS) {
                 this.migrationStatus = '接收未完成（code ' + code.toString() + '）';
               }
             },
-          }).catch((_e: BusinessError): void => {
-            this.migrationStatus = '接收失败';
+          }).catch((e: BusinessError): void => {
+            // 接收本身失败（目录不存在 / 未授权 / 已被对端取消）：把原因留下来
+            hilog.error(DOMAIN, 'quickcore', 'receive() failed %{public}d', e.code);
+            this.migrationStatus = '接收失败（code ' + e.code.toString() + '）';
           });
         });
       this.migrationRecvActive = true;

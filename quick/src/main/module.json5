@@ -25,6 +25,16 @@
       },
       {
         "name": "ohos.permission.INTERNET"
+      },
+      {
+        "name": "ohos.permission.KEEP_BACKGROUND_RUNNING",
+        "reason": "$string:KEEP_BACKGROUND_RUNNING_reason",
+        "usedScene": {
+          "when": "inuse",
+          "abilities": [
+            "QuickAbility"
+          ]
+        }
       }
     ],
     "abilities": [
@@ -36,6 +46,11 @@
         "label": "$string:QuickAbility_label",
         "startWindowIcon": "$media:startIcon",
         "startWindowBackground": "$color:start_window_background",
+        // 连续任务类型：文件传输。SFTP 传输 / 会话录制 / 批量执行 / 容器操作跑在同一条
+        // 连续任务上（见 model/BackgroundKeepAlive.ets），声明为 dataTransfer 与实际行为一致
+        "backgroundModes": [
+          "dataTransfer"
+        ],
         "exported": true,
         "skills": [
           {

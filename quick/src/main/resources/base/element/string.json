@@ -15,6 +15,10 @@
     {
       "name": "READ_PASTEBOARD_reason",
       "value": "远程桌面需要复制粘贴内容到远端连接的主机上"
+    },
+    {
+      "name": "KEEP_BACKGROUND_RUNNING_reason",
+      "value": "文件传输、会话录制、批量执行与容器操作需要在退到后台后继续运行，中断会造成传输失败与录制丢失"
     }
   ]
 }
