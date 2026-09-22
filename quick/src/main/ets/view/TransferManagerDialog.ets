@@ -34,6 +34,10 @@ export struct TransferManagerDialog {
   @Prop uploadTotal: number = 0;
   @Prop uploadAcc: number = 0;
   @Prop uploadPaused: boolean = false;
+  // 排队等待开始的数量（父侧队列长度驱动）：下载与上传都是「一次一个 + 队列」，
+  // 不显示队列长度的话，用户连点几个文件后看不到任何反馈，会以为后面几个被丢了
+  @Prop downloadQueued: number = 0;
+  @Prop uploadQueued: number = 0;
   @Prop transferSpeed: string = '';
   @Prop transfers: TransferItem[] = [];
   @Link dialogOpacity: number;
@@ -128,6 +132,12 @@ export struct TransferManagerDialog {
           .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
           .width('100%')
+        if (this.downloadQueued > 0) {
+          Text('队列中还有 ' + this.downloadQueued.toString() + ' 个')
+            .fontSize(FONT_XS)
+            .fontColor(COL_FG_DIM)
+            .width('100%')
+        }
       }
       .width('100%')
       .padding({ left: SP_M, right: SP_M, top: SP_M })
@@ -180,12 +190,21 @@ export struct TransferManagerDialog {
           .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
           .width('100%')
+        if (this.uploadQueued > 0) {
+          Text('队列中还有 ' + this.uploadQueued.toString() + ' 个')
+            .fontSize(FONT_XS)
+            .fontColor(COL_FG_DIM)
+            .width('100%')
+        }
       }
       .width('100%')
       .padding({ left: SP_M, right: SP_M, top: SP_M })
       .alignItems(HorizontalAlign.Start)
     } else {
-      Text('当前没有进行中的传输')
+      // 队列非空、但当前没有任务在跑：正常只在「等用户选保存位置」的这一小段里出现
+      Text(this.downloadQueued + this.uploadQueued > 0
+        ? '队列中 ' + (this.downloadQueued + this.uploadQueued).toString() + ' 个，等待开始'
+        : '当前没有进行中的传输')
         .fontSize(FONT_XS)
         .fontColor(COL_FG_DIM)
         .width('100%')

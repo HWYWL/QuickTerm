@@ -284,6 +284,30 @@ export class SftpEntry {
   }
 }
 
+/**
+ * SFTP 下载队列的一项。
+ *
+ * 为什么要有队列：下载与上传一样是「一次只跑一个」的后端任务（同一个会话的传输串行推进），
+ * 而用户在文件面板里连点几个文件的意图是「都下下来」，不是「只下第一个、其余给我报错」。
+ * 所以入队即排队，前一个结束后自动开始下一个。
+ *
+ * saveUri 为空表示「还没定保存位置」：位置在**轮到自己时**才问用户 —— 排队期间弹选择器
+ * 会打断用户，而排在后面的文件可能最后被取消，白问一次。
+ */
+export class DownloadJob {
+  remote: string;   // 远端绝对路径
+  name: string;     // 名称（展示 + 落地文件名都用它）
+  isDir: boolean;   // 目录要走递归下载接口
+  saveUri: string;
+
+  constructor(remote: string, name: string, isDir: boolean, saveUri: string) {
+    this.remote = remote;
+    this.name = name;
+    this.isDir = isDir;
+    this.saveUri = saveUri;
+  }
+}
+
 export class SftpTreeNode {
   path: string;
   name: string;

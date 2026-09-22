@@ -93,6 +93,9 @@ extern "C" {
     int32_t quick_rec_start(const char* session_id, const char* file_path, int32_t mode);
     int32_t quick_rec_start_profile(const char* session_id, const char* request_json);
     int32_t quick_rec_stop(const char* session_id);
+    // 录制状态（JSON RecordingStatus；未在录制返回 null）—— 实时大小要用它，
+    // 因为待写数据在内核内存缓冲里，stat 文件读不到（见 ffi.rs 的说明）
+    char* quick_rec_status(const char* session_id);
 
     // 隧道（端口转发）
     int32_t quick_tunnel_start(const char* tunnel_json);
@@ -715,6 +718,24 @@ static napi_value QuickRecStop(napi_env env, napi_callback_info info) {
     return QuickMakeInt(env, quick_rec_stop(sid.c_str()));
 }
 
+// ArkTS: quickRecStatus(sessionId): string — 录制状态 JSON（未在录制回空串）
+// 前端每秒取一次算「已录多少」：written_bytes + queued_bytes
+static napi_value QuickRecStatus(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string sid = QuickGetStr(env, args[0]);
+    char* out = quick_rec_status(sid.c_str());
+    napi_value result;
+    if (!out) {
+        napi_create_string_utf8(env, "", 0, &result);
+        return result;
+    }
+    napi_create_string_utf8(env, out, NAPI_AUTO_LENGTH, &result);
+    quick_free_string(out);
+    return result;
+}
+
 // ArkTS: quickTunnelStart(tunnelJson): number
 // tunnelJson 为 TunnelConfig 的 JSON 序列化（camelCase）。
 static napi_value QuickTunnelStart(napi_env env, napi_callback_info info) {
@@ -1121,6 +1142,7 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickSftpCancel", nullptr, QuickSftpCancel, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickRecStartProfile", nullptr, QuickRecStartProfile, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickRecStop", nullptr, QuickRecStop, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickRecStatus", nullptr, QuickRecStatus, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickTunnelStart", nullptr, QuickTunnelStart, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickTunnelStop", nullptr, QuickTunnelStop, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickMonitorQuery", nullptr, QuickMonitorQuery, nullptr, nullptr, nullptr, napi_default, nullptr },

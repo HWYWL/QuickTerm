@@ -1323,6 +1323,36 @@ pub extern "C" fn quick_rec_stop(session_id: *const c_char) -> i32 {
     }
 }
 
+/// 查询单会话的录制状态（JSON `RecordingStatus`），未在录制返回 null。
+///
+/// 为什么前端需要它：录制条要显示**实时大小**，而「文件大小」不是真话 ——
+/// 内核为省写盘开销把待写数据先排进内存缓冲（`queued_bytes`），只有 `written_bytes`
+/// 已经落到文件里。会话安静时缓冲可以长时间不落盘，于是 stat 文件会一直读到 0
+/// （真机上表现为「实时大小一直是 0B」）。这里把内核的计数原样给出：
+/// 已录字节 = written_bytes + queued_bytes。
+///
+/// 同步返回即可：纯内存读快照，没有 IO 与等待。返回的字符串由调用方用
+/// `quick_free_string` 释放。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_rec_status(session_id: *const c_char) -> *mut c_char {
+    let session_id = cstr(session_id);
+    if session_id.is_empty() {
+        return std::ptr::null_mut();
+    }
+    let recordings = recording_manager();
+    let Some(status) = recordings.get_recording_status(&session_id) else {
+        return std::ptr::null_mut();
+    };
+    let json = serde_json::to_string(&status).unwrap_or_default();
+    if json.is_empty() {
+        return std::ptr::null_mut();
+    }
+    match CString::new(json) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 // ── 隧道（端口转发）────────────────────────────────────────────────────────
 //
 // `quick_tunnel_start` 接收 JSON 序列化的 `{ ssh: SshConfig, tunnel: TunnelConfig }`，

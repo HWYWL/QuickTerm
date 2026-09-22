@@ -16,6 +16,11 @@ export struct RecBarView {
   @Prop elapsed: string;
   /** 正在录制的会话数（后台录制提示用） */
   @Prop tabCount: number;
+  /**
+   * 录制文件的实时大小（每秒刷新）：活动标签在录时是它那个文件的大小，
+   * 切到「后台录制中」分支时是全部在录文件之和。空串表示暂时取不到（文件刚建/老会话）。
+   */
+  @Prop sizeText: string = '';
 
   /** 停止当前会话录制（走既有流程：停止后自动弹出系统保存选择器） */
   onStop: () => void = (): void => {};
@@ -28,8 +33,9 @@ export struct RecBarView {
         .fill(T_DANGER)
         .margin({ right: SP_S })
       Text(this.recording
-        ? ('录制中 ' + this.elapsed)
-        : ('后台录制中 · ' + this.tabCount + ' 个会话'))
+        ? ('录制中 ' + this.elapsed + (this.sizeText.length > 0 ? ' · ' + this.sizeText : ''))
+        : ('后台录制中 · ' + this.tabCount + ' 个会话'
+          + (this.sizeText.length > 0 ? ' · ' + this.sizeText : '')))
         .fontSize(FONT_XS)
         .fontColor(T_TEXT_PRIMARY)
         .layoutWeight(1)

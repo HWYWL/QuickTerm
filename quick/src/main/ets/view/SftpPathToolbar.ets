@@ -19,11 +19,14 @@ export struct SftpPathToolbar {
   /** 文件模块向下折叠 */
   @Link sftpCollapsed: boolean;
   @Prop sftpPath: string;
+  /** 文件面板当前勾选数：为 0 时「下载所选」不可用（避免点了才发现没选东西） */
+  @Prop selectedCount: number = 0;
 
   onCopySelected: () => void = (): void => {};
   onPaste: () => void = (): void => {};
   onGoUp: () => void = (): void => {};
   onUpload: () => void = (): void => {};
+  onDownloadSelected: () => void = (): void => {};
   onOpenTransfers: () => void = (): void => {};
   onRefresh: () => void = (): void => {};
 
@@ -104,6 +107,21 @@ export struct SftpPathToolbar {
         .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
         .onClick((): void => {
           this.onUpload();
+        })
+      // 下载所选：把勾选的文件/目录整体**入队**（下载与上传一样串行，见 Index.downloadStartNext），
+      // 连点多个文件也会排队而不是互相打断。按钮上带勾选数，未勾选时置灰。
+      Button(this.selectedCount > 0 ? '下载(' + this.selectedCount + ')' : '下载')
+        .type(BTN_TYPE)
+        .height(28)
+        .fontSize(FONT_XS)
+        .backgroundColor(T_BTN_SECONDARY)
+        .fontColor(this.selectedCount > 0 ? COL_ACCENT : COL_FG_DIM)
+        .border({ width: 1, color: COL_BORDER })
+        .enabled(this.selectedCount > 0)
+        .margin({ left: SP_XS })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+        .onClick((): void => {
+          this.onDownloadSelected();
         })
       Button('记录')
         .type(BTN_TYPE)

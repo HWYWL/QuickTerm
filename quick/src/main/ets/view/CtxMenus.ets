@@ -26,6 +26,8 @@ export struct TermCtxMenu {
   // 会话录制：recording 决定显示"开始录制"还是"停止录制"
   recording: boolean = false;
   onToggleRecord: () => void = (): void => {};
+  // 连接诊断面板（连接信息 + 延迟实测 + ssh-diag.log 尾部）
+  onOpenDiagnostics: () => void = (): void => {};
   // 导出录制文件（沙箱内 rec_*.log）到用户指定位置
   onExportRecord: () => void = (): void => {};
   // 打开录制文件管理面板（浏览 / 预览 / 重命名 / 删除 / 导出）
@@ -244,6 +246,28 @@ export struct TermCtxMenu {
           // 延迟触发：避开菜单遮罩的合成事件，确保文件选择器正常弹出
           setTimeout((): void => {
             this.onExportLog();
+          }, 150);
+        })
+        Row() {
+          // 用项目里已在用的符号名：符号名写错会在编译期报资源找不到
+          SymbolGlyph($r('sys.symbol.info_circle'))
+            .fontSize(FONT_XS)
+            .fontColor([T_TEXT_SECONDARY])
+            .width(24)
+          Text('连接诊断')
+            .fontSize(FONT_S)
+            .fontColor(T_TEXT_PRIMARY)
+            .layoutWeight(1)
+          }
+        .width('100%')
+        .height(38)
+        .padding({ left: SP_M, right: SP_M })
+        .borderRadius(RAD_XS)
+        .onClick((): void => {
+          this.onClose();
+          // 延迟触发：避开菜单遮罩的合成事件，确保面板正常弹出
+          setTimeout((): void => {
+            this.onOpenDiagnostics();
           }, 150);
         })
         Divider().color(T_BORDER_SUBTLE).margin({ top: 3, bottom: 3 })

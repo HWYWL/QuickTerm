@@ -92,6 +92,10 @@ export const quickSftpCancel: (transferId: string) => number;
 // 文件路径由 Rust 依 base_path + path_template 生成，轮转策略据此生效；结果同样经事件回传。
 export const quickRecStartProfile: (sessionId: string, requestJson: string) => number;
 export const quickRecStop: (sessionId: string) => number;
+// 录制状态（JSON RecordingStatus，未在录制回空串）：录制条显示实时大小要用它 ——
+// 已录字节 = writtenBytes + queuedBytes（queuedBytes 是还在内核内存缓冲里、尚未落盘的部分，
+// 所以 stat 录制文件会长时间读到 0）。纯内存读，可每秒调用。
+export const quickRecStatus: (sessionId: string) => string;
 
 // 隧道（端口转发）—— tunnelJson 为 TunnelConfig JSON，结果经 tunnel-runtime 事件
 export const quickTunnelStart: (tunnelJson: string) => number;

@@ -36,7 +36,8 @@ import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCount
   setTermThemeByKey, hasTermTheme, termFgColor, HighlightRule, HlSpan,
   defaultHighlightRules, migrateHighlightRules, HL_RULES_REV, computeHighlights,
   ShortcutRowData, ShortcutGroup, UIPrefItem,
-  QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpItem, QuickOtpPrompt, TransferItem, Snippet } from '../model/Types';
+  QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpItem, QuickOtpPrompt, TransferItem, Snippet,
+  DownloadJob } from '../model/Types';
 import { VtTerminal } from '../model/VtTerminal';
 import { SyntaxHighlighter, HlToken } from '../model/SyntaxHighlighter';
 import { FormatUtil } from '../model/FormatUtil';
@@ -154,6 +155,8 @@ import { RecBarView } from '../view/RecBarView';
 import { RdpCertBodyView } from '../view/RdpCertBodyView';
 import { SftpHlBody } from '../view/SftpHlBody';
 import { SftpPathToolbar } from '../view/SftpPathToolbar';
+import { ConnDiagnosticsDialog } from '../view/ConnDiagnosticsDialog';
+import { SftpLogDialog } from '../view/SftpLogDialog';
 import { SftpTreePanel } from '../view/SftpTreePanel';
 import { MonitorRail, MONITOR_RAIL_W } from '../view/MonitorRail';
 import { SftpFilePanel } from '../view/SftpFilePanel';
@@ -176,6 +179,12 @@ const DOCKER_FMT_NET_CONTAINERS: string = "--format '{{range .Containers}}{{.Nam
 
 // 日志跟随首次回补的行数（等价 --tail）：与一次性拉取保持一致，切到跟随时不会突然变短
 const DOCKER_LOGS_TAIL: number = 200;
+
+// 连接诊断面板里诊断日志显示的最后几行（tail 视角：看的是「刚刚发生了什么」，不是全文）
+const CONN_DIAG_TAIL_LINES: number = 80;
+
+// SFTP 操作日志保留的行数（环形缓冲上限；面板本身只看尾部）
+const SFTP_LOG_MAX: number = 400;
 // 日志正文的字符上限：Text 每帧重排整段，不封顶时跟随时长越长越卡。
 // 256K 字符已远超「翻回去排查」的实际需要，只保留末尾部分。
 const DOCKER_LOGS_MAX_CHARS: number = 262144;
@@ -2877,6 +2886,142 @@ struct Index {
     }
   }
 
+  // ── 连接诊断面板（连接信息 + 延迟实测 + 诊断日志 tail）──────────────────
+  // 三块数据各有出处：会话本身（主机/端口/用户/协议）、一次远端往返（延迟）、
+  // Rust 侧写的 logs/ssh-diag.log（握手阶段 / 断开原因 / 重连决策）。
+  // 最后一项过去只能靠 hdc 倒出来看，现在设备上直接可读。
+  @State showConnDiag: boolean = false;
+  @State connDiagRtt: number = -1;         // 最近一次往返毫秒；-1 = 未测（或探测失败）
+  @State connDiagRttHist: number[] = [];   // 最近几次，用于看抖动
+  @State connDiagRttBusy: boolean = false;
+  @State connDiagLog: string = '';
+  private connDiagProbeAt: number = 0;
+  private connDiagProbeSid: string = '';
+  // quick-exec 载荷里没有 requestId，只能靠「单在途」保证回执归属（与 AI / Docker 同一约定，
+  // 见 onQuickExec 的认领顺序）。探针命令只是 echo，但认领必须排在业务链路之前并把回执吃掉。
+  private probeExecWaiter: (() => void) | null = null;
+
+  openConnDiag(): void {
+    const tab = this.activeTab;
+    if (tab.kind !== 'terminal' || !tab.connected) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
+      return;
+    }
+    this.connDiagRtt = -1;
+    this.connDiagRttHist = [];
+    this.refreshConnDiagLog();
+    this.showConnDiag = true;
+    this.probeConnLatency(); // 打开即测一次：点开面板的人想知道的就是「现在通不通、快不快」
+  }
+
+  closeConnDiag(): void {
+    this.showConnDiag = false;
+  }
+
+  /** 读诊断日志尾部（面板是 tail 视角，不是全文阅读器） */
+  refreshConnDiagLog(): void {
+    try {
+      if (this.diagLogPath.length === 0 || !fs.accessSync(this.diagLogPath)) {
+        this.connDiagLog = '（暂无诊断日志：它在连接断开 / 失败时才会写入）';
+        return;
+      }
+      const text = fs.readTextSync(this.diagLogPath);
+      const lines = text.split('\n').filter((l: string): boolean => l.trim().length > 0);
+      const tail = lines.slice(Math.max(0, lines.length - CONN_DIAG_TAIL_LINES));
+      this.connDiagLog = tail.length > 0 ? tail.join('\n') : '（诊断日志为空）';
+    } catch (e) {
+      this.connDiagLog = '（读取诊断日志失败）';
+    }
+  }
+
+  /**
+   * 测一次远端往返：下发一条极轻的 echo，量到回执为止。
+   *
+   * 注意口径：命令走的是与应用其它「一次性命令」共用的通道（远端通道数上限 1），
+   * 所以数值里可能含排队时间 —— 对「敲下去多久有反应」这个问题来说，这个口径正好。
+   */
+  probeConnLatency(): void {
+    const tab = this.activeTab;
+    if (tab.sessionId === '' || !tab.connected) {
+      return;
+    }
+    if (this.probeExecWaiter !== null) {
+      return; // 单在途：上一发还没回来
+    }
+    this.connDiagRttBusy = true;
+    this.connDiagProbeAt = Date.now();
+    this.connDiagProbeSid = tab.sessionId;
+    this.probeExecWaiter = (): void => {
+      const ms = Math.max(0, Date.now() - this.connDiagProbeAt);
+      this.connDiagRttBusy = false;
+      this.connDiagRtt = ms;
+      const h = this.connDiagRttHist.slice();
+      h.push(ms);
+      this.connDiagRttHist = h.slice(Math.max(0, h.length - 6));
+    };
+    const rc = testNapi.quickExecCommand(tab.sessionId, 'echo -n q');
+    if (rc < 0) {
+      this.probeExecWaiter = null;
+      this.connDiagRttBusy = false;
+      this.getUIContext().getPromptAction().showToast({ message: '延迟探测下发失败' });
+      return;
+    }
+    // 兜底解锁：远端不回（掉线/卡死）时别让按钮永远停在「测量中」
+    setTimeout((): void => {
+      if (this.probeExecWaiter !== null) {
+        this.probeExecWaiter = null;
+        this.connDiagRttBusy = false;
+        this.connDiagRtt = -1;
+      }
+    }, 8000);
+  }
+
+  /** 面板里的连接字段：session 可能为空（标签刚建/已断开），统一在这里兜底 */
+  private connDiagField(which: string): string {
+    const s = this.activeTab.session;
+    if (s === null || s === undefined) {
+      return which === 'name' ? this.activeTab.title : '';
+    }
+    if (which === 'name') {
+      return s.displayName();
+    }
+    if (which === 'proto') {
+      return s.proto;
+    }
+    if (which === 'host') {
+      return s.host;
+    }
+    if (which === 'port') {
+      // Session.port 是字符串（默认 '22'），串口会话为设备节点，这里只管非空
+      return s.port;
+    }
+    if (which === 'user') {
+      return s.user;
+    }
+    return '';
+  }
+
+  /** 复制一份诊断摘要（贴给同事排查，比口述「什么现象」有效） */
+  copyConnDiag(): void {
+    const lines: string[] = [];
+    lines.push('会话: ' + this.connDiagField('name'));
+    lines.push('协议: ' + this.connDiagField('proto').toUpperCase());
+    lines.push('地址: ' + this.connDiagField('host') + ':' + this.connDiagField('port'));
+    lines.push('用户: ' + this.connDiagField('user'));
+    lines.push('状态: ' + this.status);
+    lines.push('延迟: ' + (this.connDiagRtt < 0 ? '未测' : this.connDiagRtt.toString() + ' ms'));
+    lines.push('---- ssh-diag.log 尾部 ----');
+    lines.push(this.connDiagLog);
+    const text = lines.join('\n');
+    try {
+      const paste = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+      pasteboard.getSystemPasteboard().setDataSync(paste);
+      this.getUIContext().getPromptAction().showToast({ message: '诊断信息已复制' });
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'conn diag copy err: %{public}s', JSON.stringify(e));
+    }
+  }
+
   // ── 连续任务（长时任务）────────────────────────────────────────────────
   // 退到后台后系统会**冻结**应用：传输停在中途、录制断掉；更隐蔽的是监控阈值告警
   // 也不会再判定（告警通知只在应用处于后台时推送，冻结后就永远推不出来）。
@@ -3021,11 +3166,70 @@ struct Index {
     const started = tab.sessionId !== '' ? this.recStartedAt.get(tab.sessionId) : undefined;
     if (started === undefined) {
       this.recElapsed = '00:00:00';
+      // 活动标签没在录：录制条走「后台录制中 · N 个会话」分支，给它所有在录文件的总大小
+      this.recSizeText = this.recSizeTextAll();
       return;
     }
     const total = Math.max(0, Math.floor((Date.now() - started) / 1000));
     this.recElapsed = this.pad2(Math.floor(total / 3600)) + ':'
       + this.pad2(Math.floor((total % 3600) / 60)) + ':' + this.pad2(total % 60);
+    const bytes = this.recBytesOf(tab.sessionId);
+    this.recSizeText = bytes > 0 ? FormatUtil.fmtSize(bytes) : '';
+  }
+
+  /**
+   * 已录字节数 = 内核的 written_bytes + queued_bytes。
+   *
+   * 为什么不 stat 录制文件：内核为省写盘开销把待写数据先排进**内存缓冲**，会话安静时
+   * 可以长时间不落盘 —— 文件大小会一直读到 0（真机现象就是「实时大小一直是 0B」）。
+   * 这两个计数内核自己就有（RecordingStatus），直接问它才是真话。
+   * 拿不到状态时（极少：sink 还没建起来）退回按文件大小算，至少不是永远空白。
+   */
+  private recBytesOf(sid: string): number {
+    if (sid.length === 0) {
+      return 0;
+    }
+    try {
+      const raw = testNapi.quickRecStatus(sid);
+      if (raw.length > 0) {
+        const st = JSON.parse(raw) as Record<string, Object>;
+        const written = (st['writtenBytes'] as number) ?? 0;
+        const queued = (st['queuedBytes'] as number) ?? 0;
+        return written + queued;
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, 'quickcore', 'rec status err: %{public}s', JSON.stringify(e));
+    }
+    const p = this.recordingPaths.get(sid);
+    return p !== undefined && p.length > 0 ? this.recFileBytes(p) : 0;
+  }
+
+  /** 单个录制文件的当前大小；raw 模式的 .raw.log 伴侣文件一并算上（同模板生成） */
+  private recFileBytes(path: string): number {
+    let total = 0;
+    try {
+      total += fs.statSync(path).size;
+    } catch (e) {
+      // 文件还没落盘：0
+    }
+    if (path.endsWith('.log') && !path.endsWith('.raw.log')) {
+      const raw = path.substring(0, path.length - 4) + '.raw.log';
+      try {
+        total += fs.statSync(raw).size;
+      } catch (e) {
+        // 非 raw 模式没有这个文件：忽略
+      }
+    }
+    return total;
+  }
+
+  /** 所有「正在录制」会话的已录总字节（只算在录的：已停止的路径留在 Map 里是为了导出） */
+  private recSizeTextAll(): string {
+    let total = 0;
+    this.recordingSids.forEach((sid: string): void => {
+      total += this.recBytesOf(sid);
+    });
+    return total > 0 ? FormatUtil.fmtSize(total) : '';
   }
 
   // 正在录制的标签 id 列表（传给标签栏做红点标记；recVersion 用于建立刷新依赖）
@@ -4644,6 +4848,15 @@ struct Index {
     }
     const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === r.session_id);
     if (!tab) {
+      return;
+    }
+    // 连接诊断的延迟探针在途：先认领（那是我们自己发的 echo，认领顺序放在业务链路之前，
+    // 避免它的回执被下面任一条链路误当成自己的结果）
+    if (this.probeExecWaiter !== null && r.session_id === this.connDiagProbeSid) {
+      const pw = this.probeExecWaiter;
+      this.probeExecWaiter = null;
+      this.connDiagProbeSid = '';
+      pw();
       return;
     }
     // AI 工具调用正在等待本会话的执行回执：优先交给 AI 链路认领（AI 在途且
@@ -6916,7 +7129,8 @@ struct Index {
       this.sftpRenameEntry(this.sftpMenuTarget as SftpEntry, v);
       this.sftpMenuTarget = null;
     } else if (mode === 'new_sftp_dir') {
-      testNapi.quickSftpMkdir(this.activeTab.sessionId, this.joinPath(this.sftpPath, v));
+      this.sftpOp('新建目录 ' + this.joinPath(this.sftpPath, v),
+        testNapi.quickSftpMkdir(this.activeTab.sessionId, this.joinPath(this.sftpPath, v)));
     } else if (mode === 'new_sftp_file') {
       this.sftpNewFile(v);
     } else if (mode === 'move_sftp') {
@@ -7087,6 +7301,9 @@ struct Index {
     }
     this.sftpLoading = true;
     const req = testNapi.quickSftpList(t.sessionId, path);
+    // 操作日志：列目录是最频繁的 SFTP 动作，也是「面板一片空白」类问题的第一落点
+    // （forCd 的补全列目录也记，但标注出来，免得跟面板请求混淆）
+    this.sftpLog('→ 列目录 ' + path + (forCd ? '（cd 补全）' : ''));
     // rc<=0 表示内核未受理（会话刚建立时 SFTP 后端仍在探测，或会话正在销毁）。
     // 这种情况不会有任何事件回来，必须立刻自行复位，否则 sftpLoading 永久为 true，
     // 之后所有列目录（cwd 跟随、树节点点击、cd 补全）都只会排队且无人补发。
@@ -7234,6 +7451,9 @@ struct Index {
   // 传输控制：transferId 取自 transfer-event 的 id 字段，作为暂停/恢复/取消的目标
   private downloadTransferId: string = '';
   @State downloadPaused: boolean = false;
+  // 待下载队列（见 model/Types.ets 的 DownloadJob）：前一个结束后自动开始下一个，
+  // 队列长度在传输管理窗里展示。@State 是为了让「队列 N 个」跟着增减排版刷新。
+  @State downloadQueue: DownloadJob[] = [];
   // 目录下载：顶层目录事件带子项计数，进度改以"文件个数"呈现（字节数仍照常累加）
   private downloadIsDir: boolean = false;
   @State downloadDirTotal: number = 0;
@@ -7263,6 +7483,9 @@ struct Index {
   @State recVersion: number = 0;
   // 录制计时：顶部录制条显示已录时长（每秒刷新）
   @State recElapsed: string = '00:00:00';
+  // 录制文件的**实时大小**（每秒随 recTick 刷新）：录制条上显示「录制中 00:01:23 · 1.2 MB」。
+  // 以前只有时长，用户想知道「录了多少」只能停止录制再去看文件列表。
+  @State recSizeText: string = '';
   private recStartedAt: Map<string, number> = new Map();
   private recTickTimer: number = -1;
   // 录制目录递归扫描的中间结果（用实例字段承载，避免 ArkTS 对自引用闭包的限制）
@@ -7412,36 +7635,12 @@ struct Index {
   // 的状态依赖，用方法读会导致数据到达后不刷新。
   @State sysInfo: SysInfoState = new SysInfoState();
 
-  // 下载：DocumentSavePicker 选保存位置 → 流式分块落盘（EVT_SFTP_FILE 逐块到达）
-  async downloadEntry(e: SftpEntry): Promise<void> {
-    const t = this.activeTab;
-    if (t.kind !== 'terminal' || !t.connected) {
-      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
-      return;
-    }
-    if (this.downloading) {
-      this.getUIContext().getPromptAction().showToast({ message: '已有下载进行中' });
-      return;
-    }
-    this.loadTransfers();
-    // 先选保存位置（默认文件名为远端文件名，重名由系统选择器确认覆盖）
-    let uri = '';
-    try {
-      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const savePicker = new picker.DocumentViewPicker(ctx);
-      const opts = new picker.DocumentSaveOptions();
-      opts.newFileNames = [e.name];
-      const uris = await savePicker.save(opts);
-      if (uris.length === 0) {
-        return; // 用户取消选择保存位置
-      }
-      uri = uris[0];
-    } catch (err) {
-      this.getUIContext().getPromptAction().showToast({ message: '保存位置选择不可用' });
-      return;
-    }
-    // 启动逻辑与「重试」共用（见 startDownloadTo）：那个入口已经有保存位置了
-    this.startDownloadTo(this.joinPath(this.sftpPath, e.name), e.name, uri);
+  // 下载入口（文件）：只入队，由队列串行推进（见 enqueueDownloads）。
+  // 保存位置在「轮到自己」时才问：连点几个文件不该连弹几个选择器，
+  // 更不该像以前那样用「已有下载进行中」把用户的意图挡回去。
+  downloadEntry(e: SftpEntry): void {
+    this.enqueueDownloads([new DownloadJob(this.joinPath(this.sftpPath, e.name), e.name,
+      e.isDir, '')]);
   }
 
   /**
@@ -7451,15 +7650,17 @@ struct Index {
    * 进度经 transfer-event 持续回报、结果经 quick-sftp-done 回报；不自动弹传输管理窗
    * （进度本就在文件面板顶部，弹窗会在每次下载时盖住终端）。
    */
-  private startDownloadTo(remotePath: string, name: string, saveUri: string): void {
+  private startDownloadTo(remotePath: string, name: string, saveUri: string): boolean {
     const t = this.activeTab;
     if (t.kind !== 'terminal' || !t.connected) {
       this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
-      return;
+      return false;
     }
     if (this.downloading) {
+      // 正常路径不会走到这里（队列保证一次只跑一个，见 downloadStartNext）；
+      // 留着是为了别把「互斥」这个前提打破时静默串了两个传输
       this.getUIContext().getPromptAction().showToast({ message: '已有下载进行中' });
-      return;
+      return false;
     }
     // quickterm 整文件下载：后端直写缓存临时文件，完成后复制到用户所选 uri
     const ctx2 = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -7486,53 +7687,29 @@ struct Index {
       this.downloadRemote = '';
       this.downloadReqId = -1;
       this.getUIContext().getPromptAction().showToast({ message: '下载启动失败(' + rc + ')' });
-    } else {
-      this.downloadReqId = rc;
+      return false;
     }
+    this.downloadReqId = rc;
+    return true;
   }
 
-  // 目录下载：选保存位置 → 取其父目录作为落地目录 → 后端递归下载到缓存目录 →
-  // 完成后整目录复制到落地目录（见 finishDownload 的 downloadIsDir 分支）。
-  async downloadDirEntry(e: SftpEntry): Promise<void> {
+  // 目录下载入口：同样只入队（说明见 downloadEntry）。
+  // 保存位置借用文件保存选择器定位目标目录：用户所选文件的父目录即落地目录，
+  // 这一步在队列轮到本项时才做（见 askSaveUri）。
+  downloadDirEntry(e: SftpEntry): void {
+    this.enqueueDownloads([new DownloadJob(this.joinPath(this.sftpPath, e.name), e.name, true, '')]);
+  }
+
+  /** 目录下载的启动段（保存目录已确定）：与单文件版同理，供「重试」与队列复用 */
+  private startDownloadDirTo(remotePath: string, name: string, saveUri: string): boolean {
     const t = this.activeTab;
     if (t.kind !== 'terminal' || !t.connected) {
       this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
-      return;
+      return false;
     }
     if (this.downloading) {
       this.getUIContext().getPromptAction().showToast({ message: '已有下载进行中' });
-      return;
-    }
-    this.loadTransfers();
-    // 借用文件保存选择器定位目标目录：用户所选文件的父目录即下载落地目录
-    let uri = '';
-    try {
-      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const savePicker = new picker.DocumentViewPicker(ctx);
-      const opts = new picker.DocumentSaveOptions();
-      opts.newFileNames = [e.name];
-      const uris = await savePicker.save(opts);
-      if (uris.length === 0) {
-        return; // 用户取消选择保存位置
-      }
-      uri = uris[0];
-    } catch (err) {
-      this.getUIContext().getPromptAction().showToast({ message: '保存位置选择不可用' });
-      return;
-    }
-    this.startDownloadDirTo(this.joinPath(this.sftpPath, e.name), e.name, uri);
-  }
-
-  /** 目录下载的启动段（保存目录已确定）：与单文件版同理，供「重试」复用 */
-  private startDownloadDirTo(remotePath: string, name: string, saveUri: string): void {
-    const t = this.activeTab;
-    if (t.kind !== 'terminal' || !t.connected) {
-      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
-      return;
-    }
-    if (this.downloading) {
-      this.getUIContext().getPromptAction().showToast({ message: '已有下载进行中' });
-      return;
+      return false;
     }
     const ctx2 = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const tmpDir = ctx2.cacheDir + '/dldir_' + Date.now();
@@ -7562,9 +7739,120 @@ struct Index {
       this.downloadReqId = -1;
       this.resetDownloadDirState();
       this.getUIContext().getPromptAction().showToast({ message: '目录下载启动失败(' + rc + ')' });
-    } else {
-      this.downloadReqId = rc;
+      return false;
     }
+    this.downloadReqId = rc;
+    return true;
+  }
+
+  // ── 下载队列（串行推进）─────────────────────────────────────────────────
+  // 与上传队列同一套语义：一次只跑一个，前一个的 finish/fail 事件里续下一个。
+  // 区别只有一个：下载要选**本地保存位置**，所以位置在「轮到自己」时才问
+  //（见 DownloadJob.saveUri 的说明）。
+
+  /**
+   * 入队并尽快开始。已有下载在跑时只排队、不打断、也不再报「已有下载进行中」——
+   * 用户在文件面板连点几个文件，意图是「都下下来」。
+   */
+  private enqueueDownloads(jobs: DownloadJob[]): void {
+    if (jobs.length === 0) {
+      return;
+    }
+    const t = this.activeTab;
+    if (t.kind !== 'terminal' || !t.connected) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
+      return;
+    }
+    this.loadTransfers();
+    for (const j of jobs) {
+      this.downloadQueue.push(j);
+    }
+    if (this.downloading) {
+      // 已有任务在跑：只入队。告知队列长度，避免用户以为没反应又点一次
+      this.downloadQueue = this.downloadQueue.slice();
+      this.getUIContext().getPromptAction().showToast({
+        message: '已加入下载队列（前面还有 ' + this.downloadQueue.length.toString() + ' 个）',
+      });
+      return;
+    }
+    this.downloadStartNext();
+  }
+
+  /** 推进队列：有空闲就取下一项；保存位置未定的先问用户 */
+  private downloadStartNext(): void {
+    if (this.downloadQueue.length === 0 || this.downloading) {
+      if (this.downloadQueue.length === 0) {
+        this.downloadQueue = [];
+      }
+      return;
+    }
+    const job = this.downloadQueue.shift() as DownloadJob;
+    this.downloadQueue = this.downloadQueue.slice(); // 触发「队列 N 个」刷新
+    if (job.saveUri.length > 0) {
+      // 已有保存位置（重试项直接带着原位置）
+      this.startDownloadJob(job);
+      return;
+    }
+    this.askSaveUri(job).then((uri: string): void => {
+      if (uri.length === 0) {
+        // 用户取消了这一项的保存位置：跳过它继续后面的，而不是整队作废
+        this.downloadStartNext();
+        return;
+      }
+      job.saveUri = uri;
+      this.startDownloadJob(job);
+    }).catch((_e: BusinessError): void => {
+      this.downloadStartNext();
+    });
+  }
+
+  /** 按类型启动一项下载；启动失败（后端拒绝）就把队列往后推，不让它卡住 */
+  private startDownloadJob(job: DownloadJob): void {
+    const started = job.isDir
+      ? this.startDownloadDirTo(job.remote, job.name, job.saveUri)
+      : this.startDownloadTo(job.remote, job.name, job.saveUri);
+    if (!started) {
+      this.downloadStartNext();
+    }
+  }
+
+  /**
+   * 问用户保存位置。文件用「另存为」语义（预填远端文件名，重名由系统选择器确认覆盖）；
+   * 目录借用同一个选择器定位落地目录 —— 所选文件的父目录即下载落地目录（与
+   * downloadDirEntry 原行为一致，见 finishDownload 的 downloadIsDir 分支）。
+   * 取消或选择器不可用返回 ''。
+   */
+  private async askSaveUri(job: DownloadJob): Promise<string> {
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const savePicker = new picker.DocumentViewPicker(ctx);
+      const opts = new picker.DocumentSaveOptions();
+      opts.newFileNames = [job.name];
+      const uris = await savePicker.save(opts);
+      if (uris.length === 0) {
+        return '';
+      }
+      return uris[0];
+    } catch (err) {
+      this.getUIContext().getPromptAction().showToast({ message: '保存位置选择不可用' });
+      return '';
+    }
+  }
+
+  /** 「下载所选」：把文件面板当前选中的条目（文件 + 目录）整体入队 */
+  downloadSelected(): void {
+    const jobs: DownloadJob[] = [];
+    for (const n of this.selectedNames) {
+      const e = this.sftpEntries.find((x: SftpEntry): boolean => x.name === n);
+      if (e !== undefined) {
+        jobs.push(new DownloadJob(this.joinPath(this.sftpPath, e.name), e.name, e.isDir, ''));
+      }
+    }
+    if (jobs.length === 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先勾选要下载的文件' });
+      return;
+    }
+    this.enqueueDownloads(jobs);
   }
 
   // 递归删除目录（fileIo 无 rmSync，需自行遍历文件与子目录）
@@ -7661,6 +7949,7 @@ struct Index {
     this.downloadSaveUri = '';
     this.downloadReqId = -1;
     this.resumeSftpQueue();
+    this.downloadStartNext(); // 队列里还有就接着跑下一个（下载与上传都只允许一个在途）
   }
 
   // 下载失败/取消：删除临时文件、记历史、复位状态（用户所选 uri 未被写入，无需清理）
@@ -7675,13 +7964,72 @@ struct Index {
     this.downloadTransferId = '';
     this.resetDownloadDirState();
     this.resumeSftpQueue();
+    this.downloadStartNext(); // 单文件失败不该拖住后面的：队列照常推进
   }
 
   // 追加一条传输记录并持久化（最多保留 50 条）
   // src / dst / kind：两端原始信息与类型，供「重试」用（见 retryTransfer）。
   // 不传则为空 = 这条记录不可重试（老记录、或路径已无从确定的场景）
+  // ── SFTP 操作日志（tail 面板）────────────────────────────────────────────
+  // 记录 SFTP 通道上发生的事：列目录、新建/重命名/移动/删除、写文件、传输收尾。
+  // 为什么需要：出问题时（「点了没反应」「文件没删掉」）用户能看到的信息只有一句 toast，
+  // 细节全在 hilog 里而设备上取不到。这里留一条带时间戳的流水，面板按 tail 展示。
+  // 纯内存环形缓冲（最多 SFTP_LOG_MAX 行）：它是排查「当前这几分钟」用的，不是审计日志，
+  // 因此不落盘、不清理历史。
+  @State sftpLogLines: string[] = [];
+  @State showSftpLog: boolean = false;
+  // 写操作回执配对：requestId → 操作描述（回执经 quick-sftp-done 回来，只带 reqId）
+  private sftpOpPending: Map<number, string> = new Map();
+
+  private sftpLogClock(): string {
+    const d = new Date();
+    return this.pad2(d.getHours()) + ':' + this.pad2(d.getMinutes()) + ':' + this.pad2(d.getSeconds());
+  }
+
+  private sftpLog(line: string): void {
+    const next = this.sftpLogLines.concat([this.sftpLogClock() + '  ' + line]);
+    this.sftpLogLines = next.slice(Math.max(0, next.length - SFTP_LOG_MAX));
+  }
+
+  /**
+   * SFTP 写操作的统一下发口：下发 + 记流水 + 记下 reqId 以便回执配对。
+   * 各调用点只需把原本的 `testNapi.quickSftpXxx(...)` 换成 `this.sftpOp('描述', testNapi...)`，
+   * 描述与回执就在日志里成对出现（→ 做了什么 / ✓ 成了 或 ✗ 失败原因）。
+   */
+  private sftpOp(label: string, rc: number): number {
+    if (rc < 0) {
+      this.sftpLog('✗ ' + label + '（下发失败 ' + rc.toString() + '）');
+      return rc;
+    }
+    this.sftpOpPending.set(rc, label);
+    this.sftpLog('→ ' + label);
+    return rc;
+  }
+
+  openSftpLog(): void {
+    this.showSftpLog = true;
+  }
+
+  clearSftpLog(): void {
+    this.sftpLogLines = [];
+    this.sftpOpPending.clear();
+  }
+
+  copySftpLog(): void {
+    try {
+      const paste = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.sftpLogLines.join('\n'));
+      pasteboard.getSystemPasteboard().setDataSync(paste);
+      this.getUIContext().getPromptAction().showToast({ message: 'SFTP 日志已复制' });
+    } catch (e) {
+      hilog.error(DOMAIN, 'quickcore', 'sftp log copy err: %{public}s', JSON.stringify(e));
+    }
+  }
+
   private addTransfer(name: string, size: number, status: string, dir: string = '下载',
     src: string = '', dst: string = '', kind: string = 'file'): void {
+    // 传输的每一次收尾（成功/失败/取消）都汇到这里 → 一行流水：
+    // 与传输记录的区别是它带时间戳，且和列目录/删除等操作排在同一条时间线上
+    this.sftpLog(dir + ' ' + status + ' ' + name + ' (' + FormatUtil.fmtSize(size) + ')');
     const now = new Date();
     const pad = (n: number): string => (n < 10 ? '0' + n : '' + n);
     const disp = dir === '上传'
@@ -8101,12 +8449,10 @@ struct Index {
       });
       return;
     }
-    // 下载：按记录里的远端路径与保存位置原样重来；目录记录走目录接口
-    if (item.kind === 'dir') {
-      this.startDownloadDirTo(src, item.name, dst);
-    } else {
-      this.startDownloadTo(src, item.name, dst);
-    }
+    // 下载：按记录里的远端路径与保存位置原样重来（位置就记在这条记录里，不再问用户）；
+    // 目录记录走目录接口。走队列而不是直接启动：已有下载在跑时，重试应当是「排到后面」，
+    // 而不是被「已有下载进行中」挡回去
+    this.enqueueDownloads([new DownloadJob(src, item.name, item.kind === 'dir', dst)]);
   }
 
   private saveTransfers(): void {
@@ -8444,6 +8790,9 @@ struct Index {
     this.downloadReqId = -1;
     this.downloadTransferId = '';
     this.resetDownloadDirState();
+    // 取消 = 中止这一整批（与上传的取消同语义）：队列也清掉，否则用户点了取消、
+    // 队列却继续自动开下一个，看起来像「取消没生效」
+    this.downloadQueue = [];
     this.resumeSftpQueue();
   }
 
@@ -8989,8 +9338,9 @@ struct Index {
       this.getUIContext().getPromptAction().showToast({ message: '目标目录与当前相同' });
       return;
     }
-    testNapi.quickSftpRename(this.activeTab.sessionId,
-      this.joinPath(this.sftpPath, e.name), this.joinPath(dest, e.name));
+    this.sftpOp('移动 ' + this.joinPath(this.sftpPath, e.name) + ' → ' + dest,
+      testNapi.quickSftpRename(this.activeTab.sessionId,
+        this.joinPath(this.sftpPath, e.name), this.joinPath(dest, e.name)));
   }
 
   // 显示属性弹窗
@@ -9030,12 +9380,14 @@ struct Index {
     if (newName.length === 0 || newName === e.name) {
       return;
     }
-    testNapi.quickSftpRename(this.activeTab.sessionId,
-      this.joinPath(this.sftpPath, e.name), this.joinPath(this.sftpPath, newName));
+    this.sftpOp('重命名 ' + e.name + ' → ' + newName,
+      testNapi.quickSftpRename(this.activeTab.sessionId,
+        this.joinPath(this.sftpPath, e.name), this.joinPath(this.sftpPath, newName)));
   }
 
   sftpNewFile(name: string): void {
-    testNapi.quickSftpWriteText(this.activeTab.sessionId, this.joinPath(this.sftpPath, name), '');
+    this.sftpOp('新建文件 ' + this.joinPath(this.sftpPath, name),
+      testNapi.quickSftpWriteText(this.activeTab.sessionId, this.joinPath(this.sftpPath, name), ''));
   }
 
   private editorTargetName: string = '';
@@ -9045,11 +9397,13 @@ struct Index {
   }
 
   sftpDelete(e: SftpEntry): void {
-    testNapi.quickSftpRm(this.activeTab.sessionId, this.joinPath(this.sftpPath, e.name));
+    this.sftpOp('删除 ' + this.joinPath(this.sftpPath, e.name),
+      testNapi.quickSftpRm(this.activeTab.sessionId, this.joinPath(this.sftpPath, e.name)));
   }
 
   sftpMkdirAction(): void {
-    testNapi.quickSftpMkdir(this.activeTab.sessionId, this.joinPath(this.sftpPath, '新建文件夹'));
+    this.sftpOp('新建目录 ' + this.joinPath(this.sftpPath, '新建文件夹'),
+      testNapi.quickSftpMkdir(this.activeTab.sessionId, this.joinPath(this.sftpPath, '新建文件夹')));
   }
 
   sftpSaveText(): void {
@@ -9077,6 +9431,9 @@ struct Index {
     // 基线不可信时（例如旧字节流加载路径 mtime=0 且无 hash）不参与校验，
     // 否则会把「没有基线」误判成「远端被改动」而弹冲突框
     const hasBaseline = this.sftpTextHash.length > 0 && this.sftpTextMtime > 0;
+    // 操作日志：写入不走 sftpOp（编辑器保存有自己的 reqId 分支，不参与配对），
+    // 只留一行流水，方便与「列表里大小没变」这类疑惑对上时间线
+    this.sftpLog('→ 保存文件 ' + this.sftpTextPath);
     this.sftpSaveReqId = testNapi.quickSftpWriteTextChecked(sessionId,
       this.sftpTextPath, this.sftpTextContent,
       hasBaseline ? this.sftpTextMtime : -1,
@@ -9477,9 +9834,11 @@ struct Index {
     for (const n of this.selectedNames) {
       const e = this.sftpEntries.find((x: SftpEntry): boolean => x.name === n);
       if (e) {
-        testNapi.quickSftpRm(this.activeTab.sessionId, this.joinPath(this.sftpPath, n));
+        this.sftpOp('删除 ' + this.joinPath(this.sftpPath, n),
+          testNapi.quickSftpRm(this.activeTab.sessionId, this.joinPath(this.sftpPath, n)));
       }
     }
+    // 批量删除的每一项都在日志里单独成行（哪一项没删掉，看行就知道）
     this.selectedNames = [];
   }
 
@@ -12808,6 +13167,10 @@ struct Index {
             onUpload: (): void => {
               this.uploadAction();
             },
+            selectedCount: this.selectedNames.length,
+            onDownloadSelected: (): void => {
+              this.downloadSelected();
+            },
             onOpenTransfers: (): void => {
               this.openTransfers();
             },
@@ -14363,6 +14726,16 @@ struct Index {
                 }
               })
             }
+            if (this.blankMenuOpen) {
+              // SFTP 操作日志（tail）：出问题时「刚才那一下到底发出去了没有」先看这里，
+              // 放在空白菜单里与「新建/刷新」并列 —— 这是排查时的自然动作路径
+              this.MenuRow('SFTP 日志', T_TEXT_PRIMARY, (): void => {
+                // 延迟打开：避开菜单遮罩的合成事件，否则弹窗会被自己的遮罩立刻关掉
+                setTimeout((): void => {
+                  this.openSftpLog();
+                }, 150);
+              })
+            }
             if (this.blankMenuOpen && this.selectedNames.length > 0) {
               this.MenuRow('删除选中 (' + this.selectedNames.length + ')', T_DANGER, (): void => {
                 this.blankMenuOpen = false;
@@ -15257,6 +15630,7 @@ struct Index {
             RecBarView({
               recording: this.termRecording,
               elapsed: this.recElapsed,
+              sizeText: this.recSizeText,
               tabCount: this.recordingTabIds().length,
               onStop: (): void => {
                 // 走既有流程：停止后自动弹出系统保存选择器
@@ -15422,6 +15796,9 @@ struct Index {
           },
           onExportLog: (): void => {
             this.exportTerminalLog();
+          },
+          onOpenDiagnostics: (): void => {
+            this.openConnDiag();
           },
           aiActions: this.aiMenuActions,
           aiEnabled: this.aiSettings.enabled,
@@ -15858,6 +16235,48 @@ struct Index {
           },
         })
       }
+      if (this.showSftpLog) {
+        SftpLogDialog({
+          dialogOpacity: $dialogOpacity,
+          lines: this.sftpLogLines,
+          onClear: (): void => {
+            this.clearSftpLog();
+          },
+          onCopy: (): void => {
+            this.copySftpLog();
+          },
+          onClose: (): void => {
+            this.showSftpLog = false;
+          },
+        })
+      }
+      if (this.showConnDiag) {
+        ConnDiagnosticsDialog({
+          dialogOpacity: $dialogOpacity,
+          sessionName: this.connDiagField('name'),
+          proto: this.connDiagField('proto'),
+          host: this.connDiagField('host'),
+          port: this.connDiagField('port'),
+          user: this.connDiagField('user'),
+          connState: this.status,
+          rttMs: this.connDiagRtt,
+          rttBusy: this.connDiagRttBusy,
+          rttHist: this.connDiagRttHist,
+          logTail: this.connDiagLog,
+          onProbe: (): void => {
+            this.probeConnLatency();
+          },
+          onRefreshLog: (): void => {
+            this.refreshConnDiagLog();
+          },
+          onCopy: (): void => {
+            this.copyConnDiag();
+          },
+          onClose: (): void => {
+            this.closeConnDiag();
+          },
+        })
+      }
       if (this.pasteConfirmText !== '') {
         PasteConfirmDialog({
           text: this.pasteConfirmText,
@@ -15886,6 +16305,8 @@ struct Index {
           uploadTotal: this.uploadTotal,
           uploadAcc: this.uploadAcc,
           uploadPaused: this.uploadPaused,
+          downloadQueued: this.downloadQueue.length,
+          uploadQueued: this.uploadQueue.length,
           transferSpeed: this.transferSpeed,
           transfers: this.transfers,
           dialogOpacity: $dialogOpacity,
