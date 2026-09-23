@@ -499,8 +499,17 @@ struct Index {
   private cellH: number = 21; // 20px 字体配 21px 行高（20px 字形在 17px 行高内会重叠）
   private cursorVisible: boolean = true;
   private lastResize: number = 0;
-  private lastSentCols: number = 0;
-  private lastSentRows: number = 0;
+  /**
+   * 每个会话**各自**最后一次下发过的网格尺寸（'cols x rows'）。
+   *
+   * 早先这里是两个全局字段（lastSentCols/lastSentRows），它带来一个真机上撞到过的 bug：
+   * 隐藏文件区（终端画布满高）后再开一条 SSH，画布几何与上一条完全相同 → 去重命中、
+   * resize 被整个跳过 → 新标签的 VtTerminal 停在 80x24 默认值，而画布是满高 ——
+   * 表现就是「日志只往上顶、全挤在上半部」，把文件区展开再折叠才恢复（那次高度变了，绕过了去重）。
+   * 改成按会话记，新建/切换会话天然没有记录，必然下发一次。
+   * 条目数受会话数约束（每条几个字节），不清理也不影响。
+   */
+  private lastSizeBySid: Map<string, string> = new Map();
   private pendingResizeTimer: number = -1;
   private ctrlDown: boolean = false;
   private shiftDown: boolean = false;
@@ -12685,17 +12694,29 @@ struct Index {
     // 快速连接时 session-created 可能早于 Canvas onAreaChange/onReady，
     // 若此时按 canvasW=800 计算，cols 会偏小约一半，导致内容「到中间就换行」。
     if (this.canvasW === 800 && this.cellW === 9.6) {
-      hilog.info(DOMAIN, 'quickcore', 'resize skip: canvas not ready cw=%{public}d cellW=%{public}f',
-        Math.round(this.canvasW), this.cellW);
+      // cellW 走 %{public}s：hilog 的 %f 会把参数挤错位（见下方 resize 日志的说明）
+      hilog.info(DOMAIN, 'quickcore', 'resize skip: canvas not ready cw=%{public}d cellW=%{public}s',
+        Math.round(this.canvasW), this.cellW.toFixed(2));
       return;
     }
     const cols = Math.max(20, Math.floor((this.canvasW - TERM_PAD_L * 2) / this.cellW));
     const rows = Math.max(8, Math.floor((this.canvasH - TERM_PAD_T) / this.cellH));
-    hilog.info(DOMAIN, 'quickcore', 'resize cw=%{public}d ch=%{public}d cellW=%{public}f cellH=%{public}f cols=%{public}d rows=%{public}d last=%{public}d,%{public}d',
-      Math.round(this.canvasW), Math.round(this.canvasH), this.cellW, this.cellH, cols, rows, this.lastSentCols, this.lastSentRows);
-    // 尺寸与已发送值相同：跳过（折叠/展开各触发两次 onAreaChange，
+    const sid = this.activeTab.sessionId;
+    const sizeKey = cols.toString() + 'x' + rows.toString();
+    const sentKey = this.lastSizeBySid.get(sid);
+    const vt = this.activeTab.vt;
+    // 「前端网格仍与画布不一致」是必须下发的第二判据：新标签的 VtTerminal 恒为 80x24，
+    // 若只按会话记去重，会话重连（PTY 回到默认尺寸、记录还在）也会被误判成「不用发」。
+    const vtStale = vt !== null && (vt.getCols() !== cols || vt.getRows() !== rows);
+    // 注意：字面量一律走 %{public}s 而不是 %{public}f —— 实测 hilog 的 %f 会被渲染成
+    // 半个说明符（打出「}f」）并把后面的参数**整体错位**，那样的日志比没有还坏。
+    hilog.info(DOMAIN, 'quickcore', 'resize cw=%{public}d ch=%{public}d cell=%{public}s cols=%{public}d rows=%{public}d sent=%{public}s vtStale=%{public}s',
+      Math.round(this.canvasW), Math.round(this.canvasH),
+      this.cellW.toFixed(2) + 'x' + this.cellH.toFixed(2), cols, rows,
+      sentKey ?? '-', vtStale ? '1' : '0');
+    // 本会话已按这个几何下发过、且网格也不落后：跳过（折叠/展开各触发两次 onAreaChange，
     // 若仅靠 300ms 时间节流，真正的高度变化帧会被第一次抢跑吞掉）
-    if (cols === this.lastSentCols && rows === this.lastSentRows) {
+    if (sentKey === sizeKey && !vtStale) {
       return;
     }
     const now = Date.now();
@@ -12711,15 +12732,15 @@ struct Index {
       return;
     }
     this.lastResize = now;
-    this.lastSentCols = cols;
-    this.lastSentRows = rows;
-    testNapi.quickResize(this.activeTab.sessionId, cols, rows);
+    testNapi.quickResize(sid, cols, rows);
     // 同步前端模拟器网格尺寸：否则 VtTerminal 恒为初始 80x24，
     // 后端 PTY 已是 canvas 实际列数，超 80 列内容被模拟器在 80 列处
     // 硬换行，视觉上「只显示左半边、右侧空白」。
-    if (this.activeTab.vt) {
-      this.activeTab.vt.resize(cols, rows);
+    if (vt !== null) {
+      vt.resize(cols, rows);
     }
+    // 记录放在**真正下发之后**：被节流拦下的那次不算数，否则补发会被去重吃掉
+    this.lastSizeBySid.set(sid, sizeKey);
   }
 
   // ── UI Builders：RDP 右侧工具条（可滑动显隐，承载断开/刷新/统计/静音等操作）──

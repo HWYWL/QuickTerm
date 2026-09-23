@@ -107,6 +107,23 @@ export class VtTerminal {
     }
   }
 
+  /**
+   * 当前网格列数（只读）。
+   *
+   * 为什么需要暴露：Index.onTerminalResize 的去重规则是「几何没变就不下发」，而新建标签的
+   * VtTerminal 是 80x24 默认值 —— 只要这一条的画布几何恰好与上一条会话相同，去重就会把
+   * resize 整个跳过，网格停在 80x24、画布却已是满高（真机现象：日志只往上顶、全挤在上半部）。
+   * 调用方靠这两个值识别「网格与画布不一致」，从而强制下发一次。
+   */
+  getCols(): number {
+    return this.cols;
+  }
+
+  /** 当前网格行数（只读）。用途见 getCols。 */
+  getRows(): number {
+    return this.rows;
+  }
+
   resize(cols: number, rows: number): void {
     const nc = Math.max(2, cols);
     const nr = Math.max(1, rows);
