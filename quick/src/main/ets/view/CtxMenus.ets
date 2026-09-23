@@ -28,9 +28,10 @@ export struct TermCtxMenu {
   onToggleRecord: () => void = (): void => {};
   // 连接诊断面板（连接信息 + 延迟实测 + ssh-diag.log 尾部）
   onOpenDiagnostics: () => void = (): void => {};
-  // 危险命令防火墙开关（命中 rm -rf / 之类时要求确认）；guardOn 决定文案
-  guardOn: boolean = true;
-  onToggleGuard: () => void = (): void => {};
+  // 输出表格化：把最近一段 ls -l / df -h / docker ps / kubectl get 的输出摆成可排序/可导出的表
+  onOpenTable: () => void = (): void => {};
+  // （原有 guardOn / onToggleGuard 两个入参随「危险命令防护」菜单项一并撤掉：
+  //   该开关现在只在插件中心「危险规则」里调整）
   // 导出录制文件（沙箱内 rec_*.log）到用户指定位置
   onExportRecord: () => void = (): void => {};
   // 打开录制文件管理面板（浏览 / 预览 / 重命名 / 删除 / 导出）
@@ -274,11 +275,11 @@ export struct TermCtxMenu {
           }, 150);
         })
         Row() {
-          SymbolGlyph($r('sys.symbol.xmark'))
+          SymbolGlyph($r('sys.symbol.rectangle_grid_1x2'))
             .fontSize(FONT_XS)
-            .fontColor([this.guardOn ? T_TEXT_PRIMARY : T_TEXT_SECONDARY])
+            .fontColor([T_TEXT_SECONDARY])
             .width(24)
-          Text(this.guardOn ? '危险命令防护：开' : '危险命令防护：关')
+          Text('表格视图')
             .fontSize(FONT_S)
             .fontColor(T_TEXT_PRIMARY)
             .layoutWeight(1)
@@ -289,8 +290,15 @@ export struct TermCtxMenu {
         .borderRadius(RAD_XS)
         .onClick((): void => {
           this.onClose();
-          this.onToggleGuard();
+          // 延迟触发：避开菜单遮罩的合成事件（与诊断/导出同一约定）
+          setTimeout((): void => {
+            this.onOpenTable();
+          }, 150);
         })
+        // 这里原有「危险命令防护：开/关」一项，已撤掉：该开关现在只在插件中心
+        //「危险规则」里调整（插件那一拨总开关 + 逐条规则）。两个入口并存时，
+        // 菜单文案与插件状态要靠同步代码维持一致，是纯粹的维护负担；
+        // 打开「危险规则」还能顺手逐条开关、调档位，本来也更好用。
         Divider().color(T_BORDER_SUBTLE).margin({ top: 3, bottom: 3 })
         Row() {
           SymbolGlyph($r('sys.symbol.eraser_line'))

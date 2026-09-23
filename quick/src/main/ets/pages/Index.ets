@@ -144,6 +144,7 @@ import { parseMonitorText, parseMonitorStats, parseProcsText } from '../model/re
 import { parseSysInfoText } from '../model/remote/SysInfoProtocolParser';
 import { mapTunnelRuntimeState, parseTunnelAddr, mergeTunnelEvent } from '../model/remote/TunnelProtocol';
 import { parseScreenFrame, parseSegLines, segsToLine } from '../model/remote/ScreenProtocol';
+import { detectOutputTable, OutputTable } from '../model/remote/OutputTableParser';
 import { decodeSftpList } from '../model/remote/SftpProtocolParser';
 
 // ── 持久化仓储（MVVM 整改 P2 从本文件抽出）────────────────────────────────
@@ -160,6 +161,7 @@ import { ConnDiagnosticsDialog } from '../view/ConnDiagnosticsDialog';
 import { SftpLogDialog } from '../view/SftpLogDialog';
 import { DangerGuardDialog } from '../view/DangerGuardDialog';
 import { DangerRulesDialog } from '../view/DangerRulesDialog';
+import { OutputTableDialog } from '../view/OutputTableDialog';
 import { DangerGuard } from '../model/DangerGuard';
 import { SessionReplayDialog } from '../view/SessionReplayDialog';
 import { parseReplay, ReplayTimeline } from '../model/SessionReplay';
@@ -3036,6 +3038,52 @@ struct Index {
 
   closeConnDiag(): void {
     this.showConnDiag = false;
+  }
+
+  // ── 输出表格化（ls -l / df -h / docker ps / kubectl get → 可排序可导 CSV 的表）──────
+  // 识别规则在 model/remote/OutputTableParser.ets（纯函数、可离线验证），这里只负责取行与弹窗。
+  @State showOutputTable: boolean = false;
+  @State outputTable: OutputTable | null = null;
+
+  /**
+   * 「表格视图」入口：把终端里**已经打印出来的**输出扫一遍，识别最后一段可表格化的块。
+   *
+   * 数据来源 = 回滚缓冲 + 当前屏（VtTerminal 暴露的两段），顺序与用户看到的完全一致
+   *（回滚行在前、当前屏在后）。
+   *
+   * 为什么不用「命令 → 输出行范围」定位：远端 OSC 只上报命令文本（无退出码、无行号），
+   * 本地也没有把标记锚到行上的机制（见 OutputTableParser 头部的说明）。所以只能靠
+   * 输出自身的形状识别 —— 这也正是既有 MonitorProtocolParser 那套范式能直接照抄的原因。
+   */
+  openOutputTable(): void {
+    const tab = this.activeTab;
+    const vt = tab.vt;
+    if (tab.kind !== 'terminal' || !tab.connected || vt === null) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
+      return;
+    }
+    const lines: string[] = [];
+    const sb = vt.getScrollback();
+    // 只看末尾若干行：一张表不会长到几千行，全量扫描白费（SCROLLBACK_MAX 是 2 万行）
+    const from = sb.length > 400 ? sb.length - 400 : 0;
+    for (let i = from; i < sb.length; i++) {
+      lines.push(segsToLine(sb[i]));
+    }
+    const frame = vt.getFrame();
+    for (const l of frame.lines) {
+      lines.push(l);
+    }
+    const t = detectOutputTable(lines);
+    if (t === null) {
+      this.getUIContext().getPromptAction().showToast({
+        message: '没识别到可表格化的输出（支持 ls -l / df -h / docker ps / kubectl get）',
+      });
+      return;
+    }
+    this.outputTable = t;
+    this.showOutputTable = true;
+    hilog.info(DOMAIN, 'quickcore', 'output table: %{public}s rows=%{public}d cols=%{public}d',
+      t.id, t.rows.length, t.headers.length);
   }
 
   /** 读诊断日志尾部（面板是 tail 视角，不是全文阅读器） */
@@ -11781,16 +11829,9 @@ struct Index {
     this.cdBuf = '';
   }
 
-  /**
-   * 开关（终端右键菜单）。与插件中心那一拨走**同一个** setDangerGuardEnabled：
-   * 关掉时把待确认的那条按取消处理，不留半截状态，并把插件标签对齐
-   */
-  toggleDangerGuard(): void {
-    this.setDangerGuardEnabled(!this.guardEnabled);
-    this.getUIContext().getPromptAction().showToast({
-      message: this.guardEnabled ? '危险命令防火墙已开启' : '危险命令防火墙已关闭',
-    });
-  }
+  // 危险命令防护的开关现在只有插件中心「危险规则」一个入口（终端右键菜单那一项已撤），
+  // 因此这里不再有「切换 + 提示」的包装函数：插件中心那一拨直接落到
+  // setDangerGuardEnabled（见 Index.setPluginEnabled 里对 PLUGIN_DANGER_RULES 的分支）。
 
   // 统一的终端发送入口：cd 补全弹窗打开时拦截导航键操作弹窗，其余跟踪缓冲后写入 PTY
   private sendTermBytes(bytes: Uint8Array): void {
@@ -16156,9 +16197,8 @@ struct Index {
           onOpenDiagnostics: (): void => {
             this.openConnDiag();
           },
-          guardOn: this.guardEnabled,
-          onToggleGuard: (): void => {
-            this.toggleDangerGuard();
+          onOpenTable: (): void => {
+            this.openOutputTable();
           },
           aiActions: this.aiMenuActions,
           aiEnabled: this.aiSettings.enabled,
@@ -16659,6 +16699,16 @@ struct Index {
           },
           onClose: (): void => {
             this.showSftpLog = false;
+          },
+        })
+      }
+      // 输出表格化：把最近一段 ls -l / df -h / docker ps / kubectl get 的输出摆成表格
+      if (this.showOutputTable && this.outputTable !== null) {
+        OutputTableDialog({
+          table: this.outputTable,
+          dialogOpacity: $dialogOpacity,
+          onClose: (): void => {
+            this.showOutputTable = false;
           },
         })
       }
