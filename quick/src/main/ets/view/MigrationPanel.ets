@@ -236,7 +236,7 @@ export struct MigrationPanel {
         }
         .width('100%')
         if (this.recvActive) {
-          this.hint('正在接收：对端「放手」后，配置包会落到本应用沙箱并自动用上面的口令解密导入。')
+          this.hint('正在接收：对端「放手」后，配置包会落到本应用沙箱，并自动用内置口令解密导入。')
         }
         this.hint('对端没装本应用、或本机不支持隔空传送时：把配置包文件用任意方式传过来，'
           + '再用「从文件导入配置包」选中它即可。')
@@ -255,7 +255,7 @@ export struct MigrationPanel {
             .fontColor(COL_GREEN)
             .width('100%')
         }
-        Text('说明：配置包内含会话密码等敏感信息，但整体是密文；口令请通过可信渠道告知对方。')
+        Text('说明：配置包内含会话密码等敏感信息，但整体是密文（口令为本版本内置常量，两端一致）。')
           .fontSize(FONT_XS)
           .fontColor(COL_FG_DIM)
           .width('100%')

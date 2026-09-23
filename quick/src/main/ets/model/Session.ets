@@ -1,5 +1,7 @@
 // 会话数据模型
-// Rust 层暂只支持密码认证，私钥字段先持久化，Phase 4 接入
+// 认证方式：password / key / keyboard-interactive 三条都已接通 —— key 用 keyPath
+//（配合 keyPassphrase，支持 .enc 加密私钥，读取与解密见 Index.loadKeyData），
+// 连接时由 Index.buildSshConfigBase 组装成原生 QuickAuth
 import { util } from '@kit.ArkTS';
 import { T_DANGER, T_WARNING, T_SUCCESS } from './Theme';
 // Redis 直连的命令拼装在 model/RedisClient.ets 里（RESP 报文），本文件不参与

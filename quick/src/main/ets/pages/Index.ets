@@ -2,7 +2,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
 import { KeyCode, pointer } from '@kit.InputKit';
 import { inputMethod } from '@kit.IMEKit';
-import { BusinessError, deviceInfo, pasteboard } from '@kit.BasicServicesKit';
+import { BusinessError, deviceInfo, pasteboard, zlib } from '@kit.BasicServicesKit';
 import { promptAction, display, window } from '@kit.ArkUI';
 import { abilityAccessCtrl, common, PermissionRequestResult } from '@kit.AbilityKit';
 import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
@@ -6088,8 +6088,11 @@ struct Index {
         } else if (ok) {
           this.finishDownload();
         } else {
+          const why = String(p['error'] ?? '');
           this.failDownload();
-          this.getUIContext().getPromptAction().showToast({ message: '下载失败: ' + String(p['error'] ?? '') });
+          // 失败原因进操作日志：目录下载的失败点（远端拒绝 / 递归中断）在界面上只是一句 toast
+          this.sftpLog('✗ 下载失败 ' + this.downloadName + (why.length > 0 ? '：' + why : ''));
+          this.getUIContext().getPromptAction().showToast({ message: '下载失败: ' + why });
         }
         return;
       }
@@ -7536,7 +7539,9 @@ struct Index {
   private recScanFallback: string = '';
   private recScanFallbackTs: number = -1;
 
-  // ── 传输管理弹窗（下载/上传时自动弹出：当前任务进度 + 网速 + 记录）──────
+  // ── 传输管理弹窗（**上传**开始时自动弹出：当前任务进度 + 网速 + 记录）。
+  // 下载不自动弹：进度本就在文件面板顶部，弹窗会在每次下载时盖住终端（见 startDownloadTo）。
+  // ──────────────────────────────────────────────────────────────────────
   @State showTransferManager: boolean = false;
   @State transferSpeed: string = '';
   private speedLastTick: number = 0;
@@ -7736,8 +7741,8 @@ struct Index {
   }
 
   // 目录下载入口：同样只入队（说明见 downloadEntry）。
-  // 保存位置借用文件保存选择器定位目标目录：用户所选文件的父目录即落地目录，
-  // 这一步在队列轮到本项时才做（见 askSaveUri）。
+  // 保存位置走「另存为」（预填 name.zip，队列轮到本项时才问，见 askSaveUri）；下载完在沙箱内打包成
+  // zip 再写入该位置 —— 为什么不能落地成真文件夹，见 saveDownloadedDir 里记录的两次真机失败。
   downloadDirEntry(e: SftpEntry): void {
     this.enqueueDownloads([new DownloadJob(this.joinPath(this.sftpPath, e.name), e.name, true, '')]);
   }
@@ -7769,6 +7774,7 @@ struct Index {
     this.downloading = true;
     this.sftpLoading = true;
     this.resetTransferSpeed();
+    this.sftpLog('→ 下载目录 ' + remotePath);
     // 同单文件下载：不自动弹传输管理窗
     // 进度经 transfer-event（kind=directory + 子项计数）持续回报
     const rc = testNapi.quickSftpDownloadDir(t.sessionId, remotePath, tmpDir);
@@ -7780,6 +7786,7 @@ struct Index {
       this.downloadRemote = '';
       this.downloadReqId = -1;
       this.resetDownloadDirState();
+      this.sftpLog('✗ 目录下载启动失败(' + rc.toString() + ') ' + remotePath);
       this.getUIContext().getPromptAction().showToast({ message: '目录下载启动失败(' + rc + ')' });
       return false;
     }
@@ -7859,9 +7866,11 @@ struct Index {
   }
 
   /**
-   * 问用户保存位置。文件用「另存为」语义（预填远端文件名，重名由系统选择器确认覆盖）；
-   * 目录借用同一个选择器定位落地目录 —— 所选文件的父目录即下载落地目录（与
-   * downloadDirEntry 原行为一致，见 finishDownload 的 downloadIsDir 分支）。
+   * 问用户保存位置：统一走「另存为」。
+   *
+   * 文件预填远端文件名；**目录预填 `name.zip`** —— 目录下载的最终产物就是一个 zip，
+   * 让用户在保存对话框里直接看到这一点，比事后弹提示更清楚（见 saveDownloadedDir）。
+   *
    * 取消或选择器不可用返回 ''。
    */
   private async askSaveUri(job: DownloadJob): Promise<string> {
@@ -7869,7 +7878,7 @@ struct Index {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const savePicker = new picker.DocumentViewPicker(ctx);
       const opts = new picker.DocumentSaveOptions();
-      opts.newFileNames = [job.name];
+      opts.newFileNames = [job.isDir ? job.name + '.zip' : job.name];
       const uris = await savePicker.save(opts);
       if (uris.length === 0) {
         return '';
@@ -7937,44 +7946,106 @@ struct Index {
     }
   }
 
-  // 下载完成：临时文件复制到用户所选位置 + 清理临时文件 + 记历史 + 复位状态
+  // 下载完成：把临时产物存到用户所选位置（目录统一打包为 zip，见 saveDownloadedDir），再统一收尾
   private finishDownload(): void {
+    if (this.downloadIsDir) {
+      this.saveDownloadedDir();
+      return;
+    }
     let saved = false;
     if (this.downloadTmpPath.length > 0 && this.downloadSaveUri.length > 0) {
-      if (this.downloadIsDir) {
-        // 目录：落地到用户所选位置所在目录，子目录名沿用远端目录名
-        try {
-          const userPath = new fileUri.FileUri(this.downloadSaveUri).path;
-          const parent = userPath.substring(0, userPath.lastIndexOf('/'));
-          const dest = parent + '/' + this.downloadName;
-          if (fs.accessSync(dest)) {
-            this.removeDirRecursive(dest);
-          }
-          fs.copyDirSync(this.downloadTmpPath, dest, 0);
-          saved = true;
-        } catch (e) {
-          hilog.error(DOMAIN, 'quickcore', 'download dir save err: %{public}s', JSON.stringify(e));
-        }
-      } else {
-        try {
-          const src = fs.openSync(this.downloadTmpPath, fs.OpenMode.READ_ONLY);
-          const dst = fs.openSync(this.downloadSaveUri,
-            fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
-          fs.copyFileSync(src.fd, dst.fd);
-          fs.closeSync(src.fd);
-          fs.closeSync(dst.fd);
-          saved = true;
-        } catch (e) {
-          hilog.error(DOMAIN, 'quickcore', 'download save err: %{public}s', JSON.stringify(e));
-        }
+      try {
+        // 单文件：选择器预建的占位文件用 TRUNC 覆盖写即可，不涉及目录语义
+        const src = fs.openSync(this.downloadTmpPath, fs.OpenMode.READ_ONLY);
+        const dst = fs.openSync(this.downloadSaveUri,
+          fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+        fs.copyFileSync(src.fd, dst.fd);
+        fs.closeSync(src.fd);
+        fs.closeSync(dst.fd);
+        saved = true;
+      } catch (e) {
+        hilog.error(DOMAIN, 'quickcore', 'download save err: %{public}s', JSON.stringify(e));
       }
     }
+    this.completeDownload(saved);
+  }
+
+  /**
+   * 目录落地：**打包为 zip** 保存。这是目录下载的唯一通路。
+   *
+   * 为什么不做「落地成真文件夹」——两条路都在真机上验证过，都堵死：
+   *   1. 文件夹选择器（`DocumentSelectMode.FOLDER`）选得到文件夹、选择器也确实弹出来了，
+   *      但 `copyDirSync` 往「选中文件夹 + 同名子目录」写报 `13900020`（Invalid argument，
+   *      与文件夹 uri 转出的路径形态有关）；
+   *   2. 退回「另存为」定位父目录时，选择器授权的是**那个文件**而不是目录，父目录的路径写
+   *      直接 `13900001`（Operation not permitted）。
+   * 而「沙箱内压缩 → 按 uri 写入单个文件」是单文件下载一直在用、已被验证的通路 ——
+   * 所以目录统一走它：稳、且结果对任何保存位置都一致。
+   */
+  private saveDownloadedDir(): void {
+    const tmp = this.downloadTmpPath;
+    const name = this.downloadName;
+    const uri = this.downloadSaveUri;
+    if (tmp.length === 0 || uri.length === 0) {
+      this.completeDownload(false);
+      return;
+    }
+    this.zipDownloadedDir(tmp, name, uri);
+  }
+
+  /** 目录打包：沙箱内压成 zip → 按 uri 写入用户所选位置（占位文件用 TRUNC 覆盖写） */
+  private zipDownloadedDir(tmp: string, name: string, uri: string): void {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    // zlib 要求入参、出参都是**沙箱路径**，所以先在缓存里压好再写出去
+    const zipTmp = ctx.cacheDir + '/dlzip_' + Date.now() + '.zip';
+    const opts: zlib.Options = {
+      level: zlib.CompressLevel.COMPRESS_LEVEL_DEFAULT_COMPRESSION,
+    };
+    zlib.compressFile(tmp, zipTmp, opts).then((): void => {
+      try {
+        const src = fs.openSync(zipTmp, fs.OpenMode.READ_ONLY);
+        const dst = fs.openSync(uri,
+          fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+        fs.copyFileSync(src.fd, dst.fd);
+        fs.closeSync(src.fd);
+        fs.closeSync(dst.fd);
+        this.sftpLog('✓ 目录已打包保存 ' + name + '.zip');
+        this.getUIContext().getPromptAction().showToast({ message: '已保存 ' + name + '.zip' });
+        this.completeDownload(true);
+      } catch (e) {
+        hilog.error(DOMAIN, 'quickcore', 'dir zip write err: %{public}s', JSON.stringify(e));
+        this.sftpLog('✗ 目录打包写入失败：' + JSON.stringify(e));
+        this.completeDownload(false);
+      }
+      this.cleanupZipTmp(zipTmp);
+    }).catch((e: BusinessError): void => {
+      hilog.error(DOMAIN, 'quickcore', 'dir zip err: %{public}d', e.code);
+      this.sftpLog('✗ 目录打包失败（code ' + e.code.toString() + '）');
+      this.completeDownload(false);
+      this.cleanupZipTmp(zipTmp);
+    });
+  }
+
+  private cleanupZipTmp(path: string): void {
+    try {
+      fs.unlinkSync(path);
+    } catch (e) {
+      // 已不在：忽略
+    }
+  }
+
+  /**
+   * 下载收尾（成功与失败共用一个出口）：清理临时文件 → 复位 → 记历史 → 推进队列。
+   * isDir 必须**先取**：cleanupDownloadTmp 依赖它决定删文件还是删目录，而收尾会复位它。
+   */
+  private completeDownload(saved: boolean): void {
+    const isDir = this.downloadIsDir;
     this.cleanupDownloadTmp();
     this.downloading = false;
     this.resetTransferSpeed();
     if (saved) {
       this.addTransfer(this.downloadName, this.downloadAcc, '已完成', '下载',
-        this.downloadRemote, this.downloadSaveUri, this.downloadIsDir ? 'dir' : 'file');
+        this.downloadRemote, this.downloadSaveUri, isDir ? 'dir' : 'file');
       this.getUIContext().getPromptAction().showToast({ message: '下载完成: ' + this.downloadName });
     } else {
       // 写入用户所选位置失败：清理可能残留的半成品
@@ -7985,11 +8056,12 @@ struct Index {
         }
       }
       this.addTransfer(this.downloadName, this.downloadAcc, '失败', '下载',
-        this.downloadRemote, this.downloadSaveUri, this.downloadIsDir ? 'dir' : 'file');
+        this.downloadRemote, this.downloadSaveUri, isDir ? 'dir' : 'file');
       this.getUIContext().getPromptAction().showToast({ message: '下载保存失败: ' + this.downloadName });
     }
     this.downloadSaveUri = '';
     this.downloadReqId = -1;
+    this.resetDownloadDirState();
     this.resumeSftpQueue();
     this.downloadStartNext(); // 队列里还有就接着跑下一个（下载与上传都只允许一个在途）
   }
@@ -8286,12 +8358,16 @@ struct Index {
    * 而且此时 Ctrl+C 不会产生 SIGINT：raw 模式关掉了 ISIG，那个字节只是协议流里的垃圾，
    * 所以「按 Ctrl+C 退出」对卡住的 rz 本来就不成立。
    *
-   * 于是中止后补两条：
-   *   1. 立刻重发一遍协议中止序列（5×CAN + 5×BS）。原生取消时已发过一次，这里兜住
-   *      「取消命令没赶上/被丢」；rz 若已退出，这串字节只是终端上的垃圾输入，无害。
+   * 于是中止后补两件事：
+   *   1. 重发协议中止序列（8×CAN + 8×BS），且**打三轮**（0 / 300 / 600ms）。原生取消时已发过
+   *      一次，这里兜住「取消命令没赶上 / 被丢」。为什么要多轮：中止序列要求 CAN **连续**才计数，
+   *      而远端 sz 只在写数据的间隙读输入，混进别的字节就要重新计数；一轮没赶上还有下一轮。
+   *      rz/sz 若已退出，这串字节只是终端上的垃圾输入，无害。
    *   2. 隔一拍发 ` stty sane`，把 tty 从 raw 拉回来。前置空格是为了让开了
    *      HISTCONTROL=ignorespace 的 shell 不把它记进历史。必须延后：rz 还在读 tty 时
    *      这些字符会被它吞掉，等它退出后才轮到 shell 读到。前面先补一个 \r 清掉可能的半行。
+   *      下载方向还要更晚（1200ms，而不是上传的 400ms）并先补一个 Ctrl+C：`sz` 是发送方，
+   *      得先把在途数据吐完、下一次读输入才看到我们发的 CAN，此时 shell 还没拿回控制权。
    */
   private zmodemRescue(sid: string): void {
     if (sid.length === 0) {
@@ -8871,7 +8947,7 @@ struct Index {
   // uploading=true 时 SFTP 面板显示进度条（文件名 + 百分比 + 取消按钮）
   @State uploading: boolean = false;
   @State uploadName: string = '';
-  // 节流渲染：uploadDone 每累计 ~512KB 或最后一块才更新一次（避免每 64KB 触发重绘）
+  // 节流渲染：uploadDone 每累计 256KB 或到达末尾才更新一次（与下载侧同一阈值，见 uploadProgress 分支）
   @State uploadDone: number = 0;
   @State uploadTotal: number = 0;
   @State uploadAcc: number = 0;
@@ -13586,7 +13662,7 @@ struct Index {
 
   /** 打包版本：与 AppScope/app.json5 的 versionName 同步（发版清单里已有这一项） */
   private migrationAppVersion(): string {
-    return '2.3.2';
+    return '2.4.3';
   }
 
   /**
@@ -14762,7 +14838,7 @@ struct Index {
                     this.sftpEnterDir(e.name);
                   }
                 })
-                this.MenuRow('下载此目录...', T_TEXT_PRIMARY, (): void => {
+                this.MenuRow('下载此目录 (zip)...', T_TEXT_PRIMARY, (): void => {
                   const e = this.fileMenuEntry;
                   this.fileMenuEntry = null;
                   if (e) {

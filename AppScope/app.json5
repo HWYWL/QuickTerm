@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.yi.term",
     "vendor": "example",
-    "versionCode": 5,
-    "versionName": "2.3.2",
+    "versionCode": 6,
+    "versionName": "2.4.3",
     "buildVersion": "1",
     "icon": "$media:layered_image",
     "label": "$string:app_name"

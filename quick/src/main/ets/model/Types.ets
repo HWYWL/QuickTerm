@@ -298,6 +298,8 @@ export class DownloadJob {
   remote: string;   // 远端绝对路径
   name: string;     // 名称（展示 + 落地文件名都用它）
   isDir: boolean;   // 目录要走递归下载接口
+  // 保存位置：「另存为」返回的文件 uri。目录项预填 `name.zip`，落地就是这个 zip 文件
+  //（目录下载统一打包，原因见 Index.saveDownloadedDir）
   saveUri: string;
 
   constructor(remote: string, name: string, isDir: boolean, saveUri: string) {

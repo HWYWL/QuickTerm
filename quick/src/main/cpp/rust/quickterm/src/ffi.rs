@@ -1066,8 +1066,11 @@ pub extern "C" fn quick_sftp_upload(
 // 该目录并各自上报进度，目录的 `item_count_completed / item_count_total`
 // 由后端汇总。最终结果同样经 `quick-sftp-done` 回报。
 //
-// 注：未提供"上传目录"接口 —— HarmonyOS 的 DocumentViewPicker 只能选择文件、
-// 没有文件夹选择器，前端拿不到本地目录路径，因此后端不导出该入口。
+// 注：未提供"上传目录"接口 —— 前端尚未打通「选本地文件夹 → 递归读取」这条路：
+// 系统**有**文件夹选择器（`DocumentSelectOptions.selectMode = DocumentSelectMode.FOLDER`，
+// API 11 起），但选择器授权的是那个文件夹本身，把它的 uri 当作路径去递归遍历并没有验证过可行
+// （同类的「按路径写入选中的位置」在真机上会被系统拒绝），因此后端先不导出该入口，
+// 避免出现「能选却传不了」的空壳功能。
 
 #[unsafe(no_mangle)]
 pub extern "C" fn quick_sftp_download_dir(
