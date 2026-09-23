@@ -35,6 +35,8 @@ export const PLUGIN_SNIPPETS: string = 'snippets';
 export const PLUGIN_SSH_KEYS: string = 'ssh-keys';
 export const PLUGIN_HOST_KEYS: string = 'host-keys';
 export const PLUGIN_DANGER_RULES: string = 'danger-rules';
+export const PLUGIN_OPS_REPORT: string = 'ops-report';
+export const PLUGIN_MACHINE_RECORD: string = 'machine-record';
 
 // 持久化键（uiprefs 库内）
 export const PLUGIN_PREF_KEY: string = 'plugins';
@@ -140,6 +142,29 @@ export const PLUGIN_LIST: PluginDef[] = [
     name: '命令片段',
     desc: '收藏常用命令，点击即发送到当前终端执行。',
     icon: $r('sys.symbol.keyboard'),
+    kind: PLUGIN_KIND_OPEN,
+    category: PLUGIN_CAT_OPS,
+    defaultOn: true,
+  },
+  {
+    // 服务器病历本：把每台机器 30 天内的历史事件串成时间线。数据来自 model/ops/OpsStore
+    // （连接 / 断开 / 告警 / 拦截 / 疑似部署重启），「打开」= 机器列表 → 点机器看时间线。
+    id: PLUGIN_MACHINE_RECORD,
+    name: '服务器病历本',
+    desc: '每台机器 30 天内的历史事件（谁连过、断开、告警、拦截、部署重启）串成时间线，接新机器前先看病历。',
+    // 符号名取自 SDK 的 resources.txt（写错是**运行期静默不显示**，编译不报错）
+    icon: $r('sys.symbol.stethoscope'),
+    kind: PLUGIN_KIND_OPEN,
+    category: PLUGIN_CAT_OPS,
+    // 默认开启：只读展示，不存在「不小心改到东西」的风险
+    defaultOn: true,
+  },
+  {
+    // 每日运维战报：连了几台、敲了多少命令、最常用命令、触发几次危险拦截，可分享。
+    id: PLUGIN_OPS_REPORT,
+    name: '每日运维战报',
+    desc: '今天连了几台机器、敲了多少命令、最常用命令与危险拦截次数，带近 7 日趋势，可分享成图片。',
+    icon: $r('sys.symbol.doc_text'),
     kind: PLUGIN_KIND_OPEN,
     category: PLUGIN_CAT_OPS,
     defaultOn: true,

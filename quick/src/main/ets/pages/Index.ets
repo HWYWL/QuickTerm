@@ -13,7 +13,7 @@ import { MigrationCrypto, MigrationPayload, MergeOutcome, MIGRATION_KIND, MIGRAT
   mergeHighlightRules, mergeGroups } from '../model/migration/MigrationBundle';
 import { MigrationPanel } from '../view/MigrationPanel';
 import { notificationManager } from '@kit.NotificationKit';
-import { statistics } from '@kit.NetworkKit';
+import { statistics, socket } from '@kit.NetworkKit';
 import { BackgroundKeepAlive } from '../model/BackgroundKeepAlive';
 
 import testNapi from 'libquick.so';
@@ -96,7 +96,7 @@ import { PluginCenterDialog } from '../view/PluginCenterDialog';
 import { AiStore } from '../model/ai/AiStore';
 import { PluginStore, PLUGIN_PREF_KEY, PLUGIN_DASHBOARD, PLUGIN_DOCKER, PLUGIN_MINIMAP,
   PLUGIN_KEYBAR, PLUGIN_BATCH_EXEC, PLUGIN_SNIPPETS, PLUGIN_SSH_KEYS, PLUGIN_HOST_KEYS,
-  PLUGIN_DANGER_RULES, defaultEnabledIds, defaultPinnedIds } from '../model/Plugin';
+  PLUGIN_DANGER_RULES, PLUGIN_OPS_REPORT, PLUGIN_MACHINE_RECORD, defaultEnabledIds, defaultPinnedIds } from '../model/Plugin';
 import { KnownHostsDialog } from '../view/KnownHostsDialog';
 import { ZmodemDialog } from '../view/ZmodemDialog';
 import { minimapGrid, minimapLineAt, minimapLineOf, MinimapGrid } from '../model/LogMinimap';
@@ -145,6 +145,9 @@ import { parseSysInfoText } from '../model/remote/SysInfoProtocolParser';
 import { mapTunnelRuntimeState, parseTunnelAddr, mergeTunnelEvent } from '../model/remote/TunnelProtocol';
 import { parseScreenFrame, parseSegLines, segsToLine } from '../model/remote/ScreenProtocol';
 import { detectOutputTable, OutputTable } from '../model/remote/OutputTableParser';
+import { OpsStore, OpsDailyReport, MachineRow, TimelineDay, emptyOpsReport } from '../model/ops/OpsStore';
+import { PortProbeRow, DnsRow, MtrHop, TlsInfoView, emptyTlsInfo, DIAG_PORTS, portService,
+  parseHops, parseHostLookup, summarizePorts, fmtCertDate } from '../model/remote/NetDiagParser';
 import { decodeSftpList } from '../model/remote/SftpProtocolParser';
 
 // ── 持久化仓储（MVVM 整改 P2 从本文件抽出）────────────────────────────────
@@ -162,6 +165,8 @@ import { SftpLogDialog } from '../view/SftpLogDialog';
 import { DangerGuardDialog } from '../view/DangerGuardDialog';
 import { DangerRulesDialog } from '../view/DangerRulesDialog';
 import { OutputTableDialog } from '../view/OutputTableDialog';
+import { OpsReportDialog, OPS_REPORT_SHARE_ID } from '../view/OpsReportDialog';
+import { MachineRecordDialog } from '../view/MachineRecordDialog';
 import { DangerGuard } from '../model/DangerGuard';
 import { SessionReplayDialog } from '../view/SessionReplayDialog';
 import { parseReplay, ReplayTimeline } from '../model/SessionReplay';
@@ -190,6 +195,9 @@ const DOCKER_LOGS_TAIL: number = 200;
 
 // 连接诊断面板里诊断日志显示的最后几行（tail 视角：看的是「刚刚发生了什么」，不是全文）
 const CONN_DIAG_TAIL_LINES: number = 80;
+// 端口矩阵单个端口的 TCP 握手超时：1.2 秒是「同一机房/内网足够、跨公网也可能不够」的折中；
+// 再放长会让一个被丢包的地址把整轮探测拖到分钟级（串行探测，9 个端口）
+const PORT_PROBE_TIMEOUT_MS: number = 1200;
 
 // SFTP 操作日志保留的行数（环形缓冲上限；面板本身只看尾部）
 const SFTP_LOG_MAX: number = 400;
@@ -1029,6 +1037,11 @@ struct Index {
     } else if (id === PLUGIN_DANGER_RULES) {
       // 停用危险规则（= 关掉危险命令防护）时把它自己的规则弹窗一并收起
       this.showDangerRules = false;
+    } else if (id === PLUGIN_OPS_REPORT) {
+      // 停用战报 / 病历本时把它们的弹窗一并收起（与其它插件同一条约定）
+      this.showOpsReport = false;
+    } else if (id === PLUGIN_MACHINE_RECORD) {
+      this.showMachineRecord = false;
     }
   }
 
@@ -1072,6 +1085,13 @@ struct Index {
       // setPluginEnabled 里对 GUARD 的特殊处理），所以这里只管开弹窗
       this.showPluginCenter = false;
       this.showDangerRules = true;
+    } else if (id === PLUGIN_OPS_REPORT) {
+      // 战报：打开前现算一份今日快照（数据层是节流写盘的，先 flush 保证看到的是最新）
+      this.showPluginCenter = false;
+      this.openOpsReport();
+    } else if (id === PLUGIN_MACHINE_RECORD) {
+      this.showPluginCenter = false;
+      this.openMachineRecord();
     }
   }
 
@@ -1313,6 +1333,8 @@ struct Index {
     }
     // 资产统计是 5 秒合并写盘的，退出前强制落一次，避免丢掉最后一小段计数
     AssetStats.flushNow();
+    // 运维事件/战报同样是节流写盘：退出前落一次，否则最后几分钟的连接与命令会丢
+    OpsStore.flushNow();
   }
 
   aboutToAppear(): void {
@@ -1347,6 +1369,9 @@ struct Index {
       this.sessions = SessionStore.load(ctx);
       // 资产大盘统计：装载历史分桶（登录 / 命令），供「资产」弹窗按区间聚合
       AssetStats.init(ctx);
+      // 运维事件与战报：装载 30 天内的事件明细与按天聚合（病历本 / 每日战报两个插件用）。
+      // 与 AssetStats 分两个键：那一层刻意只存计数、不存主机维度（见其文件头的隐私边界）
+      OpsStore.init(ctx);
       this.extraGroups = SessionStore.loadExtraGroups(ctx);
       this.collapsedGroups = SessionStore.loadCollapsed(ctx);
       this.loadTermPrefs();
@@ -3021,7 +3046,9 @@ struct Index {
   private connDiagProbeSid: string = '';
   // quick-exec 载荷里没有 requestId，只能靠「单在途」保证回执归属（与 AI / Docker 同一约定，
   // 见 onQuickExec 的认领顺序）。探针命令只是 echo，但认领必须排在业务链路之前并把回执吃掉。
-  private probeExecWaiter: (() => void) | null = null;
+  // 回执里带 stdout/stderr：DNS 与逐跳探针要用输出，因此 waiter 收下整个回执
+  // （延迟探针只关心「到达时刻」，忽略参数即可）
+  private probeExecWaiter: ((r: QuickExecResult) => void) | null = null;
 
   openConnDiag(): void {
     const tab = this.activeTab;
@@ -3038,6 +3065,262 @@ struct Index {
 
   closeConnDiag(): void {
     this.showConnDiag = false;
+  }
+
+  // ── 连接诊断：四类探针（端口矩阵 / TLS 证书 / 远端 DNS / 远端逐跳）────────────
+  // 分工的依据是「本机能做什么」：
+  //   · 端口矩阵：本机 TCP 握手（socket.TCPSocket）—— 不依赖远端装工具，测的就是设备→对端这条路
+  //   · TLS 证书：复用原生 rdpProbeCertificate（工程里唯一能做真实 TLS 握手的通道）
+  //   · DNS / 逐跳：本机没有 DNS 与 ICMP 能力，只能在**远端**跑命令，面板上标明「远端视角」
+  @State connDiagPortRows: PortProbeRow[] = [];
+  @State connDiagPortBusy: boolean = false;
+  @State connDiagPortSummary: string = '';
+  @State connDiagTlsPort: string = '443';
+  @State connDiagTlsBusy: boolean = false;
+  @State connDiagTlsInfo: TlsInfoView = emptyTlsInfo();
+  @State connDiagDnsRows: DnsRow[] = [];
+  @State connDiagDnsBusy: boolean = false;
+  @State connDiagDnsNote: string = '';
+  @State connDiagHopsTarget: string = '1.1.1.1';
+  @State connDiagHops: MtrHop[] = [];
+  @State connDiagHopsBusy: boolean = false;
+  @State connDiagHopsNote: string = '';
+  /** 一键全检：DNS 跑完后自动接着跑逐跳（远端通道单在途，只能串行） */
+  private diagChain: boolean = false;
+
+  /**
+   * 下发远端命令前的**注入防护**：主机名与逐跳目标来自会话配置/输入框，会被拼进 shell 命令。
+   * 只放行「主机名 / IP / IPv6」允许的字符集，其余一律拒绝 —— 诊断面板不该成为能执行任意
+   * 命令的入口（远端是别人的机器，这条比在本机重要得多）。
+   */
+  private isSafeHostToken(s: string): boolean {
+    if (s.length === 0 || s.length > 255) {
+      return false;
+    }
+    return /^[A-Za-z0-9._:-]+$/.test(s);
+  }
+
+  /** 单个端口的 TCP 握手探测（1.2s 超时；connect 成功即握手完成） */
+  private async probeOnePort(host: string, port: number): Promise<PortProbeRow> {
+    const tcp = socket.constructTCPSocketInstance();
+    const started = Date.now();
+    try {
+      await tcp.connect({
+        address: { address: host, port: port },
+        timeout: PORT_PROBE_TIMEOUT_MS,
+      });
+      const ms = Date.now() - started;
+      try {
+        tcp.close();
+      } catch (e) {
+      }
+      return {
+        port: port, service: portService(port), ok: true, ms: ms, note: '',
+      };
+    } catch (e) {
+      try {
+        tcp.close();
+      } catch (err) {
+      }
+      return {
+        port: port, service: portService(port), ok: false, ms: -1, note: '不可达 / 被拒',
+      };
+    }
+  }
+
+  /**
+   * 端口矩阵。**串行**逐条探测并逐条刷新界面：并发虽然快，但设备侧同时开好几个 socket
+   * 反而更容易触发栈上的连接数限制，而串行时用户能一路看着结果出来（不是干等）。
+   */
+  private async probeConnPorts(): Promise<void> {
+    const host = this.connDiagField('host');
+    if (host.length === 0 || !this.isSafeHostToken(host)) {
+      this.getUIContext().getPromptAction().showToast({ message: '会话地址不可用' });
+      return;
+    }
+    const sessionPort = parseInt(this.connDiagField('port'), 10);
+    this.connDiagPortBusy = true;
+    this.connDiagPortRows = [];
+    this.connDiagPortSummary = '';
+    const rows: PortProbeRow[] = [];
+    for (const p of DIAG_PORTS) {
+      const row = await this.probeOnePort(host, p);
+      if (!isNaN(sessionPort) && p === sessionPort) {
+        row.note = '本会话端口';
+      }
+      rows.push(row);
+      this.connDiagPortRows = rows.slice();
+      this.connDiagPortSummary = summarizePorts(this.connDiagPortRows, sessionPort);
+    }
+    this.connDiagPortBusy = false;
+  }
+
+  /**
+   * TLS 证书探测。
+   *
+   * 注意原生调用是**同步**的（内部自带超时），直接调用会卡住界面 —— 先用 setTimeout 让
+   * 「检测中…」画出来再跑。另外只在你已经确认该端口在监听时用（先用端口矩阵看一眼），
+   * 否则一个黑洞地址会在这里等满超时。
+   */
+  probeTlsCert(): void {
+    const host = this.connDiagField('host');
+    const port = parseInt(this.connDiagTlsPort, 10);
+    if (host.length === 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
+      return;
+    }
+    if (isNaN(port) || port <= 0 || port > 65535) {
+      this.getUIContext().getPromptAction().showToast({ message: '请填写证书端口（通常是 443）' });
+      return;
+    }
+    this.connDiagTlsBusy = true;
+    this.connDiagTlsInfo = emptyTlsInfo();
+    setTimeout((): void => {
+      let view = emptyTlsInfo();
+      try {
+        const probe = testNapi.rdpProbeCertificate(host, port, host) as RdpCertProbe;
+        view.ok = probe.ok && probe.fingerprintSha256.length > 0;
+        view.subject = probe.subject;
+        view.issuer = probe.issuer;
+        view.commonName = probe.commonName;
+        view.notBeforeMs = probe.notBeforeMs;
+        view.notAfterMs = probe.notAfterMs;
+        view.fingerprint = probe.fingerprintSha256;
+        view.rootTrusted = probe.rootTrusted;
+        view.hostMismatch = probe.hostMismatch;
+        if (!view.ok) {
+          view.errorText = probe.riskFlags.length > 0
+            ? probe.riskFlags.join('、')
+            : 'TLS 握手或证书读取失败（端口不是 TLS？）';
+        }
+      } catch (e) {
+        hilog.error(DOMAIN, 'quickcore', 'tls cert probe err: %{public}s', JSON.stringify(e));
+        view.errorText = '原生证书探测异常';
+      }
+      this.connDiagTlsInfo = view;
+      this.connDiagTlsBusy = false;
+    }, 0);
+  }
+
+  /** 远端 DNS 解析：按可用性依次试 getent / nslookup / host（远端未必都装了） */
+  probeDnsRemote(): void {
+    const host = this.connDiagField('host');
+    if (!this.isSafeHostToken(host)) {
+      this.getUIContext().getPromptAction().showToast({ message: '会话地址不可用' });
+      return;
+    }
+    if (this.probeExecWaiter !== null) {
+      this.getUIContext().getPromptAction().showToast({ message: '上一个探测还没回来，稍后再试' });
+      return;
+    }
+    this.connDiagDnsBusy = true;
+    this.connDiagDnsRows = [];
+    this.connDiagDnsNote = '正在远端解析…';
+    const cmd = 'getent hosts ' + host + ' 2>/dev/null || nslookup ' + host
+      + ' 2>/dev/null || host ' + host + ' 2>/dev/null || echo __NO_DNS__';
+    this.probeExecWaiter = (r: QuickExecResult): void => {
+      this.connDiagDnsBusy = false;
+      const out = r.stdout.length > 0 ? r.stdout : r.stderr;
+      if (out.indexOf('__NO_DNS__') >= 0 || out.trim().length === 0) {
+        this.connDiagDnsRows = [];
+        this.connDiagDnsNote = '远端没有 getent / nslookup / host，或该名字解析不出结果';
+      } else {
+        this.connDiagDnsRows = parseHostLookup(out);
+        this.connDiagDnsNote = '远端看到的解析结果（与本机不一致时多半是内网 DNS / split-horizon）';
+      }
+      // 一键全检：DNS 回来后接着跑逐跳（远端通道单在途，必须串行）
+      if (this.diagChain) {
+        setTimeout((): void => {
+          this.probeHopsRemote();
+        }, 300);
+      }
+    };
+    const rc = testNapi.quickExecCommand(this.activeTab.sessionId, cmd);
+    if (rc < 0) {
+      this.probeExecWaiter = null;
+      this.connDiagDnsBusy = false;
+      this.connDiagDnsNote = '探测下发失败';
+      this.getUIContext().getPromptAction().showToast({ message: 'DNS 探测下发失败' });
+      return;
+    }
+    setTimeout((): void => {
+      if (this.probeExecWaiter !== null && this.connDiagDnsBusy) {
+        this.probeExecWaiter = null;
+        this.connDiagDnsBusy = false;
+        this.connDiagDnsNote = '远端解析超时（命令通道 10 秒上限）';
+      }
+    }, 11000);
+  }
+
+  /**
+   * 远端逐跳：优先 mtr（report 模式、2 轮），没有就 traceroute。
+   * 目标默认 1.1.1.1 —— 这是**远端出口路径**，不是设备到对端的路径（本机无 ICMP 权限，
+   * 那段测不了，面板上也这么写着）。
+   */
+  probeHopsRemote(): void {
+    const target = this.connDiagHopsTarget.trim();
+    if (!this.isSafeHostToken(target)) {
+      this.getUIContext().getPromptAction().showToast({ message: '目标地址含非法字符' });
+      return;
+    }
+    if (this.probeExecWaiter !== null) {
+      this.getUIContext().getPromptAction().showToast({ message: '上一个探测还没回来，稍后再试' });
+      return;
+    }
+    this.connDiagHopsBusy = true;
+    this.connDiagHops = [];
+    this.connDiagHopsNote = '正在远端逐跳探测…';
+    // mtr 用 -c 2 控制轮数；traceroute 用 -q 1 -w 1 压时间，避免撑爆命令通道的 10 秒上限
+    const cmd = 'command -v mtr >/dev/null 2>&1 && mtr -r -n -c 2 -m 15 ' + target
+      + ' || (command -v traceroute >/dev/null 2>&1 && traceroute -n -m 12 -q 1 -w 1 ' + target
+      + ' || echo __NO_MTR__)';
+    this.probeExecWaiter = (r: QuickExecResult): void => {
+      this.connDiagHopsBusy = false;
+      const out = r.stdout.length > 0 ? r.stdout : r.stderr;
+      if (out.indexOf('__NO_MTR__') >= 0 || out.trim().length === 0) {
+        this.connDiagHops = [];
+        this.connDiagHopsNote = '远端没有 mtr 也没有 traceroute';
+      } else {
+        const hops = parseHops(out);
+        this.connDiagHops = hops;
+        this.connDiagHopsNote = hops.length === 0
+          ? '输出无法解析（可能是被裁剪的半个报文）'
+          : '远端视角 · ' + hops.length.toString() + ' 跳（到 ' + target + '）';
+      }
+      this.diagChain = false;
+    };
+    const rc = testNapi.quickExecCommand(this.activeTab.sessionId, cmd);
+    if (rc < 0) {
+      this.probeExecWaiter = null;
+      this.connDiagHopsBusy = false;
+      this.connDiagHopsNote = '探测下发失败';
+      this.getUIContext().getPromptAction().showToast({ message: '逐跳探测下发失败' });
+      return;
+    }
+    // mtr 2 轮通常几秒，黑洞路径会被命令通道 10s 截断（那时 stdout 里是半截报文，
+    // 解析器容忍脏行，能出几跳算几跳）
+    setTimeout((): void => {
+      if (this.probeExecWaiter !== null && this.connDiagHopsBusy) {
+        this.probeExecWaiter = null;
+        this.connDiagHopsBusy = false;
+        this.connDiagHopsNote = '超时（命令通道 10 秒上限）—— 路径可能有黑洞';
+      }
+    }, 11000);
+  }
+
+  /** 一键全检：端口（本机）→ 证书 → 远端 DNS → 远端逐跳，按排查顺序串起来 */
+  probeAllDiag(): void {
+    this.diagChain = true;
+    this.probeConnPorts().then((): void => {
+      this.probeTlsCert();
+      // 证书是同步原生调用（内部 setTimeout 排队），隔一点时间再下发远端命令，
+      // 避免和它的握手抢同一帧
+      setTimeout((): void => {
+        this.probeDnsRemote();
+      }, 600);
+    }).catch((_e: BusinessError): void => {
+      this.diagChain = false;
+    });
   }
 
   // ── 输出表格化（ls -l / df -h / docker ps / kubectl get → 可排序可导 CSV 的表）──────
@@ -3086,6 +3369,43 @@ struct Index {
       t.id, t.rows.length, t.headers.length);
   }
 
+  // ── 服务器病历本 / 每日运维战报（数据层 model/ops/OpsStore.ets）──────────────
+  // 两个插件共用一个事件与计数存储：病历本读「事件明细」（谁连过/断开/告警/拦截/部署重启），
+  // 战报读「当天聚合」（连接台数/命令数/最常用命令/拦截次数）。落盘与 30 天保留都在数据层里。
+  @State showOpsReport: boolean = false;
+  @State opsReport: OpsDailyReport = emptyOpsReport();
+  @State showMachineRecord: boolean = false;
+  @State machineRows: MachineRow[] = [];
+
+  /**
+   * 病历本/战报里标识「一台机器」。与告警通知里的取法保持一致（会话显示名 → host:port），
+   * 会话对象缺失时退回标签标题 —— 至少还能看出是哪个标签。
+   */
+  private opsHostOf(tab: TermTab): string {
+    return tab.session ? tab.session.displayHost() : tab.title;
+  }
+
+  /** 「每日运维战报」：现算一份今日快照再弹窗（顺带把挂起的写入落一次盘） */
+  openOpsReport(): void {
+    OpsStore.flushNow();
+    this.opsReport = OpsStore.report();
+    this.showOpsReport = true;
+    hilog.info(DOMAIN, 'ops', 'report host=%{public}d cmd=%{public}d guard=%{public}d',
+      this.opsReport.hostCount, this.opsReport.cmd, this.opsReport.guard);
+  }
+
+  /** 「服务器病历本」：现取机器列表再弹窗；时间线在点机器时按需取（见弹窗的 load 回调） */
+  openMachineRecord(): void {
+    OpsStore.flushNow();
+    this.machineRows = OpsStore.machines();
+    this.showMachineRecord = true;
+  }
+
+  /** 分享战报图：与资产大盘共用同一条链路（落盘 PNG → 系统分享面板），只是锚点不同 */
+  private shareOpsReport(pm: image.PixelMap): void {
+    this.shareAssetImage(pm, 'ops', OPS_REPORT_SHARE_ID);
+  }
+
   /** 读诊断日志尾部（面板是 tail 视角，不是全文阅读器） */
   refreshConnDiagLog(): void {
     try {
@@ -3119,7 +3439,7 @@ struct Index {
     this.connDiagRttBusy = true;
     this.connDiagProbeAt = Date.now();
     this.connDiagProbeSid = tab.sessionId;
-    this.probeExecWaiter = (): void => {
+    this.probeExecWaiter = (_r: QuickExecResult): void => {
       const ms = Math.max(0, Date.now() - this.connDiagProbeAt);
       this.connDiagRttBusy = false;
       this.connDiagRtt = ms;
@@ -3178,6 +3498,46 @@ struct Index {
     lines.push('用户: ' + this.connDiagField('user'));
     lines.push('状态: ' + this.status);
     lines.push('延迟: ' + (this.connDiagRtt < 0 ? '未测' : this.connDiagRtt.toString() + ' ms'));
+    // 四类探针的结果也一起复制：贴给同事时「端口通不通 / 证书到期没 / 解析到哪台 / 路径长什么样」
+    // 比只有延迟有用得多（每一项都带上「谁测的」，避免把远端视角当成设备视角）
+    if (this.connDiagPortRows.length > 0) {
+      lines.push('---- 端口连通（本机 TCP）: '
+        + summarizePorts(this.connDiagPortRows, parseInt(this.connDiagField('port'), 10)) + ' ----');
+      for (const r of this.connDiagPortRows) {
+        lines.push('  ' + r.port.toString() + (r.service.length > 0 ? ' ' + r.service : '')
+          + ' ' + (r.ok ? '通 ' + r.ms.toString() + 'ms' : '不通')
+          + (r.note.length > 0 ? ' [' + r.note + ']' : ''));
+      }
+    }
+    if (this.connDiagTlsInfo.ok || this.connDiagTlsInfo.errorText.length > 0) {
+      lines.push('---- TLS 证书（本机握手，端口 ' + this.connDiagTlsPort + '）----');
+      lines.push('  主体: ' + this.connDiagTlsInfo.subject);
+      lines.push('  签发者: ' + this.connDiagTlsInfo.issuer);
+      lines.push('  有效期: ' + fmtCertDate(this.connDiagTlsInfo.notBeforeMs) + ' → '
+        + fmtCertDate(this.connDiagTlsInfo.notAfterMs));
+      lines.push('  信任: ' + (this.connDiagTlsInfo.rootTrusted ? '受信任根' : '未通过信任校验')
+        + (this.connDiagTlsInfo.hostMismatch ? '（主机名不匹配）' : ''));
+      if (this.connDiagTlsInfo.fingerprint.length > 0) {
+        lines.push('  SHA-256: ' + this.connDiagTlsInfo.fingerprint);
+      }
+      if (this.connDiagTlsInfo.errorText.length > 0) {
+        lines.push('  错误: ' + this.connDiagTlsInfo.errorText);
+      }
+    }
+    if (this.connDiagDnsRows.length > 0) {
+      lines.push('---- DNS 解析（远端视角）----');
+      for (const d of this.connDiagDnsRows) {
+        lines.push('  ' + d.kind + ': ' + d.value);
+      }
+    }
+    if (this.connDiagHops.length > 0) {
+      lines.push('---- 逐跳（远端视角 → ' + this.connDiagHopsTarget + '）----');
+      for (const h of this.connDiagHops) {
+        lines.push('  ' + h.idx.toString() + '  ' + h.host + '  '
+          + (h.ms >= 0 ? h.ms.toString() + ' ms' : '*')
+          + (h.loss >= 0 ? '  丢包 ' + h.loss.toString() + '%' : ''));
+      }
+    }
     lines.push('---- ssh-diag.log 尾部 ----');
     lines.push(this.connDiagLog);
     const text = lines.join('\n');
@@ -3736,6 +4096,8 @@ struct Index {
         this.showConnectFail = false;
         // 资产大盘：记一次登录成功（「测试连接」在上面已提前 return，不计入）
         AssetStats.addLogin(true);
+        // 病历本：记一次「谁连过」（主机 + 账号）—— 这是它最核心的一类事件
+        OpsStore.recordConnect(this.opsHostOf(tab), tab.session ? tab.session.user : '');
         // 设置中开启「连接后自动录制」时，连接成功立即开录
         this.maybeAutoStartRecording(tab);
         // 连接后自动采集一次详细系统信息：填充运行状态栏的硬件架构/操作系统
@@ -5059,7 +5421,7 @@ struct Index {
       const pw = this.probeExecWaiter;
       this.probeExecWaiter = null;
       this.connDiagProbeSid = '';
-      pw();
+      pw(r);
       return;
     }
     // AI 工具调用正在等待本会话的执行回执：优先交给 AI 链路认领（AI 在途且
@@ -5621,6 +5983,9 @@ struct Index {
     }
     this.alertLastPush.set(key, Date.now());
     const host = tab.session ? tab.session.displayHost() : '终端';
+    // 病历本：资源告警是「这台机器当时怎么了」的关键一笔（与系统通知同一触发条件，
+    // 因此病历本里的告警与用户收到的通知条数是严格对齐的）
+    OpsStore.recordAlert(host, label + ' ' + value.toString() + '%，超过阈值 ' + limit.toString() + '%');
     notificationManager.publish({
       id: ALERT_NOTIFY_ID,
       content: {
@@ -6680,6 +7045,10 @@ struct Index {
       }
       const msg = this.decoder.decodeToString(data);
       hilog.info(DOMAIN, 'quickcore', 'error sid=%{public}d: %{public}s', sid, msg);
+      // 病历本：连接错误（认证失败 / 主机不可达 / 传输中断）。带上原因 ——
+      // 病历本最常见的用途就是回看「这台机器昨晚到底怎么了」
+      OpsStore.recordDisconnect(this.opsHostOf(tab),
+        '连接错误：' + (msg.length > 0 ? msg : '未提供原因'));
       if (isActive) {
         this.status = tab.status;
       }
@@ -6698,6 +7067,9 @@ struct Index {
       hilog.info(DOMAIN, 'quickcore', 'disconnected sid=%{public}d', sid);
       tab.connected = false;
       tab.status = '已断开';
+      // 病历本：正常断开。这里拿不到原因文本（Rust 侧写在 ssh-diag.log，本分支不解析 data），
+      // 与「连接错误」用不同措辞区分开，避免把正常断开误读成故障
+      OpsStore.recordDisconnect(this.opsHostOf(tab), '连接已断开');
       // 连接期断开 = 本次连接终结，撤掉看门狗
       this.clearConnectWatchdog(tab.id);
       // 断线是 ssh-diag.log 的主要产出场景（close reason / transport_lost / 重连决策），
@@ -11782,6 +12154,8 @@ struct Index {
     this.guardWhy = hit.why;
     this.guardInexact = edited;
     this.guardCount++;
+    // 病历本 + 战报：记一次危险拦截（战报的「触发几次危险拦截」与病历本的拦截事件都靠它）
+    OpsStore.recordGuard(this.opsHostOf(this.activeTab), hit.rule);
     // 拦截记入日志（与 SFTP 操作同一条时间线）＋ hilog 便于 hdc 侧追溯
     this.sftpLog('⛔ 拦截 [' + hit.rule + '] ' + line);
     hilog.warn(DOMAIN, 'guard', 'blocked rule=%{public}s cmd=%{public}s', hit.rule, line);
@@ -11908,6 +12282,9 @@ struct Index {
         }
       }
       hilog.info(DOMAIN, 'quickcore', 'term line submit: %{public}s', JSON.stringify(shown));
+      // 战报/病历本：这是**唯一**能拿到「整行命令」的地方（cd 补全等旁路不经这里）。
+      // 数据层只落命令名（不含参数），并据此推断部署/重启事件 —— 隐私边界见 OpsStore 头注释
+      OpsStore.recordCommand(this.opsHostOf(this.activeTab), shown);
     }
     // 危险命令防火墙：在回车生效前判定，命中就把这次输入扣下（见 guardIntercept）
     if (this.guardIntercept(bytes)) {
@@ -14780,9 +15157,10 @@ struct Index {
   // 调起系统分享面板。
   // 落盘放 cacheDir 而不是 filesDir：分享图是一次性产物，用完即弃，
   // 没必要占用户可观的数据空间。
-  private shareAssetImage(pm: image.PixelMap): void {
+  private shareAssetImage(pm: image.PixelMap, prefix: string = 'assets',
+    anchor: string = SHARE_BTN_ID): void {
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    const path = ctx.cacheDir + '/assets_' + Date.now().toString() + '.png';
+    const path = ctx.cacheDir + '/' + prefix + '_' + Date.now().toString() + '.png';
     try {
       const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
       // 必须 PNG：JPEG 没有 alpha 通道，圆角会被编码器填成黑角
@@ -14790,7 +15168,7 @@ struct Index {
         .then((): void => {
           fs.closeSync(file);
           pm.release();
-          this.openSharePanel(ctx, path);
+          this.openSharePanel(ctx, path, anchor);
         })
         .catch((_e: BusinessError): void => {
           try {
@@ -14808,7 +15186,8 @@ struct Index {
 
   // 调起系统分享面板。锚点传按钮 id（平板 / PC 上面板是弹窗式，没有锚点会飘），
   // 面板本身是当前 UIAbility 的上下文，不需要额外权限。
-  private openSharePanel(ctx: common.UIAbilityContext, path: string): void {
+  private openSharePanel(ctx: common.UIAbilityContext, path: string,
+    anchor: string = SHARE_BTN_ID): void {
     try {
       const record: systemShare.SharedRecord = {
         utd: 'general.png',
@@ -14816,7 +15195,7 @@ struct Index {
       };
       const opts: systemShare.ShareControllerOptions = {
         selectionMode: systemShare.SelectionMode.SINGLE,
-        anchor: SHARE_BTN_ID,
+        anchor: anchor,
       };
       new systemShare.ShareController(new systemShare.SharedData(record)).show(ctx, opts)
         .catch((_e: BusinessError): void => {
@@ -16487,6 +16866,34 @@ struct Index {
       }
       // 危险规则弹窗（插件中心 →「危险规则」→「打开」）。与按键栏「关窗时落一次」不同：
       // 规则改一条就该立刻生效并落盘，不能等到关窗（中途被系统回收就丢了）
+      // 每日运维战报（插件中心 →「每日运维战报」→「打开」）。快照在打开时就算好了，
+      // 弹窗只渲染；分享走与资产大盘同一条链路（截图 → PNG → 系统分享面板）
+      if (this.showOpsReport) {
+        OpsReportDialog({
+          report: this.opsReport,
+          dialogOpacity: $dialogOpacity,
+          onShare: (pm: image.PixelMap): void => {
+            this.shareOpsReport(pm);
+          },
+          onClose: (): void => {
+            this.showOpsReport = false;
+          },
+        })
+      }
+      // 服务器病历本：机器列表由页面持有；时间线在弹窗里点中某台机器时再回调取
+      // （30 天事件明细可能上千条，没必要打开弹窗就全算一遍）
+      if (this.showMachineRecord) {
+        MachineRecordDialog({
+          machines: this.machineRows,
+          load: (host: string): TimelineDay[] => {
+            return OpsStore.timeline(host);
+          },
+          dialogOpacity: $dialogOpacity,
+          onClose: (): void => {
+            this.showMachineRecord = false;
+          },
+        })
+      }
       if (this.showDangerRules) {
         DangerRulesDialog({
           rules: $dangerRules,
@@ -16725,11 +17132,39 @@ struct Index {
           rttBusy: this.connDiagRttBusy,
           rttHist: this.connDiagRttHist,
           logTail: this.connDiagLog,
+          portRows: this.connDiagPortRows,
+          portBusy: this.connDiagPortBusy,
+          portSummary: this.connDiagPortSummary,
+          tlsPort: $connDiagTlsPort,
+          tlsBusy: this.connDiagTlsBusy,
+          tlsInfo: this.connDiagTlsInfo,
+          dnsRows: this.connDiagDnsRows,
+          dnsBusy: this.connDiagDnsBusy,
+          dnsNote: this.connDiagDnsNote,
+          hopsTarget: $connDiagHopsTarget,
+          hops: this.connDiagHops,
+          hopsBusy: this.connDiagHopsBusy,
+          hopsNote: this.connDiagHopsNote,
           onProbe: (): void => {
             this.probeConnLatency();
           },
           onRefreshLog: (): void => {
             this.refreshConnDiagLog();
+          },
+          onProbePorts: (): void => {
+            this.probeConnPorts();
+          },
+          onProbeTls: (): void => {
+            this.probeTlsCert();
+          },
+          onProbeDns: (): void => {
+            this.probeDnsRemote();
+          },
+          onProbeHops: (): void => {
+            this.probeHopsRemote();
+          },
+          onProbeAll: (): void => {
+            this.probeAllDiag();
           },
           onCopy: (): void => {
             this.copyConnDiag();
