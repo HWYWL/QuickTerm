@@ -34,6 +34,7 @@ export const PLUGIN_BATCH_EXEC: string = 'batch-exec';
 export const PLUGIN_SNIPPETS: string = 'snippets';
 export const PLUGIN_SSH_KEYS: string = 'ssh-keys';
 export const PLUGIN_HOST_KEYS: string = 'host-keys';
+export const PLUGIN_DANGER_RULES: string = 'danger-rules';
 
 // 持久化键（uiprefs 库内）
 export const PLUGIN_PREF_KEY: string = 'plugins';
@@ -159,6 +160,23 @@ export const PLUGIN_LIST: PluginDef[] = [
     name: '主机密钥',
     desc: '查看 / 删除已信任的服务器主机密钥（换机器、重装系统后连不上时来这儿清理）。',
     icon: $r('sys.symbol.key'),
+    kind: PLUGIN_KIND_OPEN,
+    category: PLUGIN_CAT_SECURITY,
+    defaultOn: true,
+  },
+  {
+    // 「危险规则」的插件开关 = 危险命令防火墙的总开关（终端右键菜单里那个「危险命令防护」
+    // 也拨的是它）；这里的「打开」进规则弹窗，逐条开关规则、增删自定义规则 ——
+    // 与按键栏同一种「本体 + 打开动作」形态，所以 kind 记为 open。
+    //
+    // 默认开启：它只会在回车执行前多问一次，误报的代价远小于数据被清掉（与
+    // Index 里 dangerGuard 偏好默认值 true 同一条理由）。
+    id: PLUGIN_DANGER_RULES,
+    name: '危险规则',
+    desc: '清盘、抹设备、删库这类命令在执行前拦下；打开可逐条开关规则、切换确认强度，也能添加自定义规则。',
+    // 沿用已验证存在的符号名：sys.symbol.* 写错是**运行期静默不显示**（编译不报错），
+    // 不为一个图标去冒未知资源名的风险（同上一条 PLUGIN_HOST_KEYS 的取舍）
+    icon: $r('sys.symbol.exclamationmark_circle'),
     kind: PLUGIN_KIND_OPEN,
     category: PLUGIN_CAT_SECURITY,
     defaultOn: true,

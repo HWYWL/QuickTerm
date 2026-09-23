@@ -35,6 +35,7 @@ import { TermTab, RdpState, SysNetRow, SysFsRow, ProcRow, TunnelInfo,
 import { ScreenSegment, ScreenFrame, SftpEntry, SftpTreeNode, DiskInfo, NetCounter, idxToColor,
   setTermThemeByKey, hasTermTheme, termFgColor, HighlightRule, HlSpan,
   defaultHighlightRules, migrateHighlightRules, HL_RULES_REV, computeHighlights,
+  DangerRule, defaultDangerRules, migrateDangerRules, DG_RULES_REV,
   ShortcutRowData, ShortcutGroup, UIPrefItem,
   QuickHostKeyInfo, QuickSshAuthPrompt, QuickOtpItem, QuickOtpPrompt, TransferItem, Snippet,
   DownloadJob } from '../model/Types';
@@ -95,7 +96,7 @@ import { PluginCenterDialog } from '../view/PluginCenterDialog';
 import { AiStore } from '../model/ai/AiStore';
 import { PluginStore, PLUGIN_PREF_KEY, PLUGIN_DASHBOARD, PLUGIN_DOCKER, PLUGIN_MINIMAP,
   PLUGIN_KEYBAR, PLUGIN_BATCH_EXEC, PLUGIN_SNIPPETS, PLUGIN_SSH_KEYS, PLUGIN_HOST_KEYS,
-  defaultEnabledIds, defaultPinnedIds } from '../model/Plugin';
+  PLUGIN_DANGER_RULES, defaultEnabledIds, defaultPinnedIds } from '../model/Plugin';
 import { KnownHostsDialog } from '../view/KnownHostsDialog';
 import { ZmodemDialog } from '../view/ZmodemDialog';
 import { minimapGrid, minimapLineAt, minimapLineOf, MinimapGrid } from '../model/LogMinimap';
@@ -158,6 +159,7 @@ import { SftpPathToolbar } from '../view/SftpPathToolbar';
 import { ConnDiagnosticsDialog } from '../view/ConnDiagnosticsDialog';
 import { SftpLogDialog } from '../view/SftpLogDialog';
 import { DangerGuardDialog } from '../view/DangerGuardDialog';
+import { DangerRulesDialog } from '../view/DangerRulesDialog';
 import { DangerGuard } from '../model/DangerGuard';
 import { SessionReplayDialog } from '../view/SessionReplayDialog';
 import { parseReplay, ReplayTimeline } from '../model/SessionReplay';
@@ -840,6 +842,12 @@ struct Index {
   }
 
   private setPluginEnabled(id: string, on: boolean): void {
+    if (id === PLUGIN_DANGER_RULES) {
+      // 这一项就是「危险命令防护」的总开关本身，不能只改插件体系的状态：拦截逻辑
+      // （guardIntercept）只认 guardEnabled，若只改了插件那一侧，就成了「插件中心显示
+      // 已停用、命令却照样被拦」的假开关。下面这个函数把两侧与落盘一次做完
+      this.setDangerGuardEnabled(on);
+    }
     this.pluginStore.setOn(id, on);
     this.pluginEnabledIds = this.pluginStore.enabledIds();
     // 固定状态跟着重算：停用一个已固定的插件时，它必须立刻从图标栏上消失
@@ -858,6 +866,39 @@ struct Index {
     if (!on) {
       this.closePluginSurfaces(id);
     }
+  }
+
+  /**
+   * 危险命令防护的**总开关只有一个**（@State guardEnabled，落盘键 'dangerGuard'），
+   * 但界面上有两个入口：插件中心那一拨、终端右键菜单那一项。两处必须写同一个值 ——
+   * 否则会出现「插件中心显示已停用、右键菜单显示已开启」这种自相矛盾的状态（拦截行为
+   * 只认 guardEnabled，用户按哪个为准都说不清）。
+   *
+   * 这里把插件体系的覆盖项对齐到 guardEnabled 并落盘（插件开关与固定共用 'plugins' 键）。
+   */
+  private syncGuardPluginTag(): void {
+    this.pluginStore.setOn(PLUGIN_DANGER_RULES, this.guardEnabled);
+    this.pluginEnabledIds = this.pluginStore.enabledIds();
+    this.pluginPinnedIds = this.pluginStore.pinnedIds();
+    if (this.uiPrefs.isReady()) {
+      try {
+        this.uiPrefs.put(PLUGIN_PREF_KEY, this.pluginStore.toJson());
+        this.uiPrefs.flush();
+      } catch (e) {
+        hilog.error(DOMAIN, 'quickcore', 'save guard plugin tag err');
+      }
+    }
+  }
+
+  /** 设置危险命令防护总开关：两个入口都走这里，落盘 + 插件项对齐一处做完 */
+  private setDangerGuardEnabled(on: boolean): void {
+    this.guardEnabled = on;
+    if (!on && this.guardCmd.length > 0) {
+      // 关掉时把待确认的那条按取消处理，不留半截状态（与右键菜单入口同一约定）
+      this.guardReject();
+    }
+    this.saveTermPrefs();
+    this.syncGuardPluginTag();
   }
 
   /**
@@ -921,6 +962,24 @@ struct Index {
     }
   }
 
+  /**
+   * 危险规则落盘（每次改动即时调，见 DangerRulesDialog.onSave）。
+   *
+   * 存整表 JSON 而不是「只存被关掉的那些 id」：自定义规则本身也要存，两者共用一个键更简单，
+   * 且与文本高亮规则（highlightRules）保持同一形状 —— 将来给规则加字段（例如「只对某类
+   * 会话生效」）不用换格式，也不用写迁移。
+   */
+  private saveDangerRules(): void {
+    if (!this.uiPrefs.isReady()) {
+      return;
+    }
+    try {
+      this.uiPrefs.put('dangerRules', JSON.stringify(this.dangerRules));
+      this.uiPrefs.flush();
+    } catch (e) {
+    }
+  }
+
   // 键位选择落盘（关弹窗时调一次）。与插件开关分开存：键位是「这个插件自己的配置」，
   // 而开关是插件体系的状态，两者的生命周期不一样
   private saveKeyBarKeys(): void {
@@ -956,6 +1015,9 @@ struct Index {
     } else if (id === PLUGIN_KEYBAR) {
       // 停用按键栏时把它自己的键位弹窗一并收起（与其它插件同一条约定）
       this.showKeyBar = false;
+    } else if (id === PLUGIN_DANGER_RULES) {
+      // 停用危险规则（= 关掉危险命令防护）时把它自己的规则弹窗一并收起
+      this.showDangerRules = false;
     }
   }
 
@@ -994,6 +1056,11 @@ struct Index {
       // 按键栏的「打开」= 键位选择弹窗（开关本身在插件中心那一拨，不在这里）
       this.showPluginCenter = false;
       this.showKeyBar = true;
+    } else if (id === PLUGIN_DANGER_RULES) {
+      // 危险规则的「打开」= 规则弹窗；插件开关拨的就是危险命令防护总开关（见
+      // setPluginEnabled 里对 GUARD 的特殊处理），所以这里只管开弹窗
+      this.showPluginCenter = false;
+      this.showDangerRules = true;
     }
   }
 
@@ -1060,6 +1127,33 @@ struct Index {
       this.recPathTemplate = this.uiPrefs.getString('recPathTemplate', '');
       // 危险命令防火墙：默认开。它只多问一次，误报的代价远小于数据被清掉
       this.guardEnabled = this.uiPrefs.getBool('dangerGuard', true);
+      // 危险规则：整表落盘（含每条开关与自定义规则），首次无数据时用内置表。
+      // 与文本高亮规则同一套路：rev 落后就按**新内置表**重建、但保留用户的开关状态，
+      // 然后**必须 flush** —— 否则 dgRulesRev 不落盘，每次启动都重来一遍迁移，
+      // 会把用户对内置规则的开关一次次抹掉。
+      const savedDg = this.uiPrefs.getString('dangerRules', '');
+      if (savedDg.length > 0) {
+        try {
+          const parsed = JSON.parse(savedDg) as DangerRule[];
+          // 空表只可能是配置损坏（内置规则在界面上删不掉）：落回内置表。
+          // 这条不是洁癖 —— 防火墙读配置失败若变成「规则表为空」，拦截会**静默失效**，
+          // 而用户以为自己还开着防护，那是最坏的失败方式（宁可多问一次，也不能不拦）
+          this.dangerRules = parsed.length > 0 ? parsed : defaultDangerRules();
+        } catch (e) {
+          this.dangerRules = defaultDangerRules();
+        }
+      } else {
+        this.dangerRules = defaultDangerRules();
+      }
+      try {
+        if (this.uiPrefs.getNumber('dgRulesRev', 1) < DG_RULES_REV) {
+          this.dangerRules = migrateDangerRules(this.dangerRules);
+        }
+        this.uiPrefs.put('dangerRules', JSON.stringify(this.dangerRules));
+        this.uiPrefs.put('dgRulesRev', DG_RULES_REV);
+        this.uiPrefs.flush();
+      } catch (e) {
+      }
       // 文本高亮规则：首次无数据时写入预设
       const savedHl = this.uiPrefs.getString('highlightRules', '');
       if (savedHl.length > 0) {
@@ -1092,6 +1186,16 @@ struct Index {
       this.pluginEnabledIds = this.pluginStore.enabledIds();
       // 图标栏上的固定项：同一份存储，读回时一并还原（少了这行，重启后固定全丢）
       this.pluginPinnedIds = this.pluginStore.pinnedIds();
+      // 「危险规则」插件的开关就是危险命令防护的总开关，两个入口写同一个值。这里按刚读出的
+      // guardEnabled 对齐一次插件标签：老用户可能只用过终端右键菜单关掉防护，那样插件
+      // 存储里没有任何覆盖项、插件中心会按 defaultOn 显示成「已启用」，与右键菜单矛盾。
+      this.syncGuardPluginTag();
+      // 诊断日志：规则表读出来几条、总开关是开是关。排查「规则改了没生效 / 防护像没开」
+      // 时先看这行 —— 没有它 = loadTermPrefs 没跑到这里
+      hilog.info(DOMAIN, 'quickcore', 'danger rules: %{public}d enabled=%{public}d guard=%{public}s',
+        this.dangerRules.length,
+        this.dangerRules.filter((r: DangerRule): boolean => r.enabled).length,
+        this.guardEnabled ? 'on' : 'off');
       // 三栏折叠状态持久化（默认都展开显示）
       this.sidebarCollapsed = this.uiPrefs.getBool('sidebarCollapsed', false);
       // 左侧功能栏停留页（默认「会话」）
@@ -11574,8 +11678,12 @@ struct Index {
   // 为什么拦「回车」而不是整行输入：终端里命令文本随敲键就发往远端 readline 了，
   // **只有回车会让它执行**。扣住回车 = 拦住执行；取消时再补一个 Ctrl+U 清掉远端那一行
   // （否则用户以为取消了，那行还挂在提示符上，下一次回车就执行了）。
-  // 判定对象是本地还原的命令行（CmdLineTracker），规则表在 model/DangerGuard.ets。
+  // 判定对象是本地还原的命令行（CmdLineTracker）；规则表在 model/Types.ets
+  // （defaultDangerRules —— 可落盘、可被用户逐条开关与增删，界面见 view/DangerRulesDialog.ets）。
   @State guardEnabled: boolean = true;
+  // 规则全表（含每条开关与自定义规则）。这里的初值只是兜底，loadTermPrefs 会用落盘那份覆盖
+  @State dangerRules: DangerRule[] = defaultDangerRules();
+  @State showDangerRules: boolean = false;   // 「危险规则」弹窗（插件中心 → 打开）
   @State guardCmd: string = '';        // 被拦下的命令（非空 = 有待确认的）
   @State guardLevel: string = 'warn';
   @State guardRule: string = '';
@@ -11605,7 +11713,8 @@ struct Index {
       }
     }
     const edited = this.cmdTracker.edited(sid);
-    const hit = DangerGuard.evaluate(line, edited);
+    // 规则表由页面持有（含用户逐条开关与自定义规则），引擎只负责按表判定
+    const hit = DangerGuard.evaluate(line, edited, this.dangerRules);
     if (hit === null) {
       return false;
     }
@@ -11663,13 +11772,12 @@ struct Index {
     this.cdBuf = '';
   }
 
-  /** 开关（终端右键菜单）：关掉时把待确认的那条按取消处理，不留半截状态 */
+  /**
+   * 开关（终端右键菜单）。与插件中心那一拨走**同一个** setDangerGuardEnabled：
+   * 关掉时把待确认的那条按取消处理，不留半截状态，并把插件标签对齐
+   */
   toggleDangerGuard(): void {
-    this.guardEnabled = !this.guardEnabled;
-    if (!this.guardEnabled && this.guardCmd.length > 0) {
-      this.guardReject();
-    }
-    this.saveTermPrefs();
+    this.setDangerGuardEnabled(!this.guardEnabled);
     this.getUIContext().getPromptAction().showToast({
       message: this.guardEnabled ? '危险命令防火墙已开启' : '危险命令防火墙已关闭',
     });
@@ -16313,6 +16421,20 @@ struct Index {
           onClose: (): void => {
             this.showKeyBar = false;
             this.saveKeyBarKeys();
+          },
+        })
+      }
+      // 危险规则弹窗（插件中心 →「危险规则」→「打开」）。与按键栏「关窗时落一次」不同：
+      // 规则改一条就该立刻生效并落盘，不能等到关窗（中途被系统回收就丢了）
+      if (this.showDangerRules) {
+        DangerRulesDialog({
+          rules: $dangerRules,
+          dialogOpacity: $dialogOpacity,
+          onSave: (): void => {
+            this.saveDangerRules();
+          },
+          onClose: (): void => {
+            this.showDangerRules = false;
           },
         })
       }

@@ -12,10 +12,14 @@
  * - 反过来，全屏程序（vim/top）里的回车也会被当成一次提交，可能误报。误报的代价是
  *   多一次确认，漏报的代价是数据没了 —— 因此宁可多问。
  *
- * 规则表是**纯数据**，加规则不用改逻辑；分两档：
+ * 规则表**不在这里**：它在 model/Types.ets 的 `defaultDangerRules()`（可落盘、可被用户
+ * 逐条开关与增删），由调用方传进来（见 Index.guardIntercept）。本文件只负责「怎么判」：
+ * 遍历顺序即判定顺序、先命中先返回、非法正则跳过那一条。规则分两档：
  *   block —— 高危（清盘 / 抹设备 / 删家目录 / fork 炸弹）：必须让用户**逐字打出确认词**
  *   warn  —— 影响面大但常见（重装权限、停机、清库、强推）：一次确认即可
  */
+import { DangerRule } from './Types';
+
 export interface GuardHit {
   /** 'block' = 需打字确认；'warn' = 一次确认 */
   level: string;
@@ -25,117 +29,35 @@ export interface GuardHit {
   why: string;
 }
 
-interface GuardRule {
-  rule: string;
-  level: string;
-  why: string;
-  re: RegExp;
-}
-
-// 规则一律「先看命令，再看目标」的写法，避免把 `rm -rf ./build` 这类正常操作也拦下。
-// 命中即返回第一条 —— 顺序有意为之：越靠前越致命。
-const RULES: GuardRule[] = [
-  {
-    rule: '删除根目录',
-    level: 'block',
-    why: '递归删除 / 或其下全部内容，系统文件会被清空且无法恢复',
-    re: /(^|[;&|]\s*)rm\s+(-[a-zA-Z]+\s+)*(\/|\/\*|--no-preserve-root\s+\/)(\s|$)/,
-  },
-  {
-    rule: '删除家目录',
-    level: 'block',
-    why: '递归删除家目录及其下所有文件（含密钥、配置）',
-    re: /(^|[;&|]\s*)rm\s+(-[a-zA-Z]+\s+)*[~](\/|\s|$)|\brm\s+-[a-zA-Z]*r[a-zA-Z]*\s+\$HOME(\s|\/|$)/,
-  },
-  {
-    rule: '删除当前目录全部',
-    level: 'block',
-    why: '删除当前目录下的所有内容（`rm -rf .*` 连隐藏文件一起删，含 .git / 密钥）',
-    re: /(^|[;&|]\s*)rm\s+-[a-zA-Z]*[rf][a-zA-Z]*\s+\.(\/)?\*?(\s|$)/,
-  },
-  {
-    rule: '抹写块设备',
-    level: 'block',
-    why: '直接写裸盘 / 建立文件系统，盘上原有数据全部丢失',
-    re: /\bdd\b[^\n]*\bof=\/dev\/|\bmkfs(\.\w+)?\b|\b(shred|wipefs)\b[^\n]*\/dev\/|>\s*\/dev\/(sd|nvme|vd|hd|mmcblk)/,
-  },
-  {
-    rule: 'fork 炸弹',
-    level: 'block',
-    why: '自复制进程会瞬间耗光进程表，机器只能硬重启',
-    re: /:\s*\(\s*\)\s*\{.*:\s*\|\s*:.*\}/,
-  },
-  {
-    rule: '覆盖关键文件',
-    level: 'block',
-    why: '把系统账号 / 挂载表 / 启动项清空，会导致无法登录或无法开机',
-    re: />\s*\/etc\/(passwd|shadow|fstab|sudoers|hosts)\b|>\s*\/boot\//,
-  },
-  {
-    rule: '停机 / 重启',
-    level: 'warn',
-    why: '会让这台机器上所有服务中断（远程执行时尤其要确认是不是本机）',
-    re: /(^|[;&|]\s*)(shutdown|reboot|halt|poweroff)\b|(^|[;&|]\s*)init\s+0\b|systemctl\s+(poweroff|reboot|halt)/,
-  },
-  {
-    rule: '递归改根权限',
-    level: 'warn',
-    why: '把根目录整体改成 777 / 换属主，系统会失去权限防线（且很难回滚）',
-    re: /\bchmod\s+-[a-zA-Z]*R[a-zA-Z]*\s+[0-7]{3,4}\s+\/(\s|$)|\bchown\s+-[a-zA-Z]*R[a-zA-Z]*\s+\S+\s+\/(\s|$)/,
-  },
-  {
-    rule: '清空数据库',
-    level: 'warn',
-    why: '删库 / 清表不可回滚，确认不是误连生产环境',
-    re: /\bdrop\s+(database|table|schema)\b|\btruncate\s+table\b|\bdelete\s+from\s+\w+\s*;\s*$/i,
-  },
-  {
-    rule: '清空 Redis',
-    level: 'warn',
-    why: 'FLUSHALL / FLUSHDB 会清掉整库键值（我们自己也支持 Redis 直连会话）',
-    re: /\bflushall\b|\bflushdb\b/i,
-  },
-  {
-    rule: '批量清理容器 / K8s 资源',
-    level: 'warn',
-    why: 'prune / delete 会成批删掉容器、卷或集群资源',
-    re: /docker\s+(system|volume|image|container)\s+prune|\bkubectl\s+delete\b/i,
-  },
-  {
-    rule: '强制推送 / 丢弃本地改动',
-    level: 'warn',
-    why: '强推会改写远端历史；reset --hard / clean -fd 会丢掉未提交的改动',
-    re: /git\s+push\b[^\n]*(\s--force\b|\s-f\b)|\bgit\s+reset\s+--hard\b|\bgit\s+clean\s+-[a-zA-Z]*[df]/i,
-  },
-  {
-    rule: '管道执行网络脚本',
-    level: 'warn',
-    why: '把远端脚本直接交给 shell 执行，内容未过目就获得了本机权限',
-    re: /\b(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/,
-  },
-  {
-    rule: '关闭防火墙 / 强制放行',
-    level: 'warn',
-    why: '清空防火墙规则或关掉 SELinux 会立刻削弱主机防护',
-    re: /\biptables\s+(-F|--flush)\b|\bufw\s+disable\b|\bsetenforce\s+0\b|\bsystemctl\s+(stop|disable)\s+(firewalld|ufw)\b/,
-  },
-];
-
 export class DangerGuard {
   /**
    * 判定一条命令行；null = 放行。
    *
+   * `rules` 由调用方传入（含用户开关状态与自定义规则），**表里的顺序就是判定顺序**：
+   * 先命中先返回，因此内置规则（排在前面）优先于自定义规则。
+   *
    * editedLine=true 表示这一行经过行编辑（方向键等），本地还原的内容可能不全 ——
    * 此时**额外**把「明显不完整但仍带破坏性动词」的行也拦下来（例如缓冲区只剩 `rm -rf`）。
    */
-  static evaluate(command: string, editedLine: boolean = false): GuardHit | null {
+  static evaluate(command: string, editedLine: boolean = false,
+    rules: DangerRule[] = []): GuardHit | null {
     const cmd = command.trim();
     if (cmd.length === 0) {
       return null;
     }
-    for (const r of RULES) {
-      if (r.re.test(cmd)) {
-        return { level: r.level, rule: r.rule, why: r.why };
+    for (const r of rules) {
+      if (!r.enabled || r.pattern.length === 0) {
+        continue;
+      }
+      let re: RegExp;
+      try {
+        re = new RegExp(r.pattern, r.ignoreCase ? 'i' : '');
+      } catch (e) {
+        // 用户手改坏了的正则：跳过这一条，不影响其余规则（也不该让回车卡住）
+        continue;
+      }
+      if (re.test(cmd)) {
+        return { level: r.level, rule: r.name, why: r.why };
       }
     }
     // 行编辑过的行：本地缓冲残缺，但出现「破坏性动词 + 通配/根」时仍要问一次。

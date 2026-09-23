@@ -229,6 +229,131 @@ export function defaultHighlightRules(): HighlightRule[] {
   ];
 }
 
+// ── 危险命令防火墙规则 ───────────────────────────────────────────────────
+/**
+ * 一条危险命令规则。
+ *
+ * 与文本高亮规则同一套路：**整表**持久化在偏好里、每条一个开关、内置规则不可删除。
+ * 判定对象是本地还原出来的命令行（见 model/AssetStats.ets 的 CmdLineTracker），
+ * 引擎在 model/DangerGuard.ets，逐条开关与自定义规则的界面在 view/DangerRulesDialog.ets。
+ */
+export interface DangerRule {
+  id: string;
+  /**
+   * 规则名。block 档同时是要求用户**逐字打出**的确认词，所以不能重复、也不宜太长
+   * （界面上限制 24 字，见 DangerRulesDialog）。
+   */
+  name: string;
+  /** 正则表达式（字符串形式：要落盘、也允许用户改；判定时现编译，非法则跳过该条） */
+  pattern: string;
+  ignoreCase: boolean;
+  /** 'block' = 需逐字确认；'warn' = 一次确认。界面上每条都能在两者间切换 */
+  level: string;
+  /**
+   * 用户手工调过这一条的档位（内置规则的默认值不写这个字段）。
+   *
+   * 只为一件事存在：将来 `DG_RULES_REV` 升级时，内置规则的名称/正则/说明/等级都按**新预设表**
+   * 刷新（那是「官方定义」的一部分），但用户自己调过档的那些不该被抹掉 —— 迁移时靠它区分
+   * 「跟随预设」与「用户定过」。开关状态不需要这个字段：那本来就是用户的选择，迁移一律保留。
+   */
+  levelCustom?: boolean;
+  /** 面向用户的一句话：为什么危险 */
+  why: string;
+  enabled: boolean;
+  /** 内置规则：不可删除（可开关）；自定义规则可删可改 */
+  builtin: boolean;
+}
+
+/**
+ * 预设规则的版本号。**每次改动 defaultDangerRules 的预设集都必须 +1** ——
+ * 规则整表持久化在偏好里（Index.loadTermPrefs 优先读落盘那份），只改预设表对老用户
+ * 完全不生效，必须靠这个版本号触发一次性迁移。理由与 HL_RULES_REV 相同。
+ */
+export const DG_RULES_REV: number = 1;
+
+/**
+ * 把偏好里存着的规则升级到当前预设版本：预设规则以**新表为准**（名称 / 正则 / 说明 /
+ * 等级换成新的），但保留用户在旧版里对每条做的选择 —— 关掉的那几条不该在升级后被重新
+ * 打开；**手工调过档位的**那条等级也照旧（靠 `levelCustom` 标记区分「跟随预设」与「用户定过」）。
+ * 自定义规则原样保留，排在内置之后（也就是判定顺序在后）。
+ */
+export function migrateDangerRules(saved: DangerRule[]): DangerRule[] {
+  const custom = saved.filter((r: DangerRule): boolean => !r.builtin);
+  const merged: DangerRule[] = defaultDangerRules().map((r: DangerRule): DangerRule => {
+    const prev = saved.find((s: DangerRule): boolean => s.builtin && s.id === r.id);
+    if (prev === undefined) {
+      return r;
+    }
+    const keepLevel = prev.levelCustom === true;
+    return { id: r.id, name: r.name, pattern: r.pattern, ignoreCase: r.ignoreCase,
+      level: keepLevel ? prev.level : r.level, why: r.why, enabled: prev.enabled,
+      builtin: true, levelCustom: keepLevel };
+  });
+  return merged.concat(custom);
+}
+
+/**
+ * 内置危险规则表（14 条）。
+ *
+ * 两条不变式，改动时别破坏：
+ *   1. **数组顺序就是判定顺序**（先命中先返回），越靠前越致命；自定义规则由
+ *      migrateDangerRules 追加在末尾，所以内置规则优先。
+ *   2. 一律「先看命令、再看目标」的写法，避免把 `rm -rf ./build` 这类正常操作也拦下。
+ *
+ * 改动此表时记得把 DG_RULES_REV 加一。
+ */
+export function defaultDangerRules(): DangerRule[] {
+  const mk = (id: string, name: string, pattern: string, level: string, why: string,
+    ignoreCase: boolean = false): DangerRule => {
+    return { id: id, name: name, pattern: pattern, ignoreCase: ignoreCase, level: level,
+      why: why, enabled: true, builtin: true };
+  };
+  return [
+    mk('rm-root', '删除根目录',
+      '(^|[;&|]\\s*)rm\\s+(-[a-zA-Z]+\\s+)*(\\/|\\/\\*|--no-preserve-root\\s+\\/)(\\s|$)',
+      'block', '递归删除 / 或其下全部内容，系统文件会被清空且无法恢复'),
+    mk('rm-home', '删除家目录',
+      '(^|[;&|]\\s*)rm\\s+(-[a-zA-Z]+\\s+)*[~](\\/|\\s|$)|\\brm\\s+-[a-zA-Z]*r[a-zA-Z]*\\s+\\$HOME(\\s|\\/|$)',
+      'block', '递归删除家目录及其下所有文件（含密钥、配置）'),
+    mk('rm-cwd', '删除当前目录全部',
+      '(^|[;&|]\\s*)rm\\s+-[a-zA-Z]*[rf][a-zA-Z]*\\s+\\.(\\/)?\\*?(\\s|$)',
+      'block', '删除当前目录下的所有内容（`rm -rf .*` 连隐藏文件一起删，含 .git / 密钥）'),
+    mk('disk-wipe', '抹写块设备',
+      '\\bdd\\b[^\\n]*\\bof=\\/dev\\/|\\bmkfs(\\.\\w+)?\\b|\\b(shred|wipefs)\\b[^\\n]*\\/dev\\/|>\\s*\\/dev\\/(sd|nvme|vd|hd|mmcblk)',
+      'block', '直接写裸盘 / 建立文件系统，盘上原有数据全部丢失'),
+    mk('fork-bomb', 'fork 炸弹',
+      ':\\s*\\(\\s*\\)\\s*\\{.*:\\s*\\|\\s*:.*\\}',
+      'block', '自复制进程会瞬间耗光进程表，机器只能硬重启'),
+    mk('overwrite-etc', '覆盖关键文件',
+      '>\\s*\\/etc\\/(passwd|shadow|fstab|sudoers|hosts)\\b|>\\s*\\/boot\\/',
+      'block', '把系统账号 / 挂载表 / 启动项清空，会导致无法登录或无法开机'),
+    mk('shutdown', '停机 / 重启',
+      '(^|[;&|]\\s*)(shutdown|reboot|halt|poweroff)\\b|(^|[;&|]\\s*)init\\s+0\\b|systemctl\\s+(poweroff|reboot|halt)',
+      'warn', '会让这台机器上所有服务中断（远程执行时尤其要确认是不是本机）'),
+    mk('chmod-root', '递归改根权限',
+      '\\bchmod\\s+-[a-zA-Z]*R[a-zA-Z]*\\s+[0-7]{3,4}\\s+\\/(\\s|$)|\\bchown\\s+-[a-zA-Z]*R[a-zA-Z]*\\s+\\S+\\s+\\/(\\s|$)',
+      'warn', '把根目录整体改成 777 / 换属主，系统会失去权限防线（且很难回滚）'),
+    mk('drop-db', '清空数据库',
+      '\\bdrop\\s+(database|table|schema)\\b|\\btruncate\\s+table\\b|\\bdelete\\s+from\\s+\\w+\\s*;\\s*$',
+      'warn', '删库 / 清表不可回滚，确认不是误连生产环境', true),
+    mk('redis-flush', '清空 Redis',
+      '\\bflushall\\b|\\bflushdb\\b',
+      'warn', 'FLUSHALL / FLUSHDB 会清掉整库键值（我们自己也支持 Redis 直连会话）', true),
+    mk('container-prune', '批量清理容器 / K8s 资源',
+      'docker\\s+(system|volume|image|container)\\s+prune|\\bkubectl\\s+delete\\b',
+      'warn', 'prune / delete 会成批删掉容器、卷或集群资源', true),
+    mk('git-force', '强制推送 / 丢弃本地改动',
+      'git\\s+push\\b[^\\n]*(\\s--force\\b|\\s-f\\b)|\\bgit\\s+reset\\s+--hard\\b|\\bgit\\s+clean\\s+-[a-zA-Z]*[df]',
+      'warn', '强推会改写远端历史；reset --hard / clean -fd 会丢掉未提交的改动', true),
+    mk('curl-pipe-sh', '管道执行网络脚本',
+      '\\b(curl|wget)\\b[^\\n|]*\\|\\s*(sudo\\s+)?(ba|z|da)?sh\\b',
+      'warn', '把远端脚本直接交给 shell 执行，内容未过目就获得了本机权限'),
+    mk('firewall-off', '关闭防火墙 / 强制放行',
+      '\\biptables\\s+(-F|--flush)\\b|\\bufw\\s+disable\\b|\\bsetenforce\\s+0\\b|\\bsystemctl\\s+(stop|disable)\\s+(firewalld|ufw)\\b',
+      'warn', '清空防火墙规则或关掉 SELinux 会立刻削弱主机防护'),
+  ];
+}
+
 // 单行文本的高亮区间（字符起止 + 颜色）
 export interface HlSpan {
   s: number;
