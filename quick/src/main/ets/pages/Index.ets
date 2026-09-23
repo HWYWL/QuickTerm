@@ -96,7 +96,9 @@ import { PluginCenterDialog } from '../view/PluginCenterDialog';
 import { AiStore } from '../model/ai/AiStore';
 import { PluginStore, PLUGIN_PREF_KEY, PLUGIN_DASHBOARD, PLUGIN_DOCKER, PLUGIN_MINIMAP,
   PLUGIN_KEYBAR, PLUGIN_BATCH_EXEC, PLUGIN_SNIPPETS, PLUGIN_SSH_KEYS, PLUGIN_HOST_KEYS,
-  PLUGIN_DANGER_RULES, PLUGIN_OPS_REPORT, PLUGIN_MACHINE_RECORD, defaultEnabledIds, defaultPinnedIds } from '../model/Plugin';
+  PLUGIN_DANGER_RULES, PLUGIN_OPS_REPORT, PLUGIN_MACHINE_RECORD,
+  PLUGIN_PERF_PANEL, PLUGIN_STORAGE_CLEAN,
+  defaultEnabledIds, defaultPinnedIds } from '../model/Plugin';
 import { KnownHostsDialog } from '../view/KnownHostsDialog';
 import { ZmodemDialog } from '../view/ZmodemDialog';
 import { minimapGrid, minimapLineAt, minimapLineOf, MinimapGrid } from '../model/LogMinimap';
@@ -146,6 +148,11 @@ import { mapTunnelRuntimeState, parseTunnelAddr, mergeTunnelEvent } from '../mod
 import { parseScreenFrame, parseSegLines, segsToLine } from '../model/remote/ScreenProtocol';
 import { detectOutputTable, OutputTable } from '../model/remote/OutputTableParser';
 import { OpsStore, OpsDailyReport, MachineRow, TimelineDay, emptyOpsReport } from '../model/ops/OpsStore';
+import { scanStorage, emptyStorageReport, StorageReport, CleanResult, cleanRecordings,
+  cleanLogs, cleanRedbBackups, cleanCacheTemp, SK_REDB_BAK, SK_RECORDINGS, SK_LOGS,
+  SK_CACHE, CACHE_MIN_AGE_MS } from '../model/StorageUsage';
+import { samplePerfMem, emptyPerfMem, PerfMemInfo } from '../model/PerfMemory';
+import { perfSnapshot, clearPerfRecords, PerfSnapshot } from '../common/Observability';
 import { PortProbeRow, DnsRow, MtrHop, TlsInfoView, emptyTlsInfo, DIAG_PORTS, portService,
   parseHops, parseHostLookup, summarizePorts, fmtCertDate } from '../model/remote/NetDiagParser';
 import { decodeSftpList } from '../model/remote/SftpProtocolParser';
@@ -167,6 +174,8 @@ import { DangerRulesDialog } from '../view/DangerRulesDialog';
 import { OutputTableDialog } from '../view/OutputTableDialog';
 import { OpsReportDialog, OPS_REPORT_SHARE_ID } from '../view/OpsReportDialog';
 import { MachineRecordDialog } from '../view/MachineRecordDialog';
+import { PerfPanelDialog } from '../view/PerfPanelDialog';
+import { StoragePanelDialog } from '../view/StoragePanelDialog';
 import { DangerGuard } from '../model/DangerGuard';
 import { SessionReplayDialog } from '../view/SessionReplayDialog';
 import { parseReplay, ReplayTimeline } from '../model/SessionReplay';
@@ -1042,6 +1051,10 @@ struct Index {
       this.showOpsReport = false;
     } else if (id === PLUGIN_MACHINE_RECORD) {
       this.showMachineRecord = false;
+    } else if (id === PLUGIN_PERF_PANEL) {
+      this.showPerfPanel = false;
+    } else if (id === PLUGIN_STORAGE_CLEAN) {
+      this.showStoragePanel = false;
     }
   }
 
@@ -1092,6 +1105,12 @@ struct Index {
     } else if (id === PLUGIN_MACHINE_RECORD) {
       this.showPluginCenter = false;
       this.openMachineRecord();
+    } else if (id === PLUGIN_PERF_PANEL) {
+      this.showPluginCenter = false;
+      this.openPerfPanel();
+    } else if (id === PLUGIN_STORAGE_CLEAN) {
+      this.showPluginCenter = false;
+      this.openStoragePanel();
     }
   }
 
@@ -3404,6 +3423,141 @@ struct Index {
   /** 分享战报图：与资产大盘共用同一条链路（落盘 PNG → 系统分享面板），只是锚点不同 */
   private shareOpsReport(pm: image.PixelMap): void {
     this.shareAssetImage(pm, 'ops', OPS_REPORT_SHARE_ID);
+  }
+
+  // ── 性能面板 / 存储清理（插件中心 → 运维效率）──────────────────────────────
+  // 数据来源分别是 common/Observability.ets（内存计数 + 自采样）与 model/StorageUsage.ets
+  //（扫描 + 清理）；页面只做三件事：取样 → 交给弹窗 → 把动作转回数据层。
+  @State showPerfPanel: boolean = false;
+  @State perfSnap: PerfSnapshot = perfSnapshot();
+  @State perfMem: PerfMemInfo = emptyPerfMem();
+  @State showStoragePanel: boolean = false;
+  @State storageReport: StorageReport = emptyStorageReport();
+  @State storageBusy: boolean = false;
+  @State storageLastClean: string = '';
+
+  /** 打开性能面板：取一次快照 + 一次**完整**内存采样（含昂贵的 PSS/原生堆） */
+  openPerfPanel(): void {
+    this.perfSnap = perfSnapshot();
+    this.perfMem = samplePerfMem(true);
+    this.showPerfPanel = true;
+    hilog.info(DOMAIN, 'quickcore',
+      'perf panel: loop=%{public}d jank=%{public}d js=%{public}d rej=%{public}d native=%{public}d',
+      this.perfSnap.loopCount, this.perfSnap.jankCount, this.perfSnap.jsErrorCount,
+      this.perfSnap.rejectCount, this.perfSnap.nativeFaultCount);
+  }
+
+  /** 面板内「刷新采样」：只取便宜档（PSS/原生堆要读 /proc，SDK 明确提示别频繁取） */
+  refreshPerfPanel(): void {
+    this.perfSnap = perfSnapshot();
+    this.perfMem = samplePerfMem(false);
+  }
+
+  /** 复制性能诊断（贴给同事时比口述「有点卡」有用得多） */
+  copyPerfDiag(): void {
+    const s = this.perfSnap;
+    const m = this.perfMem;
+    const lines: string[] = [];
+    lines.push('【性能诊断】' + new Date().toString());
+    lines.push('运行时长 ' + Math.floor((Date.now() - s.installedAt) / 60000).toString()
+      + ' 分钟；自采样 ' + s.sampleCount.toString() + ' 拍'
+      + (s.sampling ? '' : '（未在采样）'));
+    lines.push('主线程阻塞 ' + s.loopCount.toString() + ' 次（最差 ' + s.loopWorstMs.toString()
+      + ' ms；日志节流 ' + s.loopThrottled.toString() + ' 次）');
+    lines.push('界面顿挫 ' + s.jankCount.toString() + ' 次（最差 ' + s.jankWorstMs.toString() + ' ms）');
+    lines.push('异常：JS ' + s.jsErrorCount.toString() + '，未捕获 rejection '
+      + s.rejectCount.toString() + '，线程 ' + s.globalErrCount.toString());
+    lines.push('冻屏 ' + s.freezeCount.toString() + ' 次；原生/系统故障 '
+      + s.nativeFaultCount.toString() + ' 次');
+    if (m.ok) {
+      lines.push('内存 PSS ' + FormatUtil.fmtSize(m.pssKb * 1024)
+        + '；ArkTS 堆 ' + FormatUtil.fmtSize(m.heapUsedKb * 1024) + '/'
+        + FormatUtil.fmtSize(m.heapTotalKb * 1024)
+        + '；原生堆 ' + FormatUtil.fmtSize(m.nativeAllocKb * 1024));
+      lines.push('GC ' + m.gcCount.toString() + ' 次 / ' + m.gcTimeMs.toString()
+        + ' ms；应用 CPU ' + Math.round(m.cpuUsage * 100).toString() + '%');
+    }
+    lines.push('---- 最近事件 ----');
+    for (const e of s.events.slice(-20)) {
+      lines.push('  ' + new Date(e.t).toTimeString().substring(0, 8) + ' [' + e.kind + '] ' + e.detail);
+    }
+    try {
+      const paste = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, lines.join('\n'));
+      pasteboard.getSystemPasteboard().setDataSync(paste);
+      this.getUIContext().getPromptAction().showToast({ message: '性能诊断已复制' });
+    } catch (e) {
+    }
+  }
+
+  /** 打开存储面板并扫一次 */
+  openStoragePanel(): void {
+    this.showStoragePanel = true;
+    this.storageLastClean = '';
+    this.rescanStorage();
+  }
+
+  /**
+   * 重扫。清理之后也走这里 —— 面板上的「清理前后对比」就是靠重扫后的数字说话，
+   * 而不是靠清理函数自报的数字（那样两个数打架时无从判断）。
+   */
+  rescanStorage(): void {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.storageBusy = true;
+    // 扫描是同步递归列目录（录像多时有几百毫秒），先让「处理中…」画出来再跑
+    setTimeout((): void => {
+      this.storageReport = scanStorage(ctx.filesDir, ctx.cacheDir);
+      this.storageBusy = false;
+      hilog.info(DOMAIN, 'quickcore', 'storage scan: sandbox=%{public}d cleanable=%{public}d',
+        this.storageReport.totalBytes, this.storageReport.cleanableBytes);
+    }, 0);
+  }
+
+  /** 按分类清理一行（key 见 StorageUsage 的 SK_*） */
+  cleanStorageItem(key: string): void {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    let res: CleanResult = { files: 0, bytes: 0 };
+    if (key === SK_REDB_BAK) {
+      res = cleanRedbBackups(ctx.filesDir);
+    } else if (key === SK_RECORDINGS) {
+      // 行内的「清理…」= 保守默认保留最近 30 天；要更彻底用面板下方的按钮
+      res = cleanRecordings(ctx.filesDir + '/recordings', 30);
+    } else if (key === SK_LOGS) {
+      res = cleanLogs(ctx.filesDir + '/logs');
+    } else if (key === SK_CACHE) {
+      res = cleanCacheTemp(ctx.cacheDir, CACHE_MIN_AGE_MS);
+    }
+    this.storageLastClean = '已清理 ' + res.files.toString() + ' 个文件，释放 '
+      + FormatUtil.fmtSize(res.bytes);
+    this.rescanStorage();
+  }
+
+  /** 清录像：keepDays <= 0 = 全部清空 */
+  cleanRecordingsAction(keepDays: number): void {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const res = cleanRecordings(ctx.filesDir + '/recordings', keepDays);
+    this.storageLastClean = (keepDays > 0
+      ? '录像已保留最近 ' + keepDays.toString() + ' 天：'
+      : '录像已全部清空：') + '清理 ' + res.files.toString() + ' 个文件，释放 '
+      + FormatUtil.fmtSize(res.bytes);
+    this.rescanStorage();
+  }
+
+  /**
+   * 清理全部可清理项。
+   *
+   * **录像不在其中**：那是用户自己录下来的内容，删多少必须由人明确选择保留期，
+   * 不能混进「全部清理」里被顺手抹掉。面板上也是这么写的。
+   */
+  cleanAllStorage(): void {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const bak = cleanRedbBackups(ctx.filesDir);
+    const logs = cleanLogs(ctx.filesDir + '/logs');
+    const cache = cleanCacheTemp(ctx.cacheDir, CACHE_MIN_AGE_MS);
+    const files = bak.files + logs.files + cache.files;
+    const bytes = bak.bytes + logs.bytes + cache.bytes;
+    this.storageLastClean = '已清理 ' + files.toString() + ' 个文件，释放 '
+      + FormatUtil.fmtSize(bytes) + '（未动录像 —— 录像请用下面的保留天数按钮）';
+    this.rescanStorage();
   }
 
   /** 读诊断日志尾部（面板是 tail 视角，不是全文阅读器） */
@@ -16891,6 +17045,52 @@ struct Index {
           dialogOpacity: $dialogOpacity,
           onClose: (): void => {
             this.showMachineRecord = false;
+          },
+        })
+      }
+      // 性能面板（插件中心 →「性能面板」→「打开」）
+      if (this.showPerfPanel) {
+        PerfPanelDialog({
+          snap: this.perfSnap,
+          mem: this.perfMem,
+          dialogOpacity: $dialogOpacity,
+          onRefresh: (): void => {
+            this.refreshPerfPanel();
+          },
+          onClearRecords: (): void => {
+            clearPerfRecords();
+            this.refreshPerfPanel();
+            this.getUIContext().getPromptAction().showToast({ message: '已清空性能记录' });
+          },
+          onCopy: (): void => {
+            this.copyPerfDiag();
+          },
+          onClose: (): void => {
+            this.showPerfPanel = false;
+          },
+        })
+      }
+      // 存储占用与清理（插件中心 →「存储清理」→「打开」）
+      if (this.showStoragePanel) {
+        StoragePanelDialog({
+          report: this.storageReport,
+          busy: this.storageBusy,
+          lastClean: this.storageLastClean,
+          dialogOpacity: $dialogOpacity,
+          onRescan: (): void => {
+            this.rescanStorage();
+          },
+          onClean: (key: string): void => {
+            this.cleanStorageItem(key);
+          },
+          onCleanAll: (): void => {
+            this.cleanAllStorage();
+          },
+          onCleanRecordings: (keepDays: number): void => {
+            this.cleanRecordingsAction(keepDays);
+          },
+          onClose: (): void => {
+            this.showStoragePanel = false;
           },
         })
       }

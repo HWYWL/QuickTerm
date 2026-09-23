@@ -46,6 +46,9 @@ let installed: boolean = false;
 
 /** 多行文本逐行输出（hilog 单行有长度上限，整段堆栈会被截断） */
 function logStack(tag: string, title: string, detail: string): void {
+  // 同一个信号除了写日志，也记进内存 —— 性能面板（插件中心「性能面板」）读的就是这份记录。
+  // 挂在这里而不是逐个观测器里：所有观测路径最终都要过 logStack，一处覆盖全部（tag 即类别）
+  perfRecordByTag(tag, title);
   hilog.error(DOMAIN, tag, '%{public}s', title);
   if (detail.length === 0) {
     return;
@@ -133,7 +136,11 @@ export function installGlobalObservability(): void {
   try {
     const loopObserver: errorManager.LoopObserver = {
       onLoopTimeOut(timeout: number): void {
-        if (!throttleAllow(TAG_LOOP_BLOCK)) {
+        // 计数**不受日志节流影响**：面板上要的是「到底卡了几次」，而日志必须节流
+        // （卡顿期间 loopObserver 会连发，不节流会把有用日志冲掉）。两者在这里分开
+        const allowed: boolean = throttleAllow(TAG_LOOP_BLOCK);
+        perfRecordLoop(timeout, allowed);
+        if (!allowed) {
           return;
         }
         hilog.warn(DOMAIN, TAG_LOOP_BLOCK,
@@ -196,5 +203,222 @@ export function installGlobalObservability(): void {
     hilog.error(DOMAIN, TAG_HIAPP, 'hiAppEvent.addWatcher failed: %{public}s', JSON.stringify(err));
   }
 
+  perfInstalledAt = Date.now();
   hilog.info(DOMAIN, TAG_HIAPP, '全局可观测性观测器已安装');
+}
+
+// ── 性能面板的数据来源：把「只写 hilog」的信号同时记进内存 ────────────────────
+//
+// 为什么要有这一层：上面这些信号原先只进 hilog，而 hilog 得连着电脑或翻日志才看得到。
+// 「应用到底卡没卡 / 卡在哪 / 是不是应用自己的问题」在设备上答不了 —— 这正是性能面板要答的。
+// 这里记一份**很轻**的内存档案（计数 + 最近 60 条事件），不做任何判定，解释留给面板。
+
+/** 一条性能事件（面板列表里的一行） */
+export interface PerfEvent {
+  /** 发生时刻（epoch ms） */
+  t: number;
+  /** 类别：LOOP（系统判定主线程阻塞）/ JANK（自采样顿挫）/ JSERR / JSREJ / GERR / FREEZE / HAE */
+  kind: string;
+  /** 一句话说明 */
+  detail: string;
+  /** 相关耗时毫秒；不适用为 0 */
+  ms: number;
+}
+
+/** 面板读的快照（一次取走，弹窗不做计算） */
+export interface PerfSnapshot {
+  /** 观测器是否已安装（未安装 = 整个应用的生命周期里都没挂上，面板要如实说） */
+  installed: boolean;
+  /** 观测器安装时刻（应用启动早期） */
+  installedAt: number;
+  /** 系统判定「主线程单条消息超阈值」的次数 */
+  loopCount: number;
+  /** 其中被日志节流吞掉、只计数未打日志的次数 */
+  loopThrottled: number;
+  loopWorstMs: number;
+  loopLastMs: number;
+  /** 自采样发现的顿挫次数（低于系统阈值的那些） */
+  jankCount: number;
+  jankWorstMs: number;
+  jankLastMs: number;
+  jsErrorCount: number;
+  rejectCount: number;
+  globalErrCount: number;
+  freezeCount: number;
+  /** 原生崩溃 / 系统故障事件（libquick.so 那边挂了也只在这里留痕） */
+  nativeFaultCount: number;
+  /** 最近事件（新→旧，最多 PERF_EVENT_MAX 条） */
+  events: PerfEvent[];
+  /** 自采样是否在跑 */
+  sampling: boolean;
+  /** 自采样累计打点数（面板用它说明「采样了多久」） */
+  sampleCount: number;
+}
+
+/** 事件环形上限：面板只列最近这些条，再多也看不过来 */
+const PERF_EVENT_MAX: number = 60;
+/** 自采样周期 */
+const JANK_TICK_MS: number = 1000;
+/**
+ * 迟到多少才算一次顿挫。
+ * 一帧 16.7ms；120ms 已是肉眼明显可感的顿挫，再低会把调度抖动也记成卡顿、淹没真信号。
+ */
+const JANK_MIN_MS: number = 120;
+/** 迟到超过这个数不当顿挫：那是应用被挂起（切后台、系统回收），不是主线程被占 */
+const JANK_MAX_MS: number = 30000;
+
+let perfInstalledAt: number = 0;
+let perfLoopCount: number = 0;
+let perfLoopThrottled: number = 0;
+let perfLoopWorst: number = 0;
+let perfLoopLast: number = 0;
+let perfJankCount: number = 0;
+let perfJankWorst: number = 0;
+let perfJankLast: number = 0;
+let perfJsError: number = 0;
+let perfReject: number = 0;
+let perfGlobalErr: number = 0;
+let perfFreeze: number = 0;
+let perfNativeFault: number = 0;
+let perfEvents: PerfEvent[] = [];
+let perfSamplerTimer: number = -1;
+let perfSampleTicks: number = 0;
+
+/** 追加一条事件（环形：超出丢最旧的） */
+function perfPush(kind: string, detail: string, ms: number): void {
+  perfEvents.push({ t: Date.now(), kind: kind, detail: detail, ms: ms });
+  if (perfEvents.length > PERF_EVENT_MAX) {
+    perfEvents = perfEvents.slice(perfEvents.length - PERF_EVENT_MAX);
+  }
+}
+
+/**
+ * 按日志 tag 归类。tag 本身就是类别，所以这一处覆盖全部观测路径
+ * （挂在 logStack 里，见其注释）。LOOP 走 perfRecordLoop（要带耗时），这里跳过。
+ */
+function perfRecordByTag(tag: string, title: string): void {
+  if (tag === TAG_LOOP_BLOCK) {
+    return;
+  }
+  if (tag === TAG_JS_CRASH || tag === TAG_JS_EXCEPTION) {
+    perfJsError++;
+    perfPush(tag, title, 0);
+    return;
+  }
+  if (tag === TAG_JS_REJECTION) {
+    perfReject++;
+    perfPush(tag, title, 0);
+    return;
+  }
+  if (tag === TAG_GLOBAL_ERR) {
+    perfGlobalErr++;
+    perfPush(tag, title, 0);
+    return;
+  }
+  if (tag === TAG_FREEZE) {
+    perfFreeze++;
+    perfPush(tag, title, 0);
+    return;
+  }
+  // HiAppEvent：名字里带 APP_FREEZE 的算冻屏，其余（APP_CRASH / APP_HICOLLIE）算原生故障
+  if (title.indexOf('APP_FREEZE') >= 0) {
+    perfFreeze++;
+  } else {
+    perfNativeFault++;
+  }
+  perfPush(tag, title, 0);
+}
+
+/** 主线程单条消息超阈值（loopObserver 调；logged 表示这次是否真的打了日志） */
+function perfRecordLoop(timeoutMs: number, logged: boolean): void {
+  perfLoopCount++;
+  if (!logged) {
+    perfLoopThrottled++;
+  }
+  perfLoopLast = timeoutMs;
+  if (timeoutMs > perfLoopWorst) {
+    perfLoopWorst = timeoutMs;
+  }
+  perfPush(TAG_LOOP_BLOCK, '主线程阻塞 ' + timeoutMs.toString() + ' ms', timeoutMs);
+}
+
+/**
+ * 启动主线程顿挫自采样（幂等）。由 Ability 在挂上观测器之后调用一次。
+ *
+ * 原理：定时器由主线程消息循环驱动，主线程被一条长任务占住时定时器就会晚触发 ——
+ * 迟到量即「那段时间界面确实没反应」。它补上了 loopObserver 的盲区：系统阈值是 1000ms，
+ * 而 200~900ms 的顿挫同样很烦人、却永远不会被上报。
+ *
+ * 两种不记的情况（缺了它们数据就全是噪音）：
+ *   1. **应用在后台**：定时器被系统冻结/降频，回到前台必然迟到一大截。用项目已有的
+ *      AppStorage 'appInBackground' 判定（QuickAbility 在前后台切换时写入）；
+ *   2. 迟到超过 `JANK_MAX_MS`：同理，那是被挂起而不是被占用。
+ */
+export function startJankSampler(): void {
+  if (perfSamplerTimer >= 0) {
+    return;
+  }
+  let last: number = Date.now();
+  perfSamplerTimer = setInterval((): void => {
+    const now: number = Date.now();
+    const drift: number = now - last - JANK_TICK_MS;
+    // 基准无条件前移：否则一次挂起会让之后每一拍都记成迟到
+    last = now;
+    perfSampleTicks++;
+    if (AppStorage.get<boolean>('appInBackground') === true) {
+      return;
+    }
+    if (drift < JANK_MIN_MS || drift > JANK_MAX_MS) {
+      return;
+    }
+    perfJankCount++;
+    perfJankLast = drift;
+    if (drift > perfJankWorst) {
+      perfJankWorst = drift;
+    }
+    perfPush('JANK', '界面停顿 ' + drift.toString() + ' ms（自采样）', drift);
+  }, JANK_TICK_MS);
+}
+
+/** 取一份快照（面板打开 / 刷新时调） */
+export function perfSnapshot(): PerfSnapshot {
+  return {
+    installed: installed,
+    installedAt: perfInstalledAt,
+    loopCount: perfLoopCount,
+    loopThrottled: perfLoopThrottled,
+    loopWorstMs: perfLoopWorst,
+    loopLastMs: perfLoopLast,
+    jankCount: perfJankCount,
+    jankWorstMs: perfJankWorst,
+    jankLastMs: perfJankLast,
+    jsErrorCount: perfJsError,
+    rejectCount: perfReject,
+    globalErrCount: perfGlobalErr,
+    freezeCount: perfFreeze,
+    nativeFaultCount: perfNativeFault,
+    events: perfEvents.slice(),
+    sampling: perfSamplerTimer >= 0,
+    sampleCount: perfSampleTicks,
+  };
+}
+
+/**
+ * 清空内存记录（面板上的「清空」）。**只清计数与事件，不动 hilog** ——
+ * 日志是给电脑上排查用的，面板清屏不该把它一起抹掉。
+ */
+export function clearPerfRecords(): void {
+  perfLoopCount = 0;
+  perfLoopThrottled = 0;
+  perfLoopWorst = 0;
+  perfLoopLast = 0;
+  perfJankCount = 0;
+  perfJankWorst = 0;
+  perfJankLast = 0;
+  perfJsError = 0;
+  perfReject = 0;
+  perfGlobalErr = 0;
+  perfFreeze = 0;
+  perfNativeFault = 0;
+  perfEvents = [];
 }

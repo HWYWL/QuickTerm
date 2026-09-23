@@ -2,7 +2,7 @@ import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.Ab
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { DOMAIN } from '../common/AppConstants';
-import { installGlobalObservability } from '../common/Observability';
+import { installGlobalObservability, startJankSampler } from '../common/Observability';
 
 export default class QuickAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -14,6 +14,9 @@ export default class QuickAbility extends UIAbility {
     // 全局静默失败可观测性：未捕获异常 / Promise rejection / 主线程卡顿 / 冻屏 /
     // 原生崩溃统一写入 hilog。必须在业务逻辑之前挂上，否则启动阶段的失败会漏采。
     installGlobalObservability();
+    // 主线程顿挫自采样：系统只上报 >1000ms 的阻塞，200~900ms 的顿挫同样烦人却永远不被上报。
+    // 每秒一个定时器量「迟到多少」，补上这段盲区（性能面板的数据源之一，见其文件头）
+    startJankSampler();
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
   }
 

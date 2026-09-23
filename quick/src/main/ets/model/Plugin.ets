@@ -37,6 +37,8 @@ export const PLUGIN_HOST_KEYS: string = 'host-keys';
 export const PLUGIN_DANGER_RULES: string = 'danger-rules';
 export const PLUGIN_OPS_REPORT: string = 'ops-report';
 export const PLUGIN_MACHINE_RECORD: string = 'machine-record';
+export const PLUGIN_PERF_PANEL: string = 'perf-panel';
+export const PLUGIN_STORAGE_CLEAN: string = 'storage-clean';
 
 // 持久化键（uiprefs 库内）
 export const PLUGIN_PREF_KEY: string = 'plugins';
@@ -165,6 +167,30 @@ export const PLUGIN_LIST: PluginDef[] = [
     name: '每日运维战报',
     desc: '今天连了几台机器、敲了多少命令、最常用命令与危险拦截次数，带近 7 日趋势，可分享成图片。',
     icon: $r('sys.symbol.doc_text'),
+    kind: PLUGIN_KIND_OPEN,
+    category: PLUGIN_CAT_OPS,
+    defaultOn: true,
+  },
+  {
+    // 性能面板：把 common/Observability.ets 采集到的主线程阻塞/顿挫/异常/崩溃计数与
+    // hidebug 的内存、CPU、GC 摆进一个面板。「卡顿时自证清白」指的是：面板若显示
+    // 没有阻塞与异常，就能把「是不是应用的问题」排除掉，往系统或对端找原因。
+    id: PLUGIN_PERF_PANEL,
+    name: '性能面板',
+    desc: '主线程阻塞/顿挫次数、JS 异常与崩溃、内存与 GC、CPU 占用，卡顿时先看这里自证清白或定位。',
+    icon: $r('sys.symbol.waveform'),
+    kind: PLUGIN_KIND_OPEN,
+    category: PLUGIN_CAT_OPS,
+    // 默认开启：只读采集（自采样每秒一个定时器，代价可忽略），不存在误操作风险
+    defaultOn: true,
+  },
+  {
+    // 存储清理：四类沙箱占用各多少 + 分类清理。录像是最容易失控的一项（轮转不删旧文件），
+    // 面板里单独给「按保留天数清理」的入口。
+    id: PLUGIN_STORAGE_CLEAN,
+    name: '存储清理',
+    desc: '数据库/录像/日志/传输缓存的占用一览，可分类清理；录像可按保留天数清理，避免越录越占地方。',
+    icon: $r('sys.symbol.eraser_line'),
     kind: PLUGIN_KIND_OPEN,
     category: PLUGIN_CAT_OPS,
     defaultOn: true,
