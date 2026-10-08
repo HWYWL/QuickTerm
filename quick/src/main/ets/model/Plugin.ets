@@ -39,6 +39,7 @@ export const PLUGIN_OPS_REPORT: string = 'ops-report';
 export const PLUGIN_MACHINE_RECORD: string = 'machine-record';
 export const PLUGIN_PERF_PANEL: string = 'perf-panel';
 export const PLUGIN_STORAGE_CLEAN: string = 'storage-clean';
+export const PLUGIN_PORT_USAGE: string = 'port-usage';
 
 // 持久化键（uiprefs 库内）
 export const PLUGIN_PREF_KEY: string = 'plugins';
@@ -191,6 +192,19 @@ export const PLUGIN_LIST: PluginDef[] = [
     name: '存储清理',
     desc: '数据库/录像/日志/传输缓存的占用一览，可分类清理；录像可按保留天数清理，避免越录越占地方。',
     icon: $r('sys.symbol.eraser_line'),
+    kind: PLUGIN_KIND_OPEN,
+    category: PLUGIN_CAT_OPS,
+    defaultOn: true,
+  },
+  {
+    // 端口占用：把远端监听的端口、监听范围（全网 / 仅本机）与占用进程摆出来，
+    // 并可就地终止进程释放端口。采集是只读的一条 ss/netstat，杀进程另有二次确认，
+    // 所以默认开启 —— 「这台机器到底开了哪些口子」是排查时的常问项。
+    id: PLUGIN_PORT_USAGE,
+    name: '端口占用',
+    desc: '查看已连接主机上正在占用的端口、监听范围与占用进程，可就地终止进程释放端口。',
+    // 符号名取自 SDK 的 resources.txt（写错是运行期静默不显示，编译不报错）
+    icon: $r('sys.symbol.connection'),
     kind: PLUGIN_KIND_OPEN,
     category: PLUGIN_CAT_OPS,
     defaultOn: true,

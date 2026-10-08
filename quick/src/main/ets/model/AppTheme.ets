@@ -201,17 +201,22 @@ const WIN11_BACKDROP: WallpaperPreset = {
 
 /**
  * 应用默认主题：首次启动、以及 appThemeKey 缺失 / 失效时的取值。
- * 注意它**不再是列表第一项** —— 列表首项是「百搭」（APP_THEME_VERSATILE）。
+ *
+ * 取值现在与「百搭」（APP_THEME_VERSATILE）一致，理由是只有它支持壁纸体系 ——
+ * 默认壁纸是纯色「极光」，落在别的主题上壁纸根本不渲染，开箱第一眼就少了那层底色。
+ * 这里写字面量而不是引用常量：APP_THEME_VERSATILE 定义在下方，
+ * 顶层 const 不能前向引用（会走到 TDZ）。
  */
-export const APP_THEME_DEFAULT: string = 'harmony-light';
+export const APP_THEME_DEFAULT: string = 'quickterm-original';
 
 /**
- * 「百搭」主题的 key：唯一支持壁纸 / 遮罩 / 面板透明度的内置外观。
+ * 「百搭」主题的 key：唯一支持壁纸 / 遮罩 / 面板透明度的内置外观，列表首项。
  *
- * 与 APP_THEME_DEFAULT 是两个不同的概念，别混用：
- *   百搭     =「配任何壁纸都不打架的那套外观」，列表首项；
- *   默认主题 =「应用开箱默认选中的那套」，即鸿蒙沉浸光感。
- * 过去这两个身份由同一个常量承担，所以才叫「原有 / 默认」，现在拆开了。
+ * 与 APP_THEME_DEFAULT 仍是两个不同的概念，只是当前取值相同：
+ *   百搭     =「配任何壁纸都不打架的那套外观」；
+ *   默认主题 =「应用开箱默认选中的那套」。
+ * 将来若要换默认主题，只动 APP_THEME_DEFAULT 即可，别反过来改这里 ——
+ * 百搭是壁纸族的锚点，改掉它会让存量用户的壁纸设置无处安放。
  */
 export const APP_THEME_VERSATILE: string = 'quickterm-original';
 

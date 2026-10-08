@@ -64,6 +64,41 @@ export const WALLPAPER_PRESETS: WallpaperPreset[] = [
 export const WALLPAPER_MASK_GRADIENT: number = 100;
 export const WALLPAPER_MASK_IMAGE: number = 50;
 
+/**
+ * 纯色壁纸备选。
+ *
+ * 色号刻意取自上面几个渐变预设的 base：切成纯色时色系不跳，只是把渐变与光晕
+ * 收掉，变成一整块安静的底色。label 都带「·纯色」后缀，免得与渐变预设同名混淆。
+ *
+ * 存储值就是 `color:#RRGGBB`（见 Index.syncWallpaperTint 的 color: 分支）。
+ */
+export interface WallpaperSolid {
+  id: string;
+  label: string;
+  hex: string;
+}
+
+export const WALLPAPER_SOLIDS: WallpaperSolid[] = [
+  { id: 'color:#0f2530', label: '极光·纯色', hex: '#0f2530' },
+  { id: 'color:#141c2b', label: '午夜·纯色', hex: '#141c2b' },
+  { id: 'color:#1b1f26', label: '石墨·纯色', hex: '#1b1f26' },
+  { id: 'color:#0f2438', label: '深海·纯色', hex: '#0f2438' },
+  { id: 'color:#0f2620', label: '松林·纯色', hex: '#0f2620' },
+  { id: 'color:#251a13', label: '余烬·纯色', hex: '#251a13' },
+];
+
+/**
+ * 开箱默认壁纸：**纯色**版的「极光」。
+ *
+ * 取极光预设的基色（#0f2530）而不是它的 id：按 id 走的是渐变 + 双光晕那套渲染，
+ * 而这里要的是「一整块安静的单色底」。纯色壁纸在渲染链上不铺壁纸层，
+ * 只把内容区蒙层染成这个色（见 Index.syncWallpaperTint 的 color: 分支），
+ * 所以它也不吃遮罩透明度 —— 纯色没有「透出多少」可言。
+ *
+ * 与默认主题「百搭」是配套的：只有百搭支持壁纸体系，换掉主题这份默认就不生效了。
+ */
+export const WALLPAPER_DEFAULT: string = 'color:#0f2530';
+
 export function wallpaperPresetOf(id: string): WallpaperPreset | null {
   for (const p of WALLPAPER_PRESETS) {
     if (p.id === id) {

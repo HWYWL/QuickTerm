@@ -5,13 +5,13 @@
         "name": "default",
         "type": "HarmonyOS",
         "material": {
-          "certpath": "C:\\Users\\Administrator\\.ohos\\config\\default_QuickTerm_oRBJickK8Wis2FukE5UOCOEc5Gr0bX0zSYztGfimZrw=.cer",
+          "certpath": "F:/OpenHarmony/Key/QuickTermDev/QuickTermDev.cer",
           "keyAlias": "debugKey",
-          "keyPassword": "0000001A73509184C53F6FAF01F8336C5A836D600C9C3FF9A62ACE4EA3D0827773329372AE8D8A7EDC07",
-          "profile": "C:\\Users\\Administrator\\.ohos\\config\\default_QuickTerm_oRBJickK8Wis2FukE5UOCOEc5Gr0bX0zSYztGfimZrw=.p7b",
+          "keyPassword": "0000001b11a9ec8e2d28f4e87c9b8dbd537b23a3ad40c8bfb204d2deb2814ec1b0fde0384a66814f1090b9",
+          "profile": "F:/OpenHarmony/Key/QuickTermDev/QuickTermDev.p7b",
           "signAlg": "SHA256withECDSA",
-          "storeFile": "C:\\Users\\Administrator\\.ohos\\config\\default_QuickTerm_oRBJickK8Wis2FukE5UOCOEc5Gr0bX0zSYztGfimZrw=.p12",
-          "storePassword": "0000001A748794C816BB4103479AD71B5B9445B332EAF9536A9D28A8884EA33450AE1935C9B805D6589B"
+          "storeFile": "F:/OpenHarmony/Key/QuickTermDev/QuickTermDev.p12",
+          "storePassword": "0000001b11a9ec8e2d28f4e87c9b8dbd537b23a3ad40c8bfb204d2deb2814ec1b0fde0384a66814f1090b9"
         }
       },
       {
@@ -20,11 +20,11 @@
         "material": {
           "certpath": "F:/OpenHarmony/Key/QuickTerm/QuickTerm.cer",
           "keyAlias": "quickshell",
-          "keyPassword": "0000002250C7571231CFEF7EDAE30D13A0ADEA12188F460B5EAEEC594A45FF81DA2E97CC75E984406DDA4E28AC955E885BF3",
+          "keyPassword": "00000022a2df7e1baa8482eaef9c64aca72779295597a3841accc6aae57ce8d93fe1a81e8be991d70df7e9db5b060681f356",
           "profile": "F:/OpenHarmony/Key/QuickTerm/QuickTermRelease.p7b",
           "signAlg": "SHA256withECDSA",
           "storeFile": "F:/OpenHarmony/Key/QuickTerm/QuickTerm.p12",
-          "storePassword": "0000002211F6B4575006D6345C574276DDF7E97249514717A1B9C3B5A04B784F5FFCA4D743F978D39DADF39207FC4EA6ED43"
+          "storePassword": "00000022a52220f05aa6142609ed2883c2d286fbedff46c26a1e4b05d9ae8aa9511b35c20bc38299ce3846f4d8e53e72a322"
         }
       }
     ],

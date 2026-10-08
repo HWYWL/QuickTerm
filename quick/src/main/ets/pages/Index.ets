@@ -52,7 +52,7 @@ import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVA
   DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_SCROLL, SP_S, SP_XS, SP_M, SP_XL, SP_L,
   applyUiPalette } from '../model/Theme';
 import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, migrateWallpaperId,
-  WALLPAPER_PRESETS, WALLPAPER_MASK_IMAGE } from '../model/Wallpaper';
+  WALLPAPER_PRESETS, WALLPAPER_MASK_IMAGE, WALLPAPER_DEFAULT } from '../model/Wallpaper';
 import { APP_THEME_DEFAULT, appThemeOf } from '../model/AppTheme';
 import { DialogShell } from '../view/DialogShell';
 import { RedisClientDialog } from '../view/RedisClientDialog';
@@ -97,7 +97,7 @@ import { AiStore } from '../model/ai/AiStore';
 import { PluginStore, PLUGIN_PREF_KEY, PLUGIN_DASHBOARD, PLUGIN_DOCKER, PLUGIN_MINIMAP,
   PLUGIN_KEYBAR, PLUGIN_BATCH_EXEC, PLUGIN_SNIPPETS, PLUGIN_SSH_KEYS, PLUGIN_HOST_KEYS,
   PLUGIN_DANGER_RULES, PLUGIN_OPS_REPORT, PLUGIN_MACHINE_RECORD,
-  PLUGIN_PERF_PANEL, PLUGIN_STORAGE_CLEAN,
+  PLUGIN_PERF_PANEL, PLUGIN_STORAGE_CLEAN, PLUGIN_PORT_USAGE,
   defaultEnabledIds, defaultPinnedIds } from '../model/Plugin';
 import { KnownHostsDialog } from '../view/KnownHostsDialog';
 import { ZmodemDialog } from '../view/ZmodemDialog';
@@ -176,6 +176,9 @@ import { OpsReportDialog, OPS_REPORT_SHARE_ID } from '../view/OpsReportDialog';
 import { MachineRecordDialog } from '../view/MachineRecordDialog';
 import { PerfPanelDialog } from '../view/PerfPanelDialog';
 import { StoragePanelDialog } from '../view/StoragePanelDialog';
+import { PortUsageDialog } from '../view/PortUsageDialog';
+import { PortRow, PortHostOption, parsePortList, buildPortListCmd, buildPortKillCmd,
+  takePortExec, newPortToken, PORT_NO_TOOL } from '../model/PortUsage';
 import { DangerGuard } from '../model/DangerGuard';
 import { SessionReplayDialog } from '../view/SessionReplayDialog';
 import { parseReplay, ReplayTimeline } from '../model/SessionReplay';
@@ -405,6 +408,12 @@ struct Index {
   // quick-exec 负载里没有 requestId，只能靠「同时只有一条命令在途」保证归属正确，
   // 所以这里与 aiExecWaiter 用同一套约定，互斥条件见 onQuickExec 的认领顺序。
   private dockerExecWaiter: ((r: QuickExecResult) => void) | null = null;
+  // 正在等待 quick-exec 回执的「端口占用」命令。与上面几路不同：本插件的命令尾巴
+  // 自带一枚一次性 token（见 model/PortUsage 的文件头），认领时要求回执里出现该 token ——
+  // 于是它与 probe / AI / Docker 同时在途也不会互相抢走对方的回执
+  //（quick-exec 的负载里没有 requestId，token 是唯一可靠的归属凭据）。
+  private portExecWaiter: ((r: QuickExecResult) => void) | null = null;
+  private portExecToken: string = '';
   // 正在等待 quick-exec 回执的 Docker 写操作（见上）之外，Redis 直连不走这条通道：
   // 它有自己的 RESP 客户端，回执按命令顺序认领（见 model/RedisClient.ets 的 waiters 队列）。
   // Docker 命令队列（见 DockerJob）：串行泵出，保证同一时刻只有一条在途
@@ -623,7 +632,7 @@ struct Index {
   private altSticky: boolean = false;
   @State pasteConfirmText: string = '';        // 非空 = 多行粘贴确认弹窗待确认内容
   @State rendererFps: number = 0;              // 终端重绘帧率限制（0=自动，30/60 限帧省电）
-  @State wallpaper: string = 'img:ms_cyan';    // none | 渐变预设 id（见 model/Wallpaper.ets）| color:#hex | img:* | custom
+  @State wallpaper: string = WALLPAPER_DEFAULT;  // none | 渐变预设 id（见 model/Wallpaper.ets）| color:#hex | img:* | custom
   @State wallpaperOpacity: number = 90;        // 壁纸遮罩透明度%（壁纸透过终端背景的程度）
   @State dialogOpacity: number = 30;           // 弹窗面板不透明度%（底色 alpha，叠加背景模糊）
   @State dockOpacity: number = 65;             // dock 活动栏不透明度%（独立设置）
@@ -658,6 +667,10 @@ struct Index {
     const preset = wallpaperPresetOf(this.wallpaper);
     if (preset !== null) {
       return preset.base;
+    }
+    // 纯色壁纸：它自己就是主色 —— 面板/侧栏按它派生，弹窗才不会与背景撞成两块死色
+    if (this.wallpaper.startsWith('color:')) {
+      return this.wallpaper.substring(6);
     }
     if (this.wallpaper === 'img:ms') {
       return '#1c2942';
@@ -1055,6 +1068,8 @@ struct Index {
       this.showPerfPanel = false;
     } else if (id === PLUGIN_STORAGE_CLEAN) {
       this.showStoragePanel = false;
+    } else if (id === PLUGIN_PORT_USAGE) {
+      this.showPortUsage = false;
     }
   }
 
@@ -1111,6 +1126,10 @@ struct Index {
     } else if (id === PLUGIN_STORAGE_CLEAN) {
       this.showPluginCenter = false;
       this.openStoragePanel();
+    } else if (id === PLUGIN_PORT_USAGE) {
+      // 打开时现算可选主机（会话可能刚连上或刚断开，不能沿用上一次的列表）
+      this.showPluginCenter = false;
+      this.openPortUsage();
     }
   }
 
@@ -1132,7 +1151,7 @@ struct Index {
       this.migrationGrabGlobal = this.uiPrefs.getBool('migrationGrab', true);
       this.migrationPass = DEFAULT_MIGRATION_PASS;
       this.rendererFps = this.uiPrefs.getNumber('rendererFps', 0);
-      const savedWallpaper = this.uiPrefs.getString('wallpaper', 'img:ms_cyan');
+      const savedWallpaper = this.uiPrefs.getString('wallpaper', WALLPAPER_DEFAULT);
       // 旧纯色预设 id（light/dark/fantasy/ms）迁移为新的渐变预设
       this.wallpaper = migrateWallpaperId(savedWallpaper);
       this.wallpaperOpacity = this.uiPrefs.getNumber('wallpaperOpacity', 48);
@@ -3436,6 +3455,191 @@ struct Index {
   @State storageBusy: boolean = false;
   @State storageLastClean: string = '';
 
+  // ── 端口占用（插件中心 →「端口占用」→「打开」）────────────────────────────
+  // 采集只能落在 SSH 会话上：Rust 侧的 exec 通道显式要求 ssh_handle（见
+  // core/remote_exec.rs 的 ensure_remote_exec_enabled），RDP/VNC 走独立原生引擎、
+  // 根本不在 quickterm 的会话表里，Telnet/Serial 没有远端 shell。
+  // 所以这里只把「已连接的 SSH 标签页」列为可选主机；一台都没有时如实说明原因。
+  @State showPortUsage: boolean = false;
+  @State portBusy: boolean = false;
+  @State portRows: PortRow[] = [];
+  @State portHosts: PortHostOption[] = [];
+  @State portHostSel: string = '';
+  @State portLabel: string = '';
+  @State portErr: string = '';
+  @State portOpMsg: string = '';
+  @State portAt: number = 0;
+
+  /** 可采集的主机：已连接的 SSH 标签页（判据见上面的注释） */
+  private portConnectedHosts(): PortHostOption[] {
+    const out: PortHostOption[] = [];
+    for (const t of this.tabs) {
+      if (t.kind !== 'terminal' || !t.connected || t.sessionId.length === 0) {
+        continue;
+      }
+      const proto = t.session === null ? '' : t.session.proto;
+      if (proto !== 'ssh') {
+        continue;
+      }
+      out.push({ sid: t.sessionId, label: this.portHostLabelOf(t) });
+    }
+    return out;
+  }
+
+  private portHostLabelOf(t: TermTab): string {
+    if (t.session !== null) {
+      return t.session.user + '@' + t.session.host;
+    }
+    return t.title;
+  }
+
+  private portTabOf(sid: string): TermTab | null {
+    for (const t of this.tabs) {
+      if (t.sessionId === sid) {
+        return t;
+      }
+    }
+    return null;
+  }
+
+  /** 打开端口占用面板：先算可选主机，再采默认那一台 */
+  openPortUsage(): void {
+    const hosts = this.portConnectedHosts();
+    this.portHosts = hosts;
+    this.portOpMsg = '';
+    this.showPortUsage = true;
+    if (hosts.length === 0) {
+      this.portHostSel = '';
+      this.portLabel = '';
+      this.portRows = [];
+      this.portAt = 0;
+      this.portErr = '当前没有已连接的 SSH 会话 —— 端口采集要在 SSH 会话上执行命令。'
+        + '请先连上一台服务器再打开本插件。';
+      return;
+    }
+    // 默认跟着当前标签页走：用户多半想看的正是眼前这台
+    let pick = hosts[0].sid;
+    for (const h of hosts) {
+      if (h.sid === this.activeTab.sessionId) {
+        pick = h.sid;
+        break;
+      }
+    }
+    this.queryPortUsage(pick);
+  }
+
+  /** 采集一台主机的端口表（结果写回 @State，弹窗只读不请求） */
+  queryPortUsage(sid: string): void {
+    if (sid.length === 0) {
+      this.portErr = '未选择主机';
+      return;
+    }
+    this.portHostSel = sid;
+    this.portErr = '';
+    const t = this.portTabOf(sid);
+    this.portLabel = t === null ? '' : this.portHostLabelOf(t);
+    this.portBusy = true;
+    const token = newPortToken();
+    this.runPortCmd(sid, buildPortListCmd(token), token, 20000)
+      .then((r: QuickExecResult): void => {
+        this.portBusy = false;
+        this.portAt = Date.now();
+        const s = r.stdout === null || r.stdout === undefined ? '' : r.stdout;
+        const e = r.stderr === null || r.stderr === undefined ? '' : r.stderr.trim();
+        const body = takePortExec(s, token);
+        if (!body.hit) {
+          // 没拿到带 token 的回执：会话断开、命令被后续请求顶掉，或超时兜底先到
+          this.portRows = [];
+          this.portErr = '没有收到远端回执（' + (e.length > 0 ? e : '会话可能已断开')
+            + '）。可点「刷新」重试。';
+          return;
+        }
+        if (body.text.indexOf(PORT_NO_TOOL) >= 0) {
+          this.portRows = [];
+          this.portErr = PORT_NO_TOOL + ' —— 可先在终端里执行 `ss -tulpn` 确认，'
+            + '或为远端安装 iproute2 / net-tools。';
+          return;
+        }
+        this.portRows = parsePortList(body.text);
+        if (this.portRows.length === 0 && e.length > 0) {
+          this.portErr = '远端返回：' + e;
+        }
+      });
+  }
+
+  /**
+   * 在指定会话上执行一条命令并等回执。
+   *
+   * 与 Index 里其它 quick-exec 消费者不同，这里**不依赖「单在途」的口头约定**：
+   * 命令尾巴带着一次性 token，回执里必须出现该 token 才被认领（见 onQuickExec），
+   * 所以即便 probe / AI / Docker 同时也有命令在途，也不会互相抢走对方的回执。
+   * 本插件内部仍是串行的：同一时刻只留一枚 waiter，后到的会先把前一枚作废。
+   */
+  private runPortCmd(sid: string, cmd: string, token: string,
+    timeoutMs: number): Promise<QuickExecResult> {
+    return new Promise<QuickExecResult>((resolve: (r: QuickExecResult) => void): void => {
+      const prev = this.portExecWaiter;
+      if (prev !== null) {
+        this.portExecWaiter = null;
+        this.portExecToken = '';
+        // 作废上一枚：让它的 Promise 立刻结束，否则那个调用方会一直挂到超时
+        prev({ session_id: sid, ok: false, exit_status: null, stdout: '', stderr: 'superseded' });
+      }
+      let settled: boolean = false;
+      let timer: number = -1;
+      const done = (r: QuickExecResult): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timer >= 0) {
+          clearTimeout(timer);
+        }
+        resolve(r);
+      };
+      timer = setTimeout((): void => {
+        // 兜底：远端掉线时可能永远收不到 quick-exec（与 ProcActionDialog 同一条防线）
+        if (this.portExecWaiter === done) {
+          this.portExecWaiter = null;
+          this.portExecToken = '';
+        }
+        done({ session_id: sid, ok: false, exit_status: null, stdout: '', stderr: 'timeout' });
+      }, timeoutMs);
+      this.portExecToken = token;
+      this.portExecWaiter = done;
+      testNapi.quickExecCommand(sid, cmd);
+    });
+  }
+
+  /** 终止占用某端口的进程；不论成败都回采一次（成功要看到端口已释放） */
+  killPortHolder(pid: string, force: boolean): void {
+    const sid = this.portHostSel;
+    if (pid.length === 0 || sid.length === 0) {
+      return;
+    }
+    const sig = force ? 'SIGKILL' : 'SIGTERM';
+    this.portBusy = true;
+    this.portOpMsg = '正在向 PID ' + pid + ' 发送 ' + sig + '…';
+    const token = newPortToken();
+    this.runPortCmd(sid, buildPortKillCmd(pid, force, token), token, 15000)
+      .then((r: QuickExecResult): void => {
+        const s = r.stdout === null || r.stdout === undefined ? '' : r.stdout;
+        const e = r.stderr === null || r.stderr === undefined ? '' : r.stderr.trim();
+        const body = takePortExec(s, token);
+        if (body.hit && body.rc === 0) {
+          this.portOpMsg = '已向 PID ' + pid + ' 发送 ' + sig + '，正在重新采集端口表…';
+          hilog.info(DOMAIN, 'quickcore', 'port kill ok pid=%{public}s', pid);
+        } else if (body.hit) {
+          this.portOpMsg = '终止失败（远端退出码 ' + body.rc.toString() + '）'
+            + (e.length > 0 ? '：' + e : '') + ' —— 常见原因是权限不足或进程已不存在。';
+        } else {
+          this.portOpMsg = '终止命令没有收到回执（会话可能已断开）。';
+        }
+        // 一律回采：成功要确认端口已释放，失败也要看清单是否已被别人改动
+        this.queryPortUsage(sid);
+      });
+  }
+
   /** 打开性能面板：取一次快照 + 一次**完整**内存采样（含昂贵的 PSS/原生堆） */
   openPerfPanel(): void {
     this.perfSnap = perfSnapshot();
@@ -5564,6 +5768,22 @@ struct Index {
     } catch (e) {
       hilog.error(DOMAIN, 'quickcore', 'quick exec parse err');
       return;
+    }
+    // 端口占用插件在途：命令尾巴自带一次性 token，只有回执里带着这枚 token 才认领 ——
+    // 这是本插件与 probe / AI / Docker 同时有命令在途时仍能各拿各的回执的依据
+    //（quick-exec 的负载里没有 requestId）。
+    // 位置刻意排在最前：① token 是唯一严格判据，谁的回执都不会被它误抢；
+    // ② 它不依赖 tab 还在不在 —— 会话刚断开时回执同样要认领，好让面板立刻给出
+    //    准确提示，而不是干等到兜底超时。
+    if (this.portExecWaiter !== null) {
+      const ps = r.stdout === null || r.stdout === undefined ? '' : r.stdout;
+      if (takePortExec(ps, this.portExecToken).hit) {
+        const pw = this.portExecWaiter;
+        this.portExecWaiter = null;
+        this.portExecToken = '';
+        pw(r);
+        return;
+      }
     }
     const tab = this.tabs.find((t: TermTab): boolean => t.sessionId === r.session_id);
     if (!tab) {
@@ -16315,6 +16535,13 @@ struct Index {
             .width('100%')
             .height('100%')
             .objectFit(ImageFit.Cover)
+        } else if (this.wallpaper.startsWith('color:')) {
+          // 纯色壁纸：铺一层同色底覆盖「含状态栏的全窗口」。内容区蒙层是同一个色，
+          // 所以看不出接缝；少了这一层，状态栏那条会透出系统背景。
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor(this.wallpaper.substring(6))
         } else if (wallpaperPresetOf(this.wallpaper) !== null) {
           this.gradientWallpaperLayer()
         }
@@ -17091,6 +17318,34 @@ struct Index {
           },
           onClose: (): void => {
             this.showStoragePanel = false;
+          },
+        })
+      }
+      // 端口占用（插件中心 →「端口占用」→「打开」）。数据与会话都留在 Index
+      //（它是唯一持有会话、以及 quick-exec 回执认领顺序的地方），弹窗只渲染 + 上抛动作。
+      if (this.showPortUsage) {
+        PortUsageDialog({
+          rows: this.portRows,
+          hosts: this.portHosts,
+          hostSel: this.portHostSel,
+          hostLabel: this.portLabel,
+          busy: this.portBusy,
+          err: this.portErr,
+          opMsg: this.portOpMsg,
+          collectedAt: this.portAt,
+          dialogOpacity: $dialogOpacity,
+          onPickHost: (sid: string): void => {
+            this.queryPortUsage(sid);
+          },
+          onRefresh: (): void => {
+            this.portOpMsg = '';
+            this.queryPortUsage(this.portHostSel);
+          },
+          onKill: (pid: string, force: boolean): void => {
+            this.killPortHolder(pid, force);
+          },
+          onClose: (): void => {
+            this.showPortUsage = false;
           },
         })
       }

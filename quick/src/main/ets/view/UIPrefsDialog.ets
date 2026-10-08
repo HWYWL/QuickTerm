@@ -15,7 +15,8 @@ import { Session } from '../model/Session';
 import { SyncPayload } from '../model/cloud/CloudSyncEngine';
 import { DialogShell } from './DialogShell';
 import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, WALLPAPER_PRESETS,
-  WALLPAPER_MASK_GRADIENT, WALLPAPER_MASK_IMAGE } from '../model/Wallpaper';
+  WALLPAPER_MASK_GRADIENT, WALLPAPER_MASK_IMAGE, WALLPAPER_SOLIDS,
+  WallpaperSolid } from '../model/Wallpaper';
 import { AppTheme, APP_THEMES, appThemeOf } from '../model/AppTheme';
 import { INPUT_EDGE } from './InputEdge';
 
@@ -857,6 +858,54 @@ export struct UIPrefsDialog {
                   }
                 .width('100%')
                 .alignItems(HorizontalAlign.Start)
+
+                // ── 纯色壁纸 ──
+                // 开箱默认就是这里的「极光·纯色」，所以它必须有入口：否则用户改成
+                // 别的壁纸之后，没有任何路径能切回来（渲染层只认 color:#hex 这个值）。
+                Text('纯色壁纸')
+                  .fontSize(FONT_S)
+                  .fontColor(COL_FG)
+                Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Start }) {
+                  ForEach(WALLPAPER_SOLIDS, (s: WallpaperSolid) => {
+                    Column({ space: SP_XS }) {
+                      Stack({ alignContent: Alignment.TopEnd }) {
+                        Column()
+                          .width(72)
+                          .height(46)
+                          .borderRadius(RAD_XS)
+                          .backgroundColor(s.hex)
+                          .border({ width: 2, color: this.wallpaper === s.id ? COL_ACCENT : T_BORDER_STRONG })
+                        if (this.wallpaper === s.id) {
+                          Text('✓')
+                            .fontSize(11)
+                            .fontColor(Color.White)
+                            .width(16)
+                            .height(16)
+                            .textAlign(TextAlign.Center)
+                            .borderRadius(8)
+                            .backgroundColor(COL_ACCENT)
+                            .margin({ top: 2, right: 2 })
+                        }
+                      }
+                      .width(72)
+                      .height(46)
+                      .clip(true)
+                      .onClick((): void => {
+                        // 纯色没有「透出多少」可言，不走 selectWallpaper —— 那条会把遮罩重置成预设值
+                        this.wallpaper = s.id;
+                        this.onSaveTermPrefs();
+                        this.onSyncWallpaperTint();
+                        this.onDraw();
+                      })
+                      Text(s.label)
+                        .fontSize(FONT_XS)
+                        .fontColor(COL_FG_DIM)
+                    }
+                    .alignItems(HorizontalAlign.Center)
+                    .margin({ right: SP_M, bottom: SP_M })
+                  }, (s: WallpaperSolid): string => s.id)
+                }
+                .width('100%')
 
                 // ── 渐变壁纸 ──
                 Text('渐变壁纸')
