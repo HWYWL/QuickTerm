@@ -11,6 +11,7 @@ import { T_BG_ROOT, T_BORDER_SUBTLE,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S, SP_XS, SP_S, SP_M } from '../model/Theme';
 import { percentText } from './DockerDialog';
+import { APP_VERSION } from '../model/Version';
 
 // 加速卡面板最多同时铺开的卡片数（GPU / NPU 各一张，其余折叠为计数行）
 const ACCEL_CARD_LIMIT: number = 1;
@@ -1196,7 +1197,7 @@ export struct MonitorPanel {
 
       // 版本行 + 关于入口（exclamationmark_circle，颜色对齐上方系统信息图标的 accent）
       Row({ space: 5 }) {
-        Text('QuickTerm v2.4.3')
+        Text('QuickTerm v' + APP_VERSION)
           .fontSize(FONT_XS)
           .fontColor(T_TEXT_MUTED)
         SymbolGlyph($r('sys.symbol.exclamationmark_circle'))

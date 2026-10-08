@@ -54,6 +54,7 @@ import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVA
 import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, migrateWallpaperId,
   WALLPAPER_PRESETS, WALLPAPER_MASK_IMAGE, WALLPAPER_DEFAULT } from '../model/Wallpaper';
 import { APP_THEME_DEFAULT, appThemeOf } from '../model/AppTheme';
+import { APP_VERSION } from '../model/Version';
 import { DialogShell } from '../view/DialogShell';
 import { RedisClientDialog } from '../view/RedisClientDialog';
 import { KeyBarDialog } from '../view/KeyBarDialog';
@@ -14602,9 +14603,9 @@ struct Index {
   // 「从文件导入」的兜底 —— 对端没装应用、或本机不支持隔空传送时，配置包（一个密文文件）
   // 仍可经任意方式传过来再导入。
 
-  /** 打包版本：与 AppScope/app.json5 的 versionName 同步（发版清单里已有这一项） */
+  /** 打包版本：与 AppScope/app.json5 的 versionName 一致（单一来源见 model/Version.ets） */
   private migrationAppVersion(): string {
-    return '2.4.3';
+    return APP_VERSION;
   }
 
   /**

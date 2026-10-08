@@ -7,6 +7,7 @@
 import { T_TEXT_PRIMARY, T_TEXT_MUTED, T_TEXT_SECONDARY, FONT_XS, DIALOG_W_L, SP_S, SP_XL } from '../model/Theme';
 import { DialogShell } from './DialogShell';
 import { hitRegion } from './Pressable';
+import { APP_VERSION } from '../model/Version';
 
 @Component
 export struct AboutContent {
@@ -25,7 +26,7 @@ export struct AboutContent {
             .fontSize(22)
             .fontWeight(FontWeight.Bold)
             .fontColor(T_TEXT_PRIMARY)
-          Text('v2.4.3')
+          Text('v' + APP_VERSION)
             .fontSize(FONT_XS)
             .fontColor(T_TEXT_MUTED)
             .margin({ left: SP_S })
