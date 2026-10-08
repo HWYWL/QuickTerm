@@ -608,6 +608,112 @@ export function applyUiPalette(key: string): void {
   BTN_TYPE = btnTypeOfTheme(p.key);
 }
 
+/**
+ * 壁纸主色是否偏亮。
+ *
+ * 用感知亮度而非简单平均：人眼对绿最敏感、对蓝最钝，故按 0.299/0.587/0.114 加权。
+ * 阈值 150 两侧余量都很宽，不必精调 —— 深色预设（极光 #0f2530 ≈ 32、
+ * 午夜 #141c2b ≈ 27、石墨 #1b1f26 ≈ 31）都在下方很远；淡色纯色
+ * （沧浪 #99bcac ≈ 176、影青 #bdcbd2 ≈ 200）与亮色渐变（樱桃白 #FDF5F6 ≈ 247）
+ * 都在上方很远。
+ */
+export function isLightTone(hex: string): boolean {
+  const h = hex.startsWith('#') ? hex.substring(1) : hex;
+  if (h.length < 6) {
+    return false;
+  }
+  const r = parseInt(h.substring(0, 2), 16);
+  const g = parseInt(h.substring(2, 4), 16);
+  const b = parseInt(h.substring(4, 6), 16);
+  if (isNaN(r) || isNaN(g) || isNaN(b)) {
+    return false;
+  }
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 150;
+}
+
+/**
+ * 按壁纸明暗，给「百搭」主题再套一层表面色阶。
+ *
+ * 为什么需要它：百搭是**深色**外观，它的表面 token（bgPanel / bgPanelAlt /
+ * bgElevated / inputBg / 文字三阶…）全是深色常量，且**不透明**。壁纸一换成淡色，
+ * 那些深色块就成坨压在浅背景上 —— 插件中心的卡片、各弹窗的输入框、设置里的
+ * 按钮与分段控件、活动栏底座，看上去就是几块死黑。光调 `derivePanel` 不够：
+ * 它只覆盖「随壁纸派生的那几种面板色」，而上面这些站点直接引用的就是 token。
+ *
+ *   · baseHex 为空（深色壁纸）→ 恢复 PALETTE_ORIGINAL，历史观感一字不差；
+ *   · baseHex 为浅色壁纸主色 → 浅色表面 + 深色文字，表面由该主色**往白里插值**
+ *     派生，保住色相（淡青壁纸得到的就是淡青调的卡片，而不是一套无关的灰白）。
+ *
+ * 刻意**不碰** T_TERM_BG / T_TERM_FG：终端底色归终端配色（termThemeKey）管，
+ * 跟着壁纸变会把「浅色壁纸 + GitHub Dark」变成浅字浅底。也不碰 RAD_* / BTN_TYPE ——
+ * 形态是主题身份，与壁纸无关。
+ *
+ * 调用方（Index.syncWallpaperTint）在**明暗档发生切换**时必须递增 AppStorage 的
+ * themeVer，否则组件不重建、界面停在旧色 —— 与 applyUiPalette 同一个约束。
+ */
+export function applyWallpaperSurfaceTone(baseHex: string): void {
+  if (baseHex.length < 7) {
+    applyUiPalette(PALETTE_ORIGINAL.key);
+    return;
+  }
+  const base = baseHex.substring(0, 7);
+  // 往白里插值：t=0 是壁纸色本身，t=1 是纯白
+  const lighten = (t: number): string => {
+    const ch = (i: number): number =>
+      Math.round(parseInt(base.substring(i, i + 2), 16) * (1 - t) + 255 * t);
+    const h = (v: number): string => v.toString(16).padStart(2, '0');
+    return '#' + h(ch(1)) + h(ch(3)) + h(ch(5));
+  };
+
+  // 表面阶梯：页面底就是壁纸色本身，越往上越白 —— 层次来自亮度差，
+  // 而不是「深色卡片压在浅底上」，所以不会再有死黑块。
+  T_BG_ROOT = base;
+  T_BG_PANEL = lighten(0.50);
+  T_BG_PANEL_ALT = lighten(0.60);
+  T_BG_ELEVATED = lighten(0.72);
+  T_BG_HOVER = lighten(0.44);
+  T_BG_ACTIVE = lighten(0.34);
+  // 激活标签取纯白：浅底上「白标签浮在淡底」是最省力的选中表达，
+  // 半透明白在这种对比度下几乎看不出来。
+  T_TAB_ACTIVE_BG = '#ffffff';
+  // 描边走半透明黑：压在任何一档浅色上都成立，不必逐档配灰。
+  T_TAB_ACTIVE_BORDER = '#00000026';
+  T_BORDER_SUBTLE = '#00000026';
+  T_BORDER_STRONG = '#00000045';
+  // 文字三阶压在深端。用固定值而非派生：淡青底与淡灰底对文字对比度的要求
+  // 几乎一样，跟着壁纸色相走反而会让字色发飘。
+  T_TEXT_PRIMARY = '#1b1f24';
+  T_TEXT_SECONDARY = '#4d5460';
+  T_TEXT_MUTED = '#78808c';
+  // 按钮 / 输入框：比所在表面再亮一档，「可点区域」才立得住。
+  T_BTN_SECONDARY = lighten(0.34);
+  T_BTN_SECONDARY_PRESS = lighten(0.18);
+  T_BTN_NEUTRAL = lighten(0.30);
+  T_INPUT_BG = lighten(0.88);
+  // 强调色：百搭的 #3b82f6 在浅底上对比不足（当链接/选中态文字会发飘），
+  // 换 GitHub Light 那套 —— 同一色相压深一档。
+  T_ACCENT = '#0969da';
+  T_ACCENT_HOVER = '#0860c4';
+  T_ACCENT_PRESSED = '#0757ab';
+  T_SUCCESS = '#1a7f37';
+  T_WARNING = '#9a6700';
+  T_DANGER = '#cf222e';
+  // 危险按钮是「深底 + 白字」的组合，浅底上必须用足够深的红才托得住白字
+  T_DELETE_RED = '#cf222e';
+
+  // 视图别名同步（COL_BG / COL_TERM_FG 刻意不同步 —— 终端那两项不动）
+  COL_SIDEBAR = T_BG_PANEL_ALT;
+  COL_PANEL = T_BG_ELEVATED;
+  COL_BORDER = T_BORDER_SUBTLE;
+  COL_BORDER_STRONG = T_BORDER_STRONG;
+  COL_FG = T_TEXT_PRIMARY;
+  COL_FG_SECONDARY = T_TEXT_SECONDARY;
+  COL_FG_DIM = T_TEXT_MUTED;
+  COL_ACCENT = T_ACCENT;
+  COL_GREEN = T_SUCCESS;
+  COL_RED = T_DANGER;
+}
+
 
 // ============================================================================
 // 设计基座（P1）
@@ -771,6 +877,15 @@ export const TOUCH_ICON: number = 28;   // 工具栏图标视觉盒尺寸
 
 // 蒙层：取历史用法中的多数派（15+ 文件），替代 #00000080 / #00000088 / #00000001
 export const DIALOG_MASK: string = '#000000E6';
+
+/**
+ * 浅色壁纸档的弹窗蒙层。
+ *
+ * DIALOG_MASK 的九成黑是给深色表面配的；换成浅色表面（applyWallpaperSurfaceTone）
+ * 后，九成黑会把弹窗外压成一片死黑，跟浅色面板撞得厉害。这里降到 35% 黑：
+ * 底下的内容照样被压下去（弹窗仍是视觉焦点），但不至于黑得突兀。
+ */
+export const DIALOG_MASK_LIGHT: string = '#00000059';
 
 // 输入框底色 / 中性按钮底色的声明已上移到颜色 token 区（随主题切换）
 

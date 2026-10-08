@@ -8,7 +8,8 @@
 //       图标间距 32vp、标签栏高 36vp、标签行高 28vp，故取 padX=2 / padY=4。
 import { TermTab } from '../model/TermTab';
 import { T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, RAD_XS, DUR_BASE, CURVE_STD, SP_S, SP_XS, SP_M } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, T_TAB_ACTIVE_BG, withAlpha,
+  RAD_XS, DUR_BASE, CURVE_STD, SP_S, SP_XS, SP_M } from '../model/Theme';
 import { PressableIcon, PressableImageIcon, hitRegion } from './Pressable';
 // 工具栏上的插件图标由「已固定」驱动，清单只有一份（model/Plugin.ets）
 import { PluginDef, PLUGIN_LIST } from '../model/Plugin';
@@ -123,7 +124,9 @@ export struct TabBarView {
     .padding({ left: SP_M, right: SP_S })
     .borderRadius(RAD_XS)
     .border({ width: 2, color: tab.id === this.activeId ? T_ACCENT : Color.Transparent })
-    .backgroundColor(tab.id === this.activeId ? '#00000055' : Color.Transparent)
+    // 选中底不能用写死的半透明黑：浅色壁纸下那会变成一块脏灰（tabActiveBg 随
+    // 壁纸明暗切换，见 Theme.applyWallpaperSurfaceTone）
+    .backgroundColor(tab.id === this.activeId ? withAlpha(T_TAB_ACTIVE_BG, 150) : Color.Transparent)
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 }) // 选中反馈（切标签是高频操作，不加触感）
     .onClick((): void => {
       this.onSelect(tab.id);

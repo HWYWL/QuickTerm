@@ -16,7 +16,7 @@ import { SyncPayload } from '../model/cloud/CloudSyncEngine';
 import { DialogShell } from './DialogShell';
 import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, WALLPAPER_PRESETS,
   WALLPAPER_MASK_GRADIENT, WALLPAPER_MASK_IMAGE, WALLPAPER_SOLIDS,
-  WallpaperSolid } from '../model/Wallpaper';
+  WallpaperSolid, isLightSolid } from '../model/Wallpaper';
 import { AppTheme, APP_THEMES, appThemeOf } from '../model/AppTheme';
 import { INPUT_EDGE } from './InputEdge';
 
@@ -891,11 +891,18 @@ export struct UIPrefsDialog {
                       .height(46)
                       .clip(true)
                       .onClick((): void => {
-                        // 纯色没有「透出多少」可言，不走 selectWallpaper —— 那条会把遮罩重置成预设值
-                        this.wallpaper = s.id;
-                        this.onSaveTermPrefs();
-                        this.onSyncWallpaperTint();
-                        this.onDraw();
+                        // 纯色壁纸的 tint 恒不透明，所以「壁纸透出多少」对它没意义 ——
+                        // 但遮罩仍决定终端画布的压深。浅色底不拉满就是一片中灰，
+                        // 于是浅色项交给 selectWallpaper 把遮罩重置成 100（终端保持标准深底）；
+                        // 深色项不改用户的遮罩值，反正压深与否都不影响可读性。
+                        if (s.light) {
+                          this.selectWallpaper(s.id, 100);
+                        } else {
+                          this.wallpaper = s.id;
+                          this.onSaveTermPrefs();
+                          this.onSyncWallpaperTint();
+                          this.onDraw();
+                        }
                       })
                       Text(s.label)
                         .fontSize(FONT_XS)
@@ -906,6 +913,21 @@ export struct UIPrefsDialog {
                   }, (s: WallpaperSolid): string => s.id)
                 }
                 .width('100%')
+
+                // 浅色底的真实后果：终端画布是按 wallpaperOpacity 往深里压的，浅底压不住，
+                // 浅字深底那几套终端配色就会看不清。选中时已自动把遮罩拉满（见上面的 onClick），
+                // 这里只把「为什么」和「想改回去该怎么办」讲清楚。
+                if (isLightSolid(this.wallpaper)) {
+                  Text('浅色壁纸下界面会自动换成浅色表面：面板、卡片、输入框、按钮与文字'
+                    + '都跟着反过来，不用手动设置。\n\n'
+                    + '另外浅色底会把终端区域一并带亮，所以选中它时已自动把「遮罩」拉满 —— '
+                    + '终端因此保持标准深底。若你希望终端也透出这层淡色，把「遮罩」往左拉即可，'
+                    + '但请同时换一套亮色终端配色（github-light / solarized-light / '
+                    + 'catppuccin-latte 等），否则浅字深底会看不清。')
+                    .fontSize(FONT_XS)
+                    .fontColor(COL_FG_DIM)
+                    .width('100%')
+                }
 
                 // ── 渐变壁纸 ──
                 Text('渐变壁纸')

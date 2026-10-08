@@ -50,7 +50,7 @@ import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVA
   T_BTN_SECONDARY, T_INPUT_BG, T_BTN_NEUTRAL, BTN_TYPE, DIALOG_W_S, DIALOG_MASK,
   withAlpha, blendHex,
   DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_SCROLL, SP_S, SP_XS, SP_M, SP_XL, SP_L,
-  applyUiPalette } from '../model/Theme';
+  applyUiPalette, applyWallpaperSurfaceTone, isLightTone, DIALOG_MASK_LIGHT } from '../model/Theme';
 import { WallpaperGlow, WallpaperPreset, wallpaperPresetOf, migrateWallpaperId,
   WALLPAPER_PRESETS, WALLPAPER_MASK_IMAGE, WALLPAPER_DEFAULT } from '../model/Wallpaper';
 import { APP_THEME_DEFAULT, appThemeOf } from '../model/AppTheme';
@@ -639,6 +639,10 @@ struct Index {
   @State termThemeKey: string = 'github-dark';  // 终端配色主题（ANSI 16 色 + 默认前景）
   @State customWallpaperPath: string = '';     // 自定义壁纸（应用沙箱路径）
   @State wallpaperDominant: string = '#1b1d23'; // 壁纸平均主色（沉浸式蒙层基色）
+  // 当前壁纸是否属于「浅色档」。表面色阶按它二选一（见 Theme.applyWallpaperSurfaceTone）：
+  // 浅色壁纸得把整套表面 token 换成「浅底 + 深字」，否则插件卡片、输入框、设置里的
+  // 按钮会成坨压在淡背景上。只用来判断档位有没有变，不参与渲染，故为普通成员。
+  private wpLightTone: boolean = false;
   @State wallpaperPixelMap: image.PixelMap | null = null; // 自定义壁纸像素图（重启后异步加载）
   // 外观主题（设置 → 主题）：决定根背景 / 内容区 / 弹窗面板 / 侧栏的表面色。
   // 只有「百搭」主题（key: quickterm-original，即 APP_THEME_VERSATILE）使用壁纸体系
@@ -816,6 +820,19 @@ struct Index {
       return;
     }
 
+    // ── 先定表面色阶：深色壁纸还是浅色壁纸 ────────────────────────────────
+    // 淡色壁纸下若还沿用百搭那套深色表面 token，插件卡片、各弹窗的输入框、
+    // 设置里的按钮与分段控件、活动栏底座会成坨压在浅底上（实测就是几块死黑）。
+    // 这一步必须排在所有派生之前：下面的 tint 与面板色都以新的 token 为基准。
+    const wpBase = this.wallpaperBaseColor();
+    const lightTone = wpBase.length >= 7 && isLightTone(wpBase);
+    applyWallpaperSurfaceTone(lightTone ? wpBase : '');
+    if (lightTone !== this.wpLightTone) {
+      // token 换了必须让整树重建，否则界面停在旧色（与 applyUiPalette 同一个约束）
+      this.wpLightTone = lightTone;
+      AppStorage.setOrCreate('themeVer', this.themeVer + 1);
+    }
+
     let tint = T_BG_ROOT;
     const a = Math.round((100 - Math.min(100, Math.max(0, this.wallpaperOpacity))) * 2.55)
       .toString(16).padStart(2, '0');
@@ -842,10 +859,13 @@ struct Index {
     }
     // 'none' 保持不透明根色
     AppStorage.setOrCreate('wallpaperTint', tint);
-    // 弹窗面板/侧栏色：跟随壁纸主色派生（沉浸式适配）
-    const base = this.wallpaperBaseColor();
-    const panel = base !== '' ? this.derivePanel(base, 0.22, 14) : COL_PANEL;
-    const sidebar = base !== '' ? this.derivePanel(base, 0.16, 10) : COL_SIDEBAR;
+    // 弹窗面板/侧栏色：深色壁纸沿用「按主色压暗派生」（历史观感）；浅色壁纸直接取
+    // 浅色档的浮层色 —— derivePanel 是 v*k+add 的恒压暗公式，用它派浅色底会得到
+    // 一块深灰，在淡背景上同样是死黑。
+    const panel = (wpBase.length > 0 && !lightTone)
+      ? this.derivePanel(wpBase, 0.22, 14) : COL_PANEL;
+    const sidebar = (wpBase.length > 0 && !lightTone)
+      ? this.derivePanel(wpBase, 0.16, 10) : COL_SIDEBAR;
     AppStorage.setOrCreate('dialogPanel', panel);
     AppStorage.setOrCreate('dialogSidebar', sidebar);
     // 弹窗面板底色：这里只下发「基准色」，「不透明度」单独下发（dialogOpacity），
@@ -865,8 +885,9 @@ struct Index {
     AppStorage.setOrCreate('themeLiquidGlass', 0);
     AppStorage.setOrCreate('themeChrome', '');
     // 百搭主题走壁纸，不用主题蒙层 —— 复位成历史值，免得从玻璃主题切回来时
-    // 残留那层淡蒙层（弹窗会显得「不遮不挡」）
-    AppStorage.setOrCreate('themeMask', DIALOG_MASK);
+    // 残留那层淡蒙层（弹窗会显得「不遮不挡」）。
+    // 浅色档换成 35% 黑：九成黑是给深色表面配的，压在浅色面板外会黑得突兀。
+    AppStorage.setOrCreate('themeMask', lightTone ? DIALOG_MASK_LIGHT : DIALOG_MASK);
   }
 
   // 当前壁纸是否为图片类（遮罩滑条仅图片壁纸时生效；纯色壁纸无需遮罩）

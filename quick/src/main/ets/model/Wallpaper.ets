@@ -76,16 +76,39 @@ export interface WallpaperSolid {
   id: string;
   label: string;
   hex: string;
+  /**
+   * 浅色底。会连带把终端区域也带亮 —— 终端画布只按 wallpaperOpacity 往深里压
+   * （纯色壁纸下「遮罩」滑条影响的就是它），浅底下面压不住，于是浅字深底那几套
+   * 终端配色会变得难认。设置页据此给提示，别删这个字段。
+   */
+  light: boolean;
 }
 
 export const WALLPAPER_SOLIDS: WallpaperSolid[] = [
-  { id: 'color:#0f2530', label: '极光·纯色', hex: '#0f2530' },
-  { id: 'color:#141c2b', label: '午夜·纯色', hex: '#141c2b' },
-  { id: 'color:#1b1f26', label: '石墨·纯色', hex: '#1b1f26' },
-  { id: 'color:#0f2438', label: '深海·纯色', hex: '#0f2438' },
-  { id: 'color:#0f2620', label: '松林·纯色', hex: '#0f2620' },
-  { id: 'color:#251a13', label: '余烬·纯色', hex: '#251a13' },
+  // 深色系：色号取自上面几个渐变预设的 base，切成纯色时色系不跳
+  { id: 'color:#0f2530', label: '极光·纯色', hex: '#0f2530', light: false },
+  { id: 'color:#141c2b', label: '午夜·纯色', hex: '#141c2b', light: false },
+  { id: 'color:#1b1f26', label: '石墨·纯色', hex: '#1b1f26', light: false },
+  { id: 'color:#0f2438', label: '深海·纯色', hex: '#0f2438', light: false },
+  { id: 'color:#0f2620', label: '松林·纯色', hex: '#0f2620', light: false },
+  { id: 'color:#251a13', label: '余烬·纯色', hex: '#251a13', light: false },
+  // 浅色系：中国传统色·青色系里最淡的两支（取自色卡，非自调）。
+  //   影青 #bdcbd2 —— 淡灰蓝，整张色卡里最浅的一格；
+  //   沧浪 #99bcac —— 淡青绿，与影青一蓝一绿拉开区分度。
+  // 刻意排在末尾：这样整列呈「由深到浅」的连续谱，深色那组也不被打散。
+  { id: 'color:#bdcbd2', label: '影青·纯色', hex: '#bdcbd2', light: true },
+  { id: 'color:#99bcac', label: '沧浪·纯色', hex: '#99bcac', light: true },
 ];
+
+/** 该纯色壁纸是不是浅色底（设置页据此提示终端配色/遮罩的事） */
+export function isLightSolid(id: string): boolean {
+  for (const s of WALLPAPER_SOLIDS) {
+    if (s.id === id) {
+      return s.light;
+    }
+  }
+  return false;
+}
 
 /**
  * 开箱默认壁纸：**纯色**版的「极光」。
