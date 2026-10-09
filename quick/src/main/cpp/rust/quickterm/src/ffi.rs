@@ -47,8 +47,9 @@ use crate::core::ssh::{
 use crate::core::{
     ExistingFileBehavior, InputOrigin, InputSensitivity, RecordingContext, RecordingManager,
     RecordingMode, RecordingProfile, RotationPolicy, SerialSessionConfig, SessionCommand,
-    SessionManager, TelnetEnterMode, TelnetSessionConfig, create_serial_session,
-    create_telnet_session, list_serial_ports,
+    SessionManager, TelnetEnterMode, TelnetSessionConfig, create_external_serial_session,
+    create_serial_session, create_telnet_session, feed_external_serial, is_external_transport,
+    list_serial_ports,
 };
 
 static SESSION_MANAGER: OnceLock<Arc<SessionManager>> = OnceLock::new();
@@ -342,6 +343,9 @@ struct QuickSerialConfig {
     flow_control: String,
     #[serde(default)]
     encoding: String,
+    /// `""` / `"posix"` = local device node, `"external"` = ArkTS-pumped link.
+    #[serde(default)]
+    transport: String,
     #[serde(default)]
     connection_id: Option<String>,
 }
@@ -389,20 +393,22 @@ pub extern "C" fn quick_create_serial_session(config_json: *const c_char) -> i32
     if !config.encoding.is_empty() {
         session_config.encoding = config.encoding;
     }
+    session_config.transport = config.transport;
+
+    // "external" means the ArkTS layer owns the physical link (USB serial or
+    // Bluetooth SPP) and pumps bytes in via `quickSerialFeed`; anything else
+    // keeps the legacy POSIX device-node behaviour.
+    let external = is_external_transport(&session_config);
 
     let manager = manager();
     let app = AppHandle;
     crate::runtime::spawn(async move {
-        match create_serial_session(
-            app,
-            manager,
-            session_config,
-            connection_id.clone(),
-            None,
-            None,
-        )
-        .await
-        {
+        let created = if external {
+            create_external_serial_session(app, manager, session_config, connection_id.clone(), None, None).await
+        } else {
+            create_serial_session(app, manager, session_config, connection_id.clone(), None, None).await
+        };
+        match created {
             Ok(session_id) => {
                 let payload = json!({
                     "session_id": session_id,
@@ -422,6 +428,25 @@ pub extern "C" fn quick_create_serial_session(config_json: *const c_char) -> i32
         }
     });
     0
+}
+
+/// Feeds bytes received from the physical link (USB serial / Bluetooth SPP)
+/// into a running external-transport serial session.
+///
+/// Returns 0 on success, -1 when the session id is unknown — the caller should
+/// then stop pumping and close the link.
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_serial_feed(session_id: *const c_char, data: *const u8, len: i32) -> i32 {
+    let session_id = cstr(session_id);
+    if session_id.is_empty() || data.is_null() || len <= 0 {
+        return -1;
+    }
+    let data = unsafe { std::slice::from_raw_parts(data, len as usize) }.to_vec();
+    if feed_external_serial(&session_id, data) {
+        0
+    } else {
+        -1
+    }
 }
 
 /// Enumerates local serial device nodes. Returns a JSON string array

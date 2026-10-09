@@ -62,6 +62,8 @@ import { WelcomeView } from '../view/WelcomeView';
 import { ActivityBar, ACT_SESSION, ACT_FILES, ACT_MONITOR, ACT_DOCKER,
   ACT_AI } from '../view/ActivityBar';
 import { SessionDialogView } from '../view/SessionDialogView';
+import { SerialLink, SerialLinkOptions, createSerialLink, isExternalSerialTransport,
+  ensureBtPermission, SERIAL_TRANSPORT_BT } from '../model/serial/SerialLink';
 import { KeyManagerDialog, SshTarget } from '../view/KeyManagerDialog';
 import { TextInputDialog } from '../view/TextInputDialog';
 import { TabBarView } from '../view/TabBarView';
@@ -477,6 +479,10 @@ struct Index {
   @State containerMonitorEnabled: boolean = false;
 
   @State sftpCollapsed: boolean = false;
+  // 自动收起标记：串口（无远端 shell、无文件通道）/ Redis 直连（无 SFTP 通道）这类标签切过来时
+  // 会自动收起右栏与文件区。切回有对应面板的协议时靠它还原，否则访问过一次后就永久收起了。
+  private autoCollapsedSftp: boolean = false;
+  private autoCollapsedMonitor: boolean = false;
   @State rdpPopup: boolean = false;           // RDP 桌面全屏视图（连接成功自动打开）
   @State rdpSideOpen: boolean = false;        // 右侧滑出工具条（可滑动显隐）
 
@@ -581,6 +587,13 @@ struct Index {
   private testSid: string = ''; // '' 空闲；'pending' 测试中；否则为实际 session id
   private testResolve: ((msg: string) => void) | null = null;
   private testTimer: number = -1;
+  // 外部串口（USB / 蓝牙）的物理链路：key = tab.id
+  private serialLinks: Map<string, SerialLink> = new Map<string, SerialLink>();
+  // sessionId → tab.id 反查，用于把终端要发送的字节写回链路
+  private serialTabBySid: Map<string, string> = new Map<string, string>();
+  // 「测试连接」用的临时外部串口链路与待测配置（测试结束后立即释放，不挂到标签上）
+  private testSerialLink: SerialLink | null = null;
+  private testSerialSession: Session | null = null;
 
   // 终端连接看门狗（按标签 id 存，避免连点多个会话时互相覆盖）。
   // 与 ConnectingDialog 承诺的 CONNECT_TIMEOUT_MS 一致。
@@ -1351,10 +1364,13 @@ struct Index {
       this.uiPrefs.put('dangerGuard', this.guardEnabled);
       this.uiPrefs.put('sidebarCollapsed', this.sidebarCollapsed);
       this.uiPrefs.put('activityTab', this.activityTab);
-      this.uiPrefs.put('monitorCollapsed', this.monitorCollapsed);
+      // 串口 / Redis 直连这类「没有对应面板」的标签会自动收起右栏与文件区，但那是跟着标签走的
+      // 临时布局、不是用户意图，落盘时按「展开」存：否则下次启动打开 SSH，文件区会莫名处于
+      // 收起状态（用户上一次不过是访问过一个串口标签）。
+      this.uiPrefs.put('monitorCollapsed', this.autoCollapsedMonitor ? false : this.monitorCollapsed);
       this.uiPrefs.put('accelMonitor', this.accelMonitorEnabled);
       this.uiPrefs.put('containerMonitor', this.containerMonitorEnabled);
-      this.uiPrefs.put('sftpCollapsed', this.sftpCollapsed);
+      this.uiPrefs.put('sftpCollapsed', this.autoCollapsedSftp ? false : this.sftpCollapsed);
       this.uiPrefs.put('customWallpaperPath', this.customWallpaperPath);
       // 隔空传送：常驻抓取开关（口令是内置常量，无需落盘）
       this.uiPrefs.put('migrationGrab', this.migrationGrabGlobal);
@@ -2316,11 +2332,29 @@ struct Index {
     }
     this.activeTab = tab;
     this.activeTabId = id;
-    // Redis 直连没有 SFTP 通道：文件区（路径栏 + 目录树）对它永远是空的，
-    // 切过去时默认收起，把版面还给终端和右栏指标。用户仍可手动展开。
-    const rses = tab.session;
-    if (rses !== null && rses.proto === 'redis') {
+    // 按协议决定三栏面板的默认展开状态：
+    //   · 串口：没有远端 shell（运行状态采不到任何指标），也没有文件通道（SFTP 树永远是空的），
+    //     切过去时两块都默认收起，把整块版面让给终端；
+    //   · Redis 直连：有指标但同样没有 SFTP 通道，只收起文件区。
+    // 用户仍可手动展开。「这次收起是自动的」记在标记里，切回 SSH 等有对应面板的协议时再还原，
+    // 否则访问过一次串口后，文件区与右栏就会永久消失。
+    const ases = tab.session;
+    const proto = ases === null ? '' : ases.proto;
+    const noSftpPanel = proto === 'serial' || proto === 'redis';
+    const noMonitorPanel = proto === 'serial';
+    if (noSftpPanel) {
       this.sftpCollapsed = true;
+      this.autoCollapsedSftp = true;
+    } else if (this.autoCollapsedSftp) {
+      this.sftpCollapsed = false;
+      this.autoCollapsedSftp = false;
+    }
+    if (noMonitorPanel) {
+      this.monitorCollapsed = true;
+      this.autoCollapsedMonitor = true;
+    } else if (this.autoCollapsedMonitor) {
+      this.monitorCollapsed = false;
+      this.autoCollapsedMonitor = false;
     }
     this.loadActive();
     this.syncRecordingState();
@@ -2707,10 +2741,165 @@ struct Index {
     return cfg;
   }
 
+  // ── 外部串口（USB / 蓝牙）链路 ────────────────────────────────────────
+  // HarmonyOS 沙箱内应用访问不到 /dev/tty*，这两类串口的物理链路由 ArkTS 持有：
+  // 设备 → 终端 用 quickSerialFeed 回灌；终端 → 设备 走 serial-tx-{sid} 事件。
+
+  /** 建立物理链路（USB 串口 / 蓝牙 SPP）并把收到的字节喂进 quickterm 会话 */
+  private attachExternalSerialLink(tab: TermTab): void {
+    const s = tab.session;
+    if (!s) {
+      return;
+    }
+    const sid = tab.sessionId;
+    const opts = new SerialLinkOptions();
+    opts.deviceId = s.serialDeviceId;
+    opts.deviceName = s.serialDeviceName;
+    opts.baudRate = s.baudRate > 0 ? s.baudRate : 115200;
+    opts.dataBits = s.dataBits > 0 ? s.dataBits : 8;
+    opts.stopBits = s.stopBits > 0 ? s.stopBits : 1;
+    opts.parity = s.parity.length > 0 ? s.parity : 'none';
+
+    const link = createSerialLink(opts, s.serialTransport,
+      (data: Uint8Array): void => {
+        // 设备 → 终端。quickSerialFeed 返回 -1 表示会话已不存在（已断开 / 已销毁），
+        // 此时继续泵数据毫无意义，直接释放链路。
+        try {
+          const rc = testNapi.quickSerialFeed(sid, data);
+          if (rc < 0) {
+            hilog.warn(DOMAIN, 'serial', 'feed rc=%{public}d，会话已不存在，释放链路', rc);
+            this.detachExternalSerialLink(tab.id);
+          }
+        } catch (e) {
+          hilog.error(DOMAIN, 'serial', 'quickSerialFeed threw: %{public}s', JSON.stringify(e));
+        }
+      },
+      (reason: string): void => {
+        // 物理链路自查发现故障（USB 设备拔出 / 端口被回收）：会话也要一并断开，
+        // 否则标签会一直停在「已连接」而实际已无数据流动。
+        hilog.warn(DOMAIN, 'serial', 'serial link closed: %{public}s', reason);
+        this.detachExternalSerialLink(tab.id);
+        if (tab.connected && tab.sessionId === sid) {
+          tab.connected = false;
+          tab.status = '已断开';
+          this.tabs = this.tabs.slice();
+          this.getUIContext().getPromptAction().showToast({ message: reason });
+          try {
+            testNapi.quickDisconnect(sid);
+          } catch (e) {
+            hilog.error(DOMAIN, 'serial', 'quickDisconnect threw: %{public}s', JSON.stringify(e));
+          }
+        }
+      });
+    if (!link) {
+      return;
+    }
+    this.serialLinks.set(tab.id, link);
+    this.serialTabBySid.set(sid, tab.id);
+    // 蓝牙串口是 user_grant 权限，建链前先申请；USB 串口的授权由系统弹框处理
+    this.ensureSerialPermission(s.serialTransport).then((): Promise<void> => {
+      return link.open();
+    }).then((): void => {
+      hilog.info(DOMAIN, 'serial', 'serial link opened tab=%{public}s target=%{public}s',
+        tab.id, s.serialDeviceId);
+    }).catch((err: Error): void => {
+      // 打不开就主动断开会话，让用户看到失败原因
+      const msg = `串口链路打开失败：${err.message ?? JSON.stringify(err)}`;
+      hilog.error(DOMAIN, 'serial', '%{public}s', msg);
+      this.detachExternalSerialLink(tab.id);
+      tab.status = '连接失败';
+      this.tabs = this.tabs.slice();
+      this.getUIContext().getPromptAction().showToast({ message: msg });
+      try {
+        testNapi.quickDisconnect(sid);
+      } catch (e) {
+        hilog.error(DOMAIN, 'serial', 'quickDisconnect threw: %{public}s', JSON.stringify(e));
+      }
+    });
+  }
+
+  /** 终端 → 设备：把 quickterm 要发送的字节写到物理链路 */
+  private onSerialUplink(sid: string, payload: string): void {
+    const tabId = this.serialTabBySid.get(sid);
+    if (!tabId) {
+      // 会话没挂链路（本地串口 / 已断开）或 sid 对不上：静默丢弃会让人以为「按键没反应」，
+      // 这里留一条 warn，排查时能一眼分清是事件没到还是路由没命中。
+      hilog.warn(DOMAIN, 'serial', 'uplink sid=%{public}s 无对应链路标签（已知 %{public}d 条）',
+        sid, this.serialTabBySid.size);
+      return;
+    }
+    const link = this.serialLinks.get(tabId);
+    if (!link) {
+      hilog.warn(DOMAIN, 'serial', 'uplink tab=%{public}s 无链路对象', tabId);
+      return;
+    }
+    let bytes: Uint8Array;
+    try {
+      const info = JSON.parse(payload) as Record<string, string>;
+      const b64 = (info['data'] ?? '') as string;
+      if (b64 === '') {
+        hilog.warn(DOMAIN, 'serial', 'uplink payload 缺少 data 字段');
+        return;
+      }
+      bytes = new util.Base64Helper().decodeSync(b64);
+    } catch (e) {
+      hilog.error(DOMAIN, 'serial', 'decode uplink failed: %{public}s', JSON.stringify(e));
+      return;
+    }
+    hilog.info(DOMAIN, 'serial', 'uplink dispatch tab=%{public}s n=%{public}d', tabId, bytes.length);
+    link.write(bytes).then((n: number): void => {
+      hilog.info(DOMAIN, 'serial', 'uplink wrote n=%{public}d', n);
+    }).catch((err: BusinessError): void => {
+      hilog.warn(DOMAIN, 'serial', 'serial link write failed: %{public}s', JSON.stringify(err));
+    });
+  }
+
+  /** 释放某个标签的外部串口链路 */
+  private detachExternalSerialLink(tabId: string): void {
+    const link = this.serialLinks.get(tabId);
+    if (link) {
+      link.close();
+      this.serialLinks.delete(tabId);
+    }
+    const stale: string[] = [];
+    this.serialTabBySid.forEach((tab: string, sid: string): void => {
+      if (tab === tabId) {
+        stale.push(sid);
+      }
+    });
+    for (let i = 0; i < stale.length; i++) {
+      this.serialTabBySid.delete(stale[i]);
+    }
+  }
+
+  /** 蓝牙串口需要动态申请 ACCESS_BLUETOOTH（user_grant）；USB 串口走系统授权框，无需申请 */
+  private ensureSerialPermission(transport: string): Promise<void> {
+    if (transport !== SERIAL_TRANSPORT_BT) {
+      return Promise.resolve();
+    }
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      return ensureBtPermission(ctx).then((ok: boolean): void => {
+        if (!ok) {
+          throw new Error('未授权蓝牙权限，无法连接蓝牙串口');
+        }
+      });
+    } catch (e) {
+      const err = e as BusinessError;
+      return Promise.reject(new Error(`申请蓝牙权限失败：${err.message ?? JSON.stringify(err)}`));
+    }
+  }
+
   buildSerialConfig(s: Session, connectionId: string): QuickSerialConfig {
+    const external = isExternalSerialTransport(s.serialTransport);
     const cfg: QuickSerialConfig = {
       name: s.displayName(),
-      port_path: s.portPath,
+      // 'external' 让 Rust 侧不碰 /dev，字节全由 ArkTS（USB / 蓝牙）泵入
+      transport: external ? 'external' : 'local',
+      // 外部链路没有设备节点，port_path 只作显示；用设备名兜底设备地址
+      port_path: external
+        ? (s.serialDeviceName.length > 0 ? s.serialDeviceName : s.serialDeviceId)
+        : s.portPath,
       baud_rate: s.baudRate > 0 ? s.baudRate : 115200,
       data_bits: s.dataBits > 0 ? s.dataBits : 8,
       stop_bits: s.stopBits > 0 ? s.stopBits : 1,
@@ -2999,6 +3188,8 @@ struct Index {
       return;
     }
     this.clearConnectWatchdog(id);
+    // 外部串口（USB / 蓝牙）：先释放物理链路，避免读循环在会话关掉后继续空转
+    this.detachExternalSerialLink(id);
     // Redis 直连：没有 native session，必须自己关 socket，否则连接会一直挂着。
     // 转发（经跳板机时）也要撤 —— 放在 if 之外：转发已起但客户端还没建立的中间态
     // 同样要收掉，否则它会一直挂在跳板机会话上
@@ -4461,6 +4652,13 @@ struct Index {
         // 测试连接（testSession 发起的会话）
         if (connId.startsWith('test:')) {
           this.testSid = sid;
+          const ts = this.testSerialSession;
+          // 外部串口（USB / 蓝牙）：会话建好不等于链路能开，必须真的打开一次再判定成败
+          if (ts !== null && isExternalSerialTransport(ts.serialTransport)) {
+            this.testSerialSession = null;
+            this.openTestSerialLink(ts, sid);
+            return;
+          }
           this.finishTest('连接成功', true);
           return;
         }
@@ -4472,6 +4670,10 @@ struct Index {
         tab.sessionId = sid;
         tab.connected = true;
         tab.status = '已连接';
+        // 外部串口（USB / 蓝牙）：此刻才拿到 sessionId，建立物理链路并开始双向泵数据
+        if (tab.session && isExternalSerialTransport(tab.session.serialTransport)) {
+          this.attachExternalSerialLink(tab);
+        }
         this.showConnecting = false;
         this.showConnectFail = false;
         // 资产大盘：记一次登录成功（「测试连接」在上面已提前 return，不计入）
@@ -4660,6 +4862,33 @@ struct Index {
         }
         return;
       }
+      // 3.5 外部串口上行：终端要发给设备（USB / 蓝牙）的字节
+      if (event.startsWith('serial-tx-')) {
+        const txSid = event.substring('serial-tx-'.length);
+        hilog.info(DOMAIN, 'serial', 'uplink event sid=%{public}s payloadLen=%{public}d',
+          txSid, payload.length);
+        this.onSerialUplink(txSid, payload);
+        return;
+      }
+      // 3.45 会话级错误：native 按会话 ID 上报（串口 / Telnet 走这条）。
+      //      紧随其后还会发 session-closed-<sid> 负责断开并改状态，这里只让用户看见失败原因，
+      //      否则链路断了界面上只会「悄悄变灰」，排查时无从下手。
+      if (event.startsWith('session-error-')) {
+        const errSid = event.substring('session-error-'.length);
+        let errMsg = payload;
+        try {
+          // native 侧传的是 String，emit 后会二次 JSON 编码成 "\"...\""，这里还原成原文
+          const parsed = JSON.parse(payload) as string;
+          if (typeof parsed === 'string') {
+            errMsg = parsed;
+          }
+        } catch (e) {
+          // payload 本就是普通文本，直接用原文
+        }
+        hilog.warn(DOMAIN, 'quickcore', '会话错误 sid=%{public}s: %{public}s', errSid, errMsg);
+        this.getUIContext().getPromptAction().showToast({ message: errMsg });
+        return;
+      }
       // 4. 会话关闭
       if (event.startsWith('session-closed-')) {
         const sid = event.substring('session-closed-'.length);
@@ -4667,6 +4896,8 @@ struct Index {
         if (!tab) {
           return;
         }
+        // 释放外部串口链路，避免读写循环悬留
+        this.detachExternalSerialLink(tab.id);
         tab.connected = false;
         tab.status = '已断开';
         tab.vt = null;
@@ -7762,9 +7993,24 @@ struct Index {
         };
         testNapi.quickCreateTelnetSession(JSON.stringify(cfg));
       } else {
+        const external = isExternalSerialTransport(s.serialTransport);
+        if (external) {
+          // 外部串口：会话只负责搬运字节，真正决定成败的是物理链路能否打开，
+          // 所以记下待测配置，等 session-created 拿到 sessionId 后再开链路验证。
+          if (s.serialDeviceId === '') {
+            this.finishTest('请先选择串口设备', false);
+            return;
+          }
+          this.testSerialSession = s;
+        } else {
+          this.testSerialSession = null;
+        }
         const cfg: QuickSerialConfig = {
           name: s.displayName(),
-          port_path: s.portPath,
+          transport: external ? 'external' : 'local',
+          port_path: external
+            ? (s.serialDeviceName.length > 0 ? s.serialDeviceName : s.serialDeviceId)
+            : s.portPath,
           baud_rate: s.baudRate > 0 ? s.baudRate : 115200,
           data_bits: s.dataBits > 0 ? s.dataBits : 8,
           stop_bits: s.stopBits > 0 ? s.stopBits : 1,
@@ -7783,6 +8029,9 @@ struct Index {
       clearTimeout(this.testTimer);
       this.testTimer = -1;
     }
+    // 测试结束：外部串口的临时链路一律释放，待测配置也清掉
+    this.closeTestSerialLink();
+    this.testSerialSession = null;
     const r = this.testResolve;
     this.testResolve = null;
     const sid = this.testSid;
@@ -7792,6 +8041,56 @@ struct Index {
     }
     if (r) {
       r(msg);
+    }
+  }
+
+  /**
+   * 「测试连接」：为外部串口（USB / 蓝牙）打开一次物理链路，按结果判定成败。
+   *
+   * 外部串口的会话只是字节搬运工 —— 配置合法就一定会创建成功，因此只看 session-created
+   * 会把「设备没插 / 端口被占用 / 未授权」这类真实故障报成「连接成功」。
+   */
+  private openTestSerialLink(s: Session, sid: string): void {
+    const opts = new SerialLinkOptions();
+    opts.deviceId = s.serialDeviceId;
+    opts.deviceName = s.serialDeviceName;
+    opts.baudRate = s.baudRate > 0 ? s.baudRate : 115200;
+    opts.dataBits = s.dataBits > 0 ? s.dataBits : 8;
+    opts.stopBits = s.stopBits > 0 ? s.stopBits : 1;
+    opts.parity = s.parity.length > 0 ? s.parity : 'none';
+    const link = createSerialLink(opts, s.serialTransport,
+      (data: Uint8Array): void => {
+        try {
+          testNapi.quickSerialFeed(sid, data);
+        } catch (e) {
+          hilog.error(DOMAIN, 'serial', 'test feed threw: %{public}s', JSON.stringify(e));
+        }
+      },
+      (reason: string): void => {
+        hilog.warn(DOMAIN, 'serial', 'test serial link closed: %{public}s', reason);
+      });
+    if (!link) {
+      this.finishTest('不支持的串口传输方式', true);
+      return;
+    }
+    this.testSerialLink = link;
+    this.ensureSerialPermission(s.serialTransport).then((): Promise<void> => {
+      return link.open();
+    }).then((): void => {
+      this.closeTestSerialLink();
+      this.finishTest('连接成功', true);
+    }).catch((err: Error): void => {
+      this.closeTestSerialLink();
+      this.finishTest(`串口链路打开失败：${err.message ?? JSON.stringify(err)}`, true);
+    });
+  }
+
+  /** 释放「测试连接」的临时串口链路（无则空操作） */
+  private closeTestSerialLink(): void {
+    const link = this.testSerialLink;
+    if (link !== null) {
+      link.close();
+      this.testSerialLink = null;
     }
   }
 

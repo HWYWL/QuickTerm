@@ -109,12 +109,20 @@ export class Session {
   redisJumpSessionId: string = '';
 
   // ── 串口设置（proto === 'serial'）──────────────────────────────────
-  portPath: string = '';        // 设备节点，如 /dev/ttyS0、/dev/ttyUSB0
+  portPath: string = '';        // 设备节点，如 /dev/ttyS0、/dev/ttyUSB0（transport='local' 时用）
   baudRate: number = 115200;    // 波特率
   dataBits: number = 8;         // 数据位：5/6/7/8
   stopBits: number = 1;         // 停止位：1/2
   parity: string = 'none';      // 校验：none/odd/even/mark/space
   flowControl: string = 'none'; // 流控：none/hardware/software
+  // 传输方式：'local' 本机 /dev 设备（HarmonyOS 沙箱内打不开，仅作兼容保留）；
+  // 'usb' USB 串口（@ohos.usbManager.serial，需 USB 转串口模块）；
+  // 'bt'  蓝牙串口（@ohos.bluetooth.socket 的 SPP）。
+  // usb / bt 两类由 ArkTS 持有物理链路，字节经 quickSerialFeed 喂给 Rust 会话。
+  serialTransport: string = 'local';
+  // USB = 端口号字符串（SerialPort.portId）；蓝牙 = 设备 MAC 地址；local = ''（改用 portPath）
+  serialDeviceId: string = '';
+  serialDeviceName: string = ''; // 设备展示名，仅用于界面回显与日志
 
   // ── RDP 设置（proto === 'rdp'）────────────────────────────────────
   domain: string = '';          // Windows 域，'' = 本地账号
@@ -178,6 +186,9 @@ export class Session {
     s.stopBits = this.stopBits;
     s.parity = this.parity;
     s.flowControl = this.flowControl;
+    s.serialTransport = this.serialTransport;
+    s.serialDeviceId = this.serialDeviceId;
+    s.serialDeviceName = this.serialDeviceName;
     s.domain = this.domain;
     s.rdpWidth = this.rdpWidth;
     s.rdpHeight = this.rdpHeight;
@@ -264,6 +275,10 @@ export class Session {
     s.stopBits = (o['stopBits'] as number) ?? 1;
     s.parity = (o['parity'] as string) ?? 'none';
     s.flowControl = (o['flowControl'] as string) ?? 'none';
+    // 旧数据没有这三个字段：transport 缺省回退 'local'（本机 /dev 设备）
+    s.serialTransport = ((o['serialTransport'] as string) ?? '') === '' ? 'local' : (o['serialTransport'] as string);
+    s.serialDeviceId = (o['serialDeviceId'] as string) ?? '';
+    s.serialDeviceName = (o['serialDeviceName'] as string) ?? '';
     s.domain = (o['domain'] as string) ?? '';
     s.rdpWidth = (o['rdpWidth'] as number) ?? 0;   // 0 = 跟随屏幕自适应
     s.rdpHeight = (o['rdpHeight'] as number) ?? 0;

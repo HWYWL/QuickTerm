@@ -47,7 +47,10 @@ pub(crate) use session::{
     SessionCwdReplacement, now_session_started_at, replace_cwd_state, session_command_channel,
     update_cwd_if_changed,
 };
-pub use terminal_session::serial::{SerialSessionConfig, create_serial_session, list_serial_ports};
+pub use terminal_session::serial::{
+    SerialSessionConfig, create_external_serial_session, create_serial_session,
+    feed_external_serial, is_external_transport, list_serial_ports,
+};
 pub use terminal_session::telnet::{
     TelnetAutoLoginConfig, TelnetEnterMode, TelnetSessionConfig, TelnetStartupCommand,
     create_telnet_session,

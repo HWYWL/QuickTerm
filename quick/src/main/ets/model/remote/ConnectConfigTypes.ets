@@ -84,6 +84,8 @@ export interface QuickTelnetConfig {
 /** quickterm Serial 配置（QuickTerm SerialSessionConfig JSON，snake_case 字段） */
 export interface QuickSerialConfig {
   name: string;
+  /** 'local' = 本机 /dev 设备节点；'usb' / 'bt' = 由 ArkTS 侧泵入字节的外部传输 */
+  transport: string;
   port_path: string;
   baud_rate: number;
   data_bits: number;

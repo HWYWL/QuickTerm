@@ -14,6 +14,9 @@ import { T_INPUT_BG } from '../model/Theme';
 import { KeyManagerDialog, SshTarget } from './KeyManagerDialog';
 import { DialogShell } from './DialogShell';
 import { INPUT_EDGE } from './InputEdge';
+import { UsbSerialPortInfo, BtDeviceInfo, BtDeviceScanResult, SERIAL_TRANSPORT_LOCAL,
+  SERIAL_TRANSPORT_USB, SERIAL_TRANSPORT_BT, isExternalSerialTransport, listUsbSerialPorts,
+  listPairedBtDevices, ensureBtPermission, serialTransportLabel } from '../model/serial/SerialLink';
 
 @Component
 export struct SessionDialogView {
@@ -78,6 +81,13 @@ export struct SessionDialogView {
   @State portOpen: boolean = false;
   @State parityOpen: boolean = false;
   @State flowOpen: boolean = false;
+  // 传输方式：本机设备 / USB 串口 / 蓝牙串口（后两者由 ArkTS 侧持有物理链路）
+  @State serialTransport: string = SERIAL_TRANSPORT_LOCAL;
+  @State serialDeviceId: string = '';
+  @State serialDeviceName: string = '';
+  @State usbPorts: UsbSerialPortInfo[] = [];
+  @State btDevices: BtDeviceInfo[] = [];
+  @State btListError: string = ''; // 蓝牙枚举失败原因（权限 / 蓝牙开关），空串表示无错误
   // ── RDP 参数（proto === 'rdp'）──
   @State domain: string = '';
   // 分辨率已移除手动设置：RDP 始终跟随屏幕/窗口自适应（满屏无黑边）
@@ -144,6 +154,12 @@ export struct SessionDialogView {
       this.stopBits = s.stopBits > 0 ? String(s.stopBits) : '1';
       this.parity = s.parity.length > 0 ? s.parity : 'none';
       this.flowControl = s.flowControl.length > 0 ? s.flowControl : 'none';
+      this.serialTransport = s.serialTransport.length > 0 ? s.serialTransport : SERIAL_TRANSPORT_LOCAL;
+      this.serialDeviceId = s.serialDeviceId;
+      this.serialDeviceName = s.serialDeviceName;
+      if (isExternalSerialTransport(this.serialTransport)) {
+        this.refreshSerialDevices();
+      }
       this.domain = s.domain;
       this.rdpColorDepth = s.rdpColorDepth > 0 ? String(s.rdpColorDepth) : '32';
       this.vncTls = s.vncTls;
@@ -171,6 +187,84 @@ export struct SessionDialogView {
     } catch (_e) {
       this.serialPorts = [];
     }
+  }
+
+  // 切换传输方式：本机设备由 Rust 侧打开 /dev 节点，USB 与蓝牙由 ArkTS 侧持有链路
+  selectTransport(t: string): void {
+    if (this.serialTransport === t) {
+      return;
+    }
+    this.serialTransport = t;
+    this.portOpen = false;
+    this.serialDeviceId = '';
+    this.serialDeviceName = '';
+    this.btListError = '';
+    if (isExternalSerialTransport(t)) {
+      this.refreshSerialDevices();
+    }
+  }
+
+  // 按当前传输方式刷新设备列表
+  refreshSerialDevices(): void {
+    if (this.serialTransport === SERIAL_TRANSPORT_USB) {
+      this.usbPorts = listUsbSerialPorts();
+      if (this.serialDeviceId === '' && this.usbPorts.length > 0) {
+        this.serialDeviceId = String(this.usbPorts[0].portId);
+        this.serialDeviceName = this.usbPorts[0].deviceName;
+      }
+    } else if (this.serialTransport === SERIAL_TRANSPORT_BT) {
+      this.loadBtDevices();
+    }
+  }
+
+  // 蓝牙枚举前置动作：ACCESS_BLUETOOTH 是 user_grant 权限，未授权时 getPairedDevices
+  // 会直接抛错（枚举不到任何设备），所以必须先申请授权、拿到之后再枚举
+  loadBtDevices(): void {
+    let ctx: common.UIAbilityContext | null = null;
+    try {
+      ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    } catch (_e) {
+      ctx = null;
+    }
+    if (ctx === null) {
+      this.btDevices = [];
+      this.btListError = '无法获取应用上下文，蓝牙设备枚举失败。';
+      return;
+    }
+    ensureBtPermission(ctx).then((ok: boolean): void => {
+      if (!ok) {
+        this.btDevices = [];
+        this.btListError = '未授权蓝牙权限，请在系统弹窗中允许后重试。';
+        return;
+      }
+      const scan: BtDeviceScanResult = listPairedBtDevices();
+      this.btDevices = scan.devices;
+      this.btListError = scan.error;
+      if (this.serialDeviceId === '' && this.btDevices.length > 0) {
+        this.serialDeviceId = this.btDevices[0].deviceId;
+        this.serialDeviceName = this.btDevices[0].name;
+      }
+    }).catch((e: Error): void => {
+      this.btDevices = [];
+      this.btListError = `申请蓝牙权限失败：${e.message}`;
+      hilog.warn(0x0000, 'QTSerialDlg', 'ensureBtPermission failed: %{public}s', e.message);
+    });
+  }
+
+  // 当前传输方式下是否还没选好目标
+  serialTargetMissing(): boolean {
+    if (this.serialTransport === SERIAL_TRANSPORT_LOCAL) {
+      return this.portPath.trim() === '';
+    }
+    return this.serialDeviceId === '';
+  }
+
+  // 当前目标的展示文案
+  serialTargetLabel(): string {
+    if (this.serialTransport === SERIAL_TRANSPORT_LOCAL) {
+      return this.portPath === '' ? '选择串口设备' : this.portPath;
+    }
+    return this.serialDeviceName === '' ? '选择设备' : this.serialDeviceName;
   }
 
   parityLabel(p: string): string {
@@ -248,6 +342,9 @@ export struct SessionDialogView {
     s.stopBits = parseInt(this.stopBits) || 1;
     s.parity = this.parity;
     s.flowControl = this.flowControl;
+    s.serialTransport = this.serialTransport;
+    s.serialDeviceId = this.serialDeviceId;
+    s.serialDeviceName = this.serialDeviceName;
     s.domain = this.domain.trim();
     // 分辨率不再提供手动设置：固定为 0 = 跟随屏幕/窗口满屏自适应（无黑边）
     s.rdpWidth = 0;
@@ -338,9 +435,14 @@ export struct SessionDialogView {
       this.port = '5900';
     } else if (p === 'serial') {
       this.port = '';
-      // 自动识别本机串口：有设备则默认选中第一个，否则留空由用户下拉/手动输入
-      if (this.portPath.trim() === '' && this.serialPorts.length > 0) {
-        this.portPath = this.serialPorts[0];
+      if (this.serialTransport === SERIAL_TRANSPORT_LOCAL) {
+        // 自动识别本机串口：有设备则默认选中第一个，否则留空由用户下拉/手动输入
+        if (this.portPath.trim() === '' && this.serialPorts.length > 0) {
+          this.portPath = this.serialPorts[0];
+        }
+      } else {
+        // USB / 蓝牙：枚举当前可用的物理设备
+        this.refreshSerialDevices();
       }
     } else {
       this.port = '';
@@ -429,7 +531,7 @@ export struct SessionDialogView {
 
   doSubmit(): void {
     if (this.proto === 'serial') {
-      if (this.portPath.trim() === '') {
+      if (this.serialTargetMissing()) {
         this.hostMissing = true;
         return;
       }
@@ -442,7 +544,7 @@ export struct SessionDialogView {
 
   doTest(): void {
     if (this.proto === 'serial') {
-      if (this.portPath.trim() === '') {
+      if (this.serialTargetMissing()) {
         this.hostMissing = true;
         return;
       }
@@ -1885,17 +1987,45 @@ export struct SessionDialogView {
 
             // 主机 + 端口（串口时改为设备路径输入）
             if (this.proto === 'serial') {
-              // 串口设备：自动识别本机串口，下拉选择；未检测到时提供手动输入兜底
+              // 传输方式：HarmonyOS 沙箱内应用访问不到 /dev/tty*，
+              // 真正可用的是 USB 串口（@ohos.usbManager.serial）与蓝牙串口（SPP）
               Column() {
-                Text('串口设备')
+                Text('传输方式')
                   .fontSize(FONT_XS)
                   .fontColor(T_TEXT_SECONDARY)
                   .width('100%')
+                Row({ space: SP_XS }) {
+                  ForEach([SERIAL_TRANSPORT_LOCAL, SERIAL_TRANSPORT_USB, SERIAL_TRANSPORT_BT],
+                    (t: string) => {
+                      Text(serialTransportLabel(t))
+                        .fontSize(FONT_S)
+                        .fontColor(this.serialTransport === t ? T_ACCENT : T_TEXT_SECONDARY)
+                        .textAlign(TextAlign.Center)
+                        .layoutWeight(1)
+                        .height(30)
+                        .borderRadius(RAD_XS)
+                        .backgroundColor(this.serialTransport === t ? '#1A5B8DEF' : '#33FFFFFF')
+                        .border({ width: 1,
+                          color: this.serialTransport === t ? T_ACCENT : T_BORDER_SUBTLE })
+                        .onClick((): void => {
+                          this.selectTransport(t);
+                        })
+                    }, (t: string): string => 'transport#' + t)
+                }
+                .width('100%')
+                .margin({ top: SP_XS })
+
+                Text(this.serialTransport === SERIAL_TRANSPORT_USB ? 'USB 串口设备'
+                  : (this.serialTransport === SERIAL_TRANSPORT_BT ? '蓝牙设备' : '串口设备'))
+                  .fontSize(FONT_XS)
+                  .fontColor(T_TEXT_SECONDARY)
+                  .width('100%')
+                  .margin({ top: SP_M })
                 Column() {
                   Row() {
-                    Text(this.portPath === '' ? '选择串口设备' : this.portPath)
+                    Text(this.serialTargetLabel())
                       .fontSize(FONT_S)
-                      .fontColor(this.portPath === '' ? T_TEXT_MUTED : T_TEXT_PRIMARY)
+                      .fontColor(this.serialTargetMissing() ? T_TEXT_MUTED : T_TEXT_PRIMARY)
                       .layoutWeight(1)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1905,6 +2035,9 @@ export struct SessionDialogView {
                       .width(30)
                       .height(30)
                       .onClick((): void => {
+                        if (isExternalSerialTransport(this.serialTransport)) {
+                          this.refreshSerialDevices();
+                        }
                         this.portOpen = !this.portOpen;
                         this.parityOpen = false;
                         this.flowOpen = false;
@@ -1918,50 +2051,155 @@ export struct SessionDialogView {
                   .padding({ left: SP_M, right: SP_XS })
                   if (this.portOpen) {
                     Column() {
-                      if (this.serialPorts.length === 0) {
-                        Column() {
-                          Text('未检测到串口设备，可手动输入：')
-                            .fontSize(FONT_XS)
-                            .fontColor(T_TEXT_MUTED)
-                            .width('100%')
-                          TextInput({ text: this.portPath, placeholder: '/dev/ttyS0' })
-                            .width('100%')
-                            .height(32)
-                            .margin({ top: SP_XS })
-                            .borderRadius(RAD_XS)
-                            .backgroundColor(T_INPUT_BG)
-                            .attributeModifier(INPUT_EDGE)
-                            .fontColor(T_TEXT_PRIMARY)
-                            .placeholderColor(T_TEXT_MUTED)
-                            .onChange((v: string): void => {
-                              this.portPath = v;
-                            })
-                        }
-                        .width('100%')
-                        .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_S })
-                      }
-                      ForEach(this.serialPorts, (p: string) => {
-                        Row() {
-                          Text(p)
-                            .fontSize(FONT_S)
-                            .fontColor(p === this.portPath ? T_ACCENT : T_TEXT_PRIMARY)
-                            .layoutWeight(1)
-                            .maxLines(1)
-                            .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          if (p === this.portPath) {
-                            SymbolGlyph($r('sys.symbol.checkmark'))
+                      if (this.serialTransport === SERIAL_TRANSPORT_LOCAL) {
+                        if (this.serialPorts.length === 0) {
+                          Column() {
+                            Text('未检测到本机串口：HarmonyOS 应用访问不到 /dev/tty*，请改用 USB 串口或蓝牙串口。')
                               .fontSize(FONT_XS)
-                              .fontColor([T_ACCENT])
+                              .fontColor(T_TEXT_MUTED)
+                              .width('100%')
+                            TextInput({ text: this.portPath, placeholder: '/dev/ttyS0' })
+                              .width('100%')
+                              .height(32)
+                              .margin({ top: SP_XS })
+                              .borderRadius(RAD_XS)
+                              .backgroundColor(T_INPUT_BG)
+                              .attributeModifier(INPUT_EDGE)
+                              .fontColor(T_TEXT_PRIMARY)
+                              .placeholderColor(T_TEXT_MUTED)
+                              .onChange((v: string): void => {
+                                this.portPath = v;
+                              })
                           }
+                          .width('100%')
+                          .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_S })
                         }
-                        .width('100%')
-                        .height(32)
-                        .padding({ left: SP_M, right: SP_M })
-                        .onClick((): void => {
-                          this.portPath = p;
-                          this.portOpen = false;
-                        })
-                      }, (p: string): string => 'port#' + p)
+                        ForEach(this.serialPorts, (p: string) => {
+                          Row() {
+                            Text(p)
+                              .fontSize(FONT_S)
+                              .fontColor(p === this.portPath ? T_ACCENT : T_TEXT_PRIMARY)
+                              .layoutWeight(1)
+                              .maxLines(1)
+                              .textOverflow({ overflow: TextOverflow.Ellipsis })
+                            if (p === this.portPath) {
+                              SymbolGlyph($r('sys.symbol.checkmark'))
+                                .fontSize(FONT_XS)
+                                .fontColor([T_ACCENT])
+                            }
+                          }
+                          .width('100%')
+                          .height(32)
+                          .padding({ left: SP_M, right: SP_M })
+                          .onClick((): void => {
+                            this.portPath = p;
+                            this.portOpen = false;
+                          })
+                        }, (p: string): string => 'port#' + p)
+                      } else if (this.serialTransport === SERIAL_TRANSPORT_USB) {
+                        if (this.usbPorts.length === 0) {
+                          Column() {
+                            Text('未检测到 USB 串口。请用 OTG 接上 USB 转串口模块（CH340 / CP2102 等）后再重新扫描。')
+                              .fontSize(FONT_XS)
+                              .fontColor(T_TEXT_MUTED)
+                              .width('100%')
+                            Text('重新扫描')
+                              .fontSize(FONT_XS)
+                              .fontColor(T_ACCENT)
+                              .margin({ top: SP_XS })
+                              .onClick((): void => {
+                                this.refreshSerialDevices();
+                              })
+                          }
+                          .width('100%')
+                          .alignItems(HorizontalAlign.Start)
+                          .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_S })
+                        }
+                        ForEach(this.usbPorts, (p: UsbSerialPortInfo) => {
+                          Row() {
+                            Text(p.deviceName.length > 0 ? p.deviceName : `串口 ${p.portId}`)
+                              .fontSize(FONT_S)
+                              .fontColor(String(p.portId) === this.serialDeviceId ? T_ACCENT : T_TEXT_PRIMARY)
+                              .layoutWeight(1)
+                              .maxLines(1)
+                              .textOverflow({ overflow: TextOverflow.Ellipsis })
+                            if (String(p.portId) === this.serialDeviceId) {
+                              SymbolGlyph($r('sys.symbol.checkmark'))
+                                .fontSize(FONT_XS)
+                                .fontColor([T_ACCENT])
+                            }
+                          }
+                          .width('100%')
+                          .height(32)
+                          .padding({ left: SP_M, right: SP_M })
+                          .onClick((): void => {
+                            this.serialDeviceId = String(p.portId);
+                            this.serialDeviceName = p.deviceName;
+                            this.portOpen = false;
+                          })
+                        }, (p: UsbSerialPortInfo): string => 'usb#' + p.portId)
+                      } else {
+                        if (this.btDevices.length === 0) {
+                          Column() {
+                            if (this.btListError.length > 0) {
+                              Text(this.btListError)
+                                .fontSize(FONT_XS)
+                                .fontColor(T_DANGER)
+                                .width('100%')
+                            } else {
+                              Text('没有已配对的蓝牙设备。请先在系统设置里与串口设备配对，再重新扫描。')
+                                .fontSize(FONT_XS)
+                                .fontColor(T_TEXT_MUTED)
+                                .width('100%')
+                            }
+                            Text('重新扫描')
+                              .fontSize(FONT_XS)
+                              .fontColor(T_ACCENT)
+                              .margin({ top: SP_XS })
+                              .onClick((): void => {
+                                this.refreshSerialDevices();
+                              })
+                          }
+                          .width('100%')
+                          .alignItems(HorizontalAlign.Start)
+                          .padding({ left: SP_M, right: SP_M, top: SP_S, bottom: SP_S })
+                        }
+                        ForEach(this.btDevices, (d: BtDeviceInfo) => {
+                          Row() {
+                            Column() {
+                              Text(d.name.length > 0 ? d.name : d.deviceId)
+                                .fontSize(FONT_S)
+                                .fontColor(d.deviceId === this.serialDeviceId ? T_ACCENT : T_TEXT_PRIMARY)
+                                .width('100%')
+                                .maxLines(1)
+                                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                              if (d.name.length > 0) {
+                                Text(d.deviceId)
+                                  .fontSize(FONT_XS)
+                                  .fontColor(T_TEXT_MUTED)
+                                  .width('100%')
+                                  .maxLines(1)
+                                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                              }
+                            }
+                            .layoutWeight(1)
+                            .alignItems(HorizontalAlign.Start)
+                            if (d.deviceId === this.serialDeviceId) {
+                              SymbolGlyph($r('sys.symbol.checkmark'))
+                                .fontSize(FONT_XS)
+                                .fontColor([T_ACCENT])
+                            }
+                          }
+                          .width('100%')
+                          .height(40)
+                          .padding({ left: SP_M, right: SP_M })
+                          .onClick((): void => {
+                            this.serialDeviceId = d.deviceId;
+                            this.serialDeviceName = d.name;
+                            this.portOpen = false;
+                          })
+                        }, (d: BtDeviceInfo): string => 'bt#' + d.deviceId)
+                      }
                     }
                     .width('100%')
                     .backgroundColor(T_BG_PANEL)
@@ -2024,8 +2262,8 @@ export struct SessionDialogView {
               .width('100%')
             }
 
-            if (this.hostMissing && (this.proto === 'serial' ? this.portPath.trim() === '' : this.host.trim() === '')) {
-              Text(this.proto === 'serial' ? '请输入串口设备路径。' : '请输入主机 / IP 地址。')
+            if (this.hostMissing && (this.proto === 'serial' ? this.serialTargetMissing() : this.host.trim() === '')) {
+              Text(this.proto === 'serial' ? '请选择串口设备。' : '请输入主机 / IP 地址。')
                 .fontSize(FONT_XS)
                 .fontColor(T_DANGER)
                 .width('100%')
@@ -2205,6 +2443,20 @@ export struct SessionDialogView {
               .width('100%')
               .alignItems(HorizontalAlign.Start)
             } else if (this.proto === 'serial') {
+              // 外部传输（USB / 蓝牙）的线路参数由系统能力或对端设备决定，这里给出说明
+              if (this.serialTransport === SERIAL_TRANSPORT_USB) {
+                Text('USB 串口由系统 USB 串口能力驱动：支持波特率 / 数据位 / 停止位 / 校验，流控不生效。')
+                  .fontSize(FONT_XS)
+                  .fontColor(T_TEXT_MUTED)
+                  .width('100%')
+                  .margin({ bottom: SP_S })
+              } else if (this.serialTransport === SERIAL_TRANSPORT_BT) {
+                Text('蓝牙串口走 SPP 透传：线路参数由对端设备决定，此处设置仅作记录。')
+                  .fontSize(FONT_XS)
+                  .fontColor(T_TEXT_MUTED)
+                  .width('100%')
+                  .margin({ bottom: SP_S })
+              }
               // 串口参数：波特率 / 数据位 / 停止位 / 校验 / 流控 + 终端字符集
               Row({ space: SP_M }) {
                 Column() {
@@ -2427,7 +2679,11 @@ export struct SessionDialogView {
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
-              Text('串口设备需暴露 /dev/tty* 节点并具备访问权限；常见波特率如 9600、19200、38400、57600、115200。')
+              Text(this.serialTransport === SERIAL_TRANSPORT_USB
+                ? 'USB 串口需配合 USB 转串口模块（CH340 / CP2102 等），首次访问该端口时系统会弹窗授权。'
+                : (this.serialTransport === SERIAL_TRANSPORT_BT
+                  ? '蓝牙串口需先在系统设置中与对端完成配对；对端必须监听标准 SPP 服务（RFCOMM）。'
+                  : '串口设备需暴露 /dev/tty* 节点并具备访问权限；常见波特率如 9600、19200、38400、57600、115200。'))
                 .fontSize(FONT_XS)
                 .fontColor(T_TEXT_MUTED)
                 .width('100%')

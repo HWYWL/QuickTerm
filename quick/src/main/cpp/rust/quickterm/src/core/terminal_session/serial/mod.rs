@@ -22,6 +22,10 @@ use crate::error::AppResult;
 use crate::observability::{StructuredLog, StructuredLogLevel, log_event};
 use tokio::sync::{Mutex as TokioMutex, mpsc};
 
+pub mod external;
+
+pub use external::{create_external_serial_session, feed_external_serial};
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SerialSessionConfig {
     pub name: String,
@@ -32,6 +36,15 @@ pub struct SerialSessionConfig {
     pub parity: String,
     pub flow_control: String,
     pub encoding: String,
+    /// Transport backend.
+    ///
+    /// * empty / `"posix"` — the session owns a POSIX device node under `/dev`.
+    ///   Only meaningful on desktop builds; inside the HarmonyOS app sandbox an
+    ///   app cannot open `/dev/tty*`, so this backend can never connect there.
+    /// * `"external"` — the byte stream is pumped in from the ArkTS layer, which
+    ///   bridges it to a USB serial port or a Bluetooth SPP socket.
+    #[serde(default)]
+    pub transport: String,
 }
 
 impl Default for SerialSessionConfig {
@@ -45,8 +58,15 @@ impl Default for SerialSessionConfig {
             parity: "none".to_string(),
             flow_control: "none".to_string(),
             encoding: String::new(),
+            transport: String::new(),
         }
     }
+}
+
+/// `true` when the config asks for the ArkTS-pumped transport rather than a
+/// local device node.
+pub fn is_external_transport(config: &SerialSessionConfig) -> bool {
+    config.transport.eq_ignore_ascii_case("external")
 }
 
 fn baud_to_speed(baud: u32) -> libc::speed_t {

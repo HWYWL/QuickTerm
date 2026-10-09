@@ -42,6 +42,8 @@ export const quickCreateSession: (configJson: string) => number;
 export const quickCreateTelnetSession: (configJson: string) => number;
 export const quickCreateSerialSession: (configJson: string) => number;
 export const quickListSerialPorts: () => string;
+// 把 USB 串口 / 蓝牙 SPP 收到的字节喂进外部传输串口会话（0 成功，-1 会话不存在）
+export const quickSerialFeed: (sessionId: string, data: Uint8Array) => number;
 export const quickWrite: (sessionId: string, data: Uint8Array) => number;
 export const quickResize: (sessionId: string, cols: number, rows: number) => number;
 export const quickAckOutput: (sessionId: string, bytes: number) => number;

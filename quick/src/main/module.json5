@@ -27,6 +27,16 @@
         "name": "ohos.permission.INTERNET"
       },
       {
+        "name": "ohos.permission.ACCESS_BLUETOOTH",
+        "reason": "$string:ACCESS_BLUETOOTH_reason",
+        "usedScene": {
+          "when": "inuse",
+          "abilities": [
+            "QuickAbility"
+          ]
+        }
+      },
+      {
         "name": "ohos.permission.KEEP_BACKGROUND_RUNNING",
         "reason": "$string:KEEP_BACKGROUND_RUNNING_reason",
         "usedScene": {

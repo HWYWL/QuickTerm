@@ -19,6 +19,10 @@
     {
       "name": "KEEP_BACKGROUND_RUNNING_reason",
       "value": "文件传输、会话录制、批量执行与容器操作需要在退到后台后继续运行，中断会造成传输失败与录制丢失"
+    },
+    {
+      "name": "ACCESS_BLUETOOTH_reason",
+      "value": "连接已配对的蓝牙串口设备，用于串口数据透传（SPP）"
     }
   ]
 }

@@ -49,6 +49,7 @@ extern "C" {
     int32_t quick_create_telnet_session(const char* config_json);
     int32_t quick_create_serial_session(const char* config_json);
     char* quick_list_serial_ports();
+    int32_t quick_serial_feed(const char* session_id, const uint8_t* data, int32_t len);
     void quick_free_string(char* s);
     int32_t quick_write(const char* session_id, const uint8_t* data, int32_t len);
     int32_t quick_resize(const char* session_id, int32_t cols, int32_t rows);
@@ -333,6 +334,35 @@ static napi_value QuickListSerialPorts(napi_env env, napi_callback_info info) {
     napi_value result;
     napi_create_string_utf8(env, out, NAPI_AUTO_LENGTH, &result);
     quick_free_string(out);
+    return result;
+}
+
+// ArkTS: quickSerialFeed(sessionId, data: Uint8Array): number
+// 把 USB 串口 / 蓝牙 SPP 收到的字节喂进外部传输串口会话（0 成功，-1 会话不存在）
+static napi_value QuickSerialFeed(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    size_t slen = 0;
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &slen);
+    std::string sid(slen, '\0');
+    napi_get_value_string_utf8(env, args[0], &sid[0], slen + 1, &slen);
+    bool is_typed = false;
+    napi_is_typedarray(env, args[1], &is_typed);
+    if (!is_typed) {
+        napi_value result;
+        napi_create_int32(env, -3, &result);
+        return result;
+    }
+    napi_typedarray_type ttype;
+    size_t len = 0;
+    void* data = nullptr;
+    napi_value ab;
+    napi_get_typedarray_info(env, args[1], &ttype, &len, &data, &ab, nullptr);
+    int32_t rc = quick_serial_feed(sid.c_str(), static_cast<const uint8_t*>(data),
+                                   static_cast<int32_t>(len));
+    napi_value result;
+    napi_create_int32(env, rc, &result);
     return result;
 }
 
@@ -1118,6 +1148,7 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickCreateTelnetSession", nullptr, QuickCreateTelnetSession, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickCreateSerialSession", nullptr, QuickCreateSerialSession, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickListSerialPorts", nullptr, QuickListSerialPorts, nullptr, nullptr, nullptr, napi_default, nullptr },
+    { "quickSerialFeed", nullptr, QuickSerialFeed, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickWrite", nullptr, QuickWrite, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickResize", nullptr, QuickResize, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickAckOutput", nullptr, QuickAckOutput, nullptr, nullptr, nullptr, napi_default, nullptr },
