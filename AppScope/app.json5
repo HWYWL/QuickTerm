@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.yi.term",
     "vendor": "黄文懿",
-    "versionCode": 8,
-    "versionName": "2.6.4",
+    "versionCode": 9,
+    "versionName": "2.7.0",
     "buildVersion": "1",
     "icon": "$media:layered_image",
     "label": "$string:app_name"

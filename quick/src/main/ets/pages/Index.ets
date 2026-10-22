@@ -234,6 +234,8 @@ struct Index {
   @StorageProp('themeVer') themeVer: number = 0;
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private context: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
+  // 分屏时右窗格的画布：分屏下两块画布各持一个上下文，绘制逻辑完全共用（见 paintPane）
+  private context2: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
   private encoder: util.TextEncoder = new util.TextEncoder();
 
@@ -242,6 +244,25 @@ struct Index {
   @State tabs: TermTab[] = [];
   @State activeTabId: string = '';
   @State activeTab: TermTab = new TermTab('', 'none', '');
+
+  // ── 分屏（左右双窗格）────────────────────────────────────────────────────
+  // 两个窗格各自持有标签 id，而不是只存「活动标签 + 另一个」：窗格位置是固定的，
+  // 若只记一个副标签，点右窗格时就只能把两边内容对调 —— 手感是「点哪边哪边就跳到左边」。
+  // 活动标签始终是两个之一（它决定键盘输入、选区、左侧 SFTP / 监控面板），
+  // 另一个窗格只做展示与点击（点它即把活动标签切过去）。
+  @State splitOn: boolean = false;
+  @State splitLeftId: string = '';
+  @State splitRightId: string = '';
+  @State splitRatio: number = 50;          // 左窗格宽度占比（%），拖动时钳制在 20–80
+  @State splitDividerHover: boolean = false;
+  private splitW: number[] = [0, 0];       // 两窗格画布宽（vp）
+  private splitH: number[] = [0, 0];       // 两窗格画布高（vp）
+  private splitDragStart: number = 50;     // 分隔条拖动起点占比
+  private splitAreaW: number = 0;          // 分屏区总宽（vp），拖动换算用
+  // paintFrame 的渲染目标。镜像字段（context / canvasW / canvasH / frame）在 paintPane
+  // 里临时切过去再还原 —— 绘制代码一行都不用改就能同时服务两块画布。
+  private drawTab: TermTab | null = null;
+  private renderIdle: boolean = false;     // 正在画非活动窗格（不画选区/搜索/迷你地图）
 
   // 活动标签镜像（@State 触发渲染；切换标签时与 TermTab 双向同步）
   @State status: string = '未连接';
@@ -1548,12 +1569,12 @@ struct Index {
     setInterval((): void => {
       if (this.isTerminalActive() && !this.isRdpActive() && this.activeTab.connected && this.showTerminal
         && !this.hasTextInputLayer()) {
-        this.getUIContext().getFocusController().requestFocus('terminal_area');
+        this.getUIContext().getFocusController().requestFocus(this.termAreaId());
       }
     }, 2000);
     setTimeout((): void => {
       if (this.isTerminalActive()) {
-        this.getUIContext().getFocusController().requestFocus('terminal_area');
+        this.getUIContext().getFocusController().requestFocus(this.termAreaId());
       }
       hilog.info(DOMAIN, 'quickcore', 'aboutToAppear ready');
     }, 500);
@@ -2065,6 +2086,9 @@ struct Index {
     tab.frame = frame;
     if (tab.id === this.activeTabId) {
       this.frame = frame;
+    }
+    // 分屏时非活动窗格就在屏幕上，它的输出同样要重绘
+    if (this.isVisibleTab(tab.id)) {
       this.scheduleDraw();
     }
   }
@@ -2303,9 +2327,14 @@ struct Index {
     if (id === this.activeTabId) {
       return;
     }
+    const prevActive = this.activeTabId; // 分屏里用它判断「刚才是哪一格」
     this.flushActive();
     // 无活动标签（''）：清空中栏镜像状态
     if (id === '') {
+      // 没有标签就没有分屏可言，先把两格收掉（否则分屏画布会继续画已销毁的标签）
+      this.splitOn = false;
+      this.splitLeftId = '';
+      this.splitRightId = '';
       this.activeTab = new TermTab('', 'none', '');
       this.activeTabId = '';
       this.hoveredName = '';
@@ -2359,6 +2388,199 @@ struct Index {
     this.loadActive();
     this.syncRecordingState();
     this.refreshEnvBanner();
+    // 分屏中切到「不在任一窗格」的标签：让它顶替刚才活动的那一格。
+    // 否则那个标签既不在屏幕上、又在接收键盘输入 —— 用户会觉得按键丢了。
+    if (this.splitOn && id !== this.splitLeftId && id !== this.splitRightId) {
+      if (prevActive === this.splitRightId) {
+        this.splitRightId = id;
+      } else {
+        this.splitLeftId = id;
+      }
+      setTimeout((): void => {
+        this.scheduleSplitResize();
+      }, 40);
+    }
+  }
+
+  // ── 分屏 ─────────────────────────────────────────────────────────────────
+  private tabById(id: string): TermTab | null {
+    if (id === '') {
+      return null;
+    }
+    const t = this.tabs.find((x: TermTab): boolean => x.id === id);
+    return t === undefined ? null : t;
+  }
+
+  /** 该标签当前是否出现在屏幕上（活动标签，或分屏中的任一窗格） */
+  private isVisibleTab(id: string): boolean {
+    if (id === this.activeTabId) {
+      return true;
+    }
+    return this.splitOn && (id === this.splitLeftId || id === this.splitRightId);
+  }
+
+  /** 键盘焦点所在的接收层 id：分屏时两块各有一个，否则只有主画布那个 */
+  private termAreaId(): string {
+    if (!this.splitOn) {
+      return 'terminal_area';
+    }
+    return this.activeTabId === this.splitLeftId ? 'terminal_area' : 'terminal_area_2';
+  }
+
+  private focusTermArea(): void {
+    try {
+      this.getUIContext().getFocusController().requestFocus(this.termAreaId());
+    } catch (e) {
+      // 焦点控制器在页面销毁后调用会抛，忽略即可
+    }
+  }
+
+  /**
+   * 开/关分屏。
+   *
+   * 开启条件刻意定为「两个已连接的终端标签」：分屏里没连上的窗格既不能输入也不会出字，
+   * 占着一半版面毫无意义。RDP/VNC 走独立弹窗、不占标签页，天然不参与分屏。
+   */
+  toggleSplit(): void {
+    if (this.splitOn) {
+      this.exitSplit();
+      return;
+    }
+    if (this.activeTab.kind !== 'terminal' || !this.activeTab.connected) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接一个终端会话' });
+      return;
+    }
+    const idx = this.tabs.findIndex((t: TermTab): boolean => t.id === this.activeTabId);
+    let pick: TermTab | null = null;
+    // 优先取标签栏里紧邻的（后面的先看），没有再看前面，最后兜底任意一个
+    for (let i = idx + 1; i < this.tabs.length && pick === null; i++) {
+      const t = this.tabs[i];
+      if (t.kind === 'terminal' && t.connected && t.id !== this.activeTabId) {
+        pick = t;
+      }
+    }
+    for (let i = idx - 1; i >= 0 && pick === null; i--) {
+      const t = this.tabs[i];
+      if (t.kind === 'terminal' && t.connected && t.id !== this.activeTabId) {
+        pick = t;
+      }
+    }
+    if (pick === null) {
+      this.getUIContext().getPromptAction().showToast({ message: '分屏需要至少两个已连接的终端标签' });
+      return;
+    }
+    this.splitLeftId = this.activeTabId;
+    this.splitRightId = pick.id;
+    this.splitRatio = 50;
+    this.splitOn = true;
+    // 两格宽度要等布局跑完 onAreaChange 才知道，按各自宽度同步 PTY 得等一帧
+    setTimeout((): void => {
+      this.syncSplitSize();
+      this.draw();
+      this.focusTermArea();
+    }, 80);
+  }
+
+  exitSplit(): void {
+    if (!this.splitOn) {
+      return;
+    }
+    this.splitOn = false;
+    this.splitLeftId = '';
+    this.splitRightId = '';
+    // 主画布重新挂载后由自己的 onAreaChange 写回 canvasW/H 并重算 PTY。
+    // 这里不主动 resize：此刻镜像尺寸还是半屏宽，先发一次只会把远端 PTY
+    // 按错误列数改一遍，再被 onAreaChange 改回来。
+    setTimeout((): void => {
+      this.draw();
+      this.focusTermArea();
+    }, 80);
+  }
+
+  /** 切换活动窗格：点哪格，键盘输入、选区、左侧面板就归哪格 */
+  focusPane(idx: number): void {
+    if (!this.splitOn) {
+      return;
+    }
+    const id = idx === 0 ? this.splitLeftId : this.splitRightId;
+    if (id === '' || id === this.activeTabId) {
+      return;
+    }
+    this.switchTab(id);
+    // 输入坐标换算与滚动条命中都读镜像尺寸，切过去后必须立刻指向新窗格
+    if (this.splitW[idx] > 0) {
+      this.canvasW = this.splitW[idx];
+      this.canvasH = this.splitH[idx];
+    }
+    this.onTerminalResize();
+    this.draw();
+    this.focusTermArea();
+  }
+
+  private splitResizePending: boolean = false;
+
+  /**
+   * 合并到下一帧再同步尺寸与重绘。
+   *
+   * 拖动分隔条时每帧都会变宽 → onAreaChange 会对两格各触发一次，逐次直接下发
+   * 会把一串 resize 叠到远端；这里只保证「停下来时一定是最终尺寸」。
+   */
+  private scheduleSplitResize(): void {
+    if (this.splitResizePending) {
+      return;
+    }
+    this.splitResizePending = true;
+    setTimeout((): void => {
+      this.splitResizePending = false;
+      if (!this.splitOn) {
+        return;
+      }
+      this.syncSplitSize();
+      this.draw();
+    }, 60);
+  }
+
+  /** 两格各自按自己的画布尺寸同步远端 PTY（分屏后每格的列数都只有原来一半） */
+  private syncSplitSize(): void {
+    const left = this.tabById(this.splitLeftId);
+    if (left !== null) {
+      this.resizePaneTo(left, this.splitW[0], this.splitH[0]);
+    }
+    const right = this.tabById(this.splitRightId);
+    if (right !== null) {
+      this.resizePaneTo(right, this.splitW[1], this.splitH[1]);
+    }
+  }
+
+  /**
+   * 按指定尺寸同步一个标签的 PTY 与前端网格。
+   *
+   * 与 onTerminalResize 是同一套算法，但**不复用**它：那边带 300ms 节流与「补发」逻辑，
+   * 是为单窗格反复 onAreaChange 设计的；分屏拖动分隔条时两格都要立即跟上，
+   * 走节流会出现「拖完了列数还是旧的」。
+   */
+  private resizePaneTo(tab: TermTab, w: number, h: number): void {
+    if (tab.kind !== 'terminal' || !tab.connected || tab.sessionId === '' || w <= 0 || h <= 0) {
+      return;
+    }
+    const cols = Math.max(20, Math.floor((w - TERM_PAD_L * 2) / this.cellW));
+    const rows = Math.max(8, Math.floor((h - TERM_PAD_T) / this.cellH));
+    const key = cols.toString() + 'x' + rows.toString();
+    const vt = tab.vt;
+    const vtStale = vt !== null && (vt.getCols() !== cols || vt.getRows() !== rows);
+    if (this.lastSizeBySid.get(tab.sessionId) === key && !vtStale) {
+      return;
+    }
+    try {
+      testNapi.quickResize(tab.sessionId, cols, rows);
+    } catch (e) {
+      hilog.warn(DOMAIN, 'quickcore', 'split resize failed: %{public}s', JSON.stringify(e));
+      return;
+    }
+    if (vt !== null) {
+      vt.resize(cols, rows);
+    }
+    this.lastSizeBySid.set(tab.sessionId, key);
   }
 
   // ── 连接管理 ───────────────────────────────────────────────────────────
@@ -3204,6 +3426,13 @@ struct Index {
     }
     const arr = this.tabs.filter((t: TermTab): boolean => t.id !== id);
     this.tabs = arr;
+    // 关掉的标签若在分屏里，直接退出分屏：只剩一格还占着半个版面没有意义，
+    // 而且分屏画布不能继续引用已销毁的标签对象
+    if (this.splitOn && (id === this.splitLeftId || id === this.splitRightId)) {
+      this.splitOn = false;
+      this.splitLeftId = '';
+      this.splitRightId = '';
+    }
     if (this.activeTabId === id) {
       // 切到相邻标签；无标签则回到空窗格
       this.switchTab(arr.length > 0 ? arr[arr.length - 1].id : '');
@@ -4735,7 +4964,7 @@ struct Index {
               hilog.info(DOMAIN, 'quickcore', 'hideTextInput err');
             }
             if (this.activeTabId === tab.id) {
-              this.getUIContext().getFocusController().requestFocus('terminal_area');
+              this.getUIContext().getFocusController().requestFocus(this.termAreaId());
             }
           }, 300);
         }
@@ -4820,6 +5049,9 @@ struct Index {
         tab.frame = frame;
         if (tab.id === this.activeTabId) {
           this.frame = frame;
+        }
+        // 分屏下两格都要刷新：非活动窗格虽然不接收输入，但它在屏幕上是活的
+        if (this.isVisibleTab(tab.id)) {
           this.scheduleDraw();
         }
         return;
@@ -7577,6 +7809,8 @@ struct Index {
       tab.frame = newFrame;
       if (isActive) {
         this.frame = tab.frame;
+      }
+      if (this.isVisibleTab(tab.id)) {
         this.scheduleDraw();
       }
     } else if (type === EVT_CONNECTED) {
@@ -7643,7 +7877,7 @@ struct Index {
             hilog.info(DOMAIN, 'quickcore', 'hideTextInput err');
             }
           if (this.activeTabId === tab.id) {
-            this.getUIContext().getFocusController().requestFocus('terminal_area');
+            this.getUIContext().getFocusController().requestFocus(this.termAreaId());
             }
         }, 300);
       }
@@ -7958,6 +8192,27 @@ struct Index {
         }
         return;
       }
+      // RDP：复用正式连接在连之前必做的那次证书预检（见 startConnectFlow 里同一调用）。
+      // 走同一条路才不会出现「测试说连不上、保存后却能连上」——能过这一关就说明
+      // DNS / TCP / TLS 全部正常，剩下的只有账号密码，那必须建完整会话才能验。
+      if (proto === 'rdp') {
+        const p = parseInt(s.port || '3389');
+        const port = isNaN(p) || p <= 0 || p > 65535 ? 3389 : p;
+        // 原生探测同步执行（内部 TCP 5s + 协商 8s 超时），直接调用会把「测试中…」冻住
+        // 而不刷新，先让出一帧再跑 —— 与「连接诊断」的证书探测同一处理。
+        setTimeout((): void => {
+          let result = '';
+          try {
+            const probe = testNapi.rdpProbeCertificate(s.host, port, s.host) as RdpCertProbe;
+            result = this.rdpTestResult(probe);
+          } catch (e) {
+            hilog.error(DOMAIN, 'quickcore', 'rdpProbeCertificate threw: %{public}s', JSON.stringify(e));
+            result = '连接失败：证书探测异常';
+          }
+          resolve(result);
+        }, 0);
+        return;
+      }
       if (proto !== 'ssh' && proto !== 'telnet' && proto !== 'serial') {
         resolve(proto.toUpperCase() + ' 连接暂未支持');
         return;
@@ -8022,6 +8277,41 @@ struct Index {
         testNapi.quickCreateSerialSession(JSON.stringify(cfg));
       }
     });
+  }
+
+  /**
+   * 把 RDP 证书预检结果翻成「测试连接」的结论。
+   *
+   * 判定口径与正式连接一致：真连之前跑的就是同一次预检，所以「预检通过」等价于
+   * 「真连时至少能走到认证那一步」。ok=false 时 errorCode 能区分**根本没连上**
+   * （-11 解析失败 / -12 端口不通）与**连上了但握手失败**（-17 / -22），两者对用户
+   * 的含义完全不同 —— 后者往往说明端口上根本不是 RDP 服务，不能说成网络不通。
+   */
+  private rdpTestResult(probe: RdpCertProbe): string {
+    if (probe === null) {
+      return '连接失败：证书探测无返回';
+    }
+    if (probe.ok && probe.fingerprintSha256.length > 0) {
+      return probe.riskFlags.length > 0 ? '连接成功（证书存在风险）' : '连接成功';
+    }
+    switch (probe.errorCode) {
+      case -11:
+        return '连接失败：无法解析主机名 ' + probe.host;
+      case -12:
+        return '连接失败：无法连接 ' + probe.host + ':' + probe.port + '（端口未开放或被拦截）';
+      case -13:
+        return '连接失败：已建立连接，但协商请求发送失败';
+      case -17:
+        return '连接失败：端口可达，但服务端未提供 TLS 证书（该端口可能不是 RDP 服务）';
+      case -22:
+        return '连接失败：端口可达，但 TLS 握手失败（该端口可能不是 RDP 服务）';
+      case 0:
+        // 握手成功但拿不到指纹：正式连接同样会拒绝（它要用指纹做 pin），这里如实报出来
+        return '连接失败：服务端证书信息不完整（未能读取指纹）';
+      default:
+        return '连接失败：' + (probe.errorMessage.length > 0
+          ? probe.errorMessage : ('错误码 ' + probe.errorCode));
+    }
   }
 
   finishTest(msg: string, doDisconnect: boolean): void {
@@ -11249,8 +11539,11 @@ struct Index {
     ctx.fillStyle = '#5A5A6A';
     ctx.fillText('-- 历史回看（新输出到达时保持位置，输入可返回实时） --',
       TERM_PAD_L, this.canvasH - 20);
-    // 迷你地图画在最后：要盖住上面那条滚动条（开启后由它的视口指示器接管）
-    this.drawMinimap(ctx);
+    // 迷你地图画在最后：要盖住上面那条滚动条（开启后由它的视口指示器接管）。
+    // 分屏下非活动窗格不画 —— 理由同 paintFrame 里那一处。
+    if (!this.renderIdle) {
+      this.drawMinimap(ctx);
+    }
   }
 
   // ── 日志迷你地图（插件 LOG_MINIMAP，panel 类，默认关闭）────────────────────
@@ -11529,7 +11822,68 @@ struct Index {
   // 所有 span 按 (row, col) × cell 网格绝对定位（CJK 宽字符不错位）；
   // 空白 cell 由 Rust 侧按 " " 归并下发（htop/btop 彩色面板背景完整）；
   // inverse 反显交换 fg/bg；默认前景 term-fg(#d4d4d4)；左 10px / 顶 8px 内边距
+  /**
+   * 重绘入口：单窗格画活动标签；分屏时两块画布各画自己那格。
+   *
+   * 两个窗格共用同一套绘制（paintFrame），非活动窗格只是跳过与焦点相关的东西 ——
+   * 选区、搜索高亮、迷你地图都只属于活动标签，画到另一个窗格里是错的。
+   */
   draw(): void {
+    if (!this.splitOn) {
+      this.paintPane(this.activeTab, this.context, this.canvasW, this.canvasH);
+      return;
+    }
+    const left = this.tabById(this.splitLeftId);
+    if (left !== null) {
+      this.paintPane(left, this.context, this.splitW[0], this.splitH[0]);
+    }
+    const right = this.tabById(this.splitRightId);
+    if (right !== null) {
+      this.paintPane(right, this.context2, this.splitW[1], this.splitH[1]);
+    }
+  }
+
+  /**
+   * 把绘制镜像字段切到目标窗格 → 跑一遍原有绘制 → 还原。
+   *
+   * 为什么不给绘制函数加参数：paintFrame 及它调用的 drawMinimap / drawHistoryView /
+   * 滚动条几何一共读了几十处 this.canvasW / this.frame，逐个改成参数既容易漏、
+   * 又会让「单窗格」这条主路径跟着一起冒险。这里只在入口处换一次镜像，
+   * 且还原放在 finally —— 绘制里抛异常也不能把镜像留在别的窗格上。
+   */
+  private paintPane(tab: TermTab, ctx: CanvasRenderingContext2D,
+                    w: number, h: number): void {
+    const prevCtx = this.context;
+    const prevW = this.canvasW;
+    const prevH = this.canvasH;
+    const prevFrame = this.frame;
+    const prevTab = this.drawTab;
+    const prevIdle = this.renderIdle;
+    this.context = ctx;
+    this.canvasW = w;
+    this.canvasH = h;
+    this.frame = tab.frame;
+    this.drawTab = tab;
+    this.renderIdle = tab.id !== this.activeTabId;
+    try {
+      this.paintFrame();
+    } finally {
+      this.context = prevCtx;
+      this.canvasW = prevW;
+      this.canvasH = prevH;
+      this.frame = prevFrame;
+      this.drawTab = prevTab;
+      this.renderIdle = prevIdle;
+    }
+  }
+
+  /** 本次绘制对应的标签（绘制期间由 paintPane 指向目标窗格） */
+  private paintTab(): TermTab {
+    return this.drawTab === null ? this.activeTab : this.drawTab;
+  }
+
+  /** 原 draw() 的绘制主体：逐格画文字。只读镜像字段，不关心自己落在哪块画布上。 */
+  private paintFrame(): void {
     const drawT0 = Date.now();
     const ctx = this.context;
     ctx.clearRect(0, 0, this.canvasW, this.canvasH); // 画布为纯内容层（背景由壁纸/蒙层提供）
@@ -11546,9 +11900,11 @@ struct Index {
     // 文件模块折叠：终端网格贴画布底部绘制（提示符落在命令行区域底部）
     const padTop = TERM_PAD_T;
     ctx.save();
-    ctx.translate(0, this.overscrollY);
-    // 搜索命中行高亮（视口行 r ↔ 全局行 scrollMax-viewOffset+r）
-    if (this.searchHitRows.length > 0 && this.searchTerm.length > 0) {
+    // 越过边界回弹的位移只属于正在被拖动的那一格，不能传染给另一个窗格
+    ctx.translate(0, this.renderIdle ? 0 : this.overscrollY);
+    // 搜索命中行高亮（视口行 r ↔ 全局行 scrollMax-viewOffset+r）。搜索目标是活动标签，
+    // 非活动窗格画上别人的命中行等于撒谎。
+    if (!this.renderIdle && this.searchHitRows.length > 0 && this.searchTerm.length > 0) {
       const base = this.frame.scrollMax - this.frame.viewOffset;
       ctx.fillStyle = '#54e8e85a';
       for (let r = 0; r < this.frame.rows; r++) {
@@ -11559,7 +11915,7 @@ struct Index {
       }
     }
     // 划选高亮（画在背景之上、文字之下；accent 40%）
-    if (this.hasActiveSelection()) {
+    if (!this.renderIdle && this.hasActiveSelection()) {
       const box = this.selNormalized();
       for (let r = box[0]; r <= box[2] && r < this.frame.rows; r++) {
         const from = r === box[0] ? box[1] : 0;
@@ -11575,7 +11931,8 @@ struct Index {
     for (let r = 0; r < segsAll.length; r++) {
       const segs = segsAll[r];
       const y = r * this.cellH + padTop;
-      const rowHl = this.hlCache[r] ?? [];
+      // 高亮缓存是按活动标签那屏算出来的行号，画到非活动窗格会错行：那一格按默认色画
+      const rowHl = this.renderIdle ? [] : (this.hlCache[r] ?? []);
       for (const seg of segs) {
         const x = TERM_PAD_L + seg.col * this.cellW;
         // inverse：交换前景/背景。默认色互换规则：
@@ -11627,8 +11984,9 @@ struct Index {
       }
     }
 
-    // 光标：三种样式（块状覆盖+反色字符 / 竖线 / 下划线），颜色可自定义
-    if (this.isTerminalActive() && this.activeTab.connected && this.cursorVisible
+    // 光标：三种样式（块状覆盖+反色字符 / 竖线 / 下划线），颜色可自定义。
+    // 分屏时两个窗格都画各自的光标：它们都是真实 shell 的落点，谁闪谁不闪由 cursorVisible 统一控制。
+    if (this.paintTab().kind === 'terminal' && this.paintTab().connected && this.cursorVisible
       && this.frame.cursorRow < this.frame.segs.length) {
       const cx = TERM_PAD_L + this.frame.cursorCol * this.cellW;
       const cy = this.frame.cursorRow * this.cellH + padTop;
@@ -11647,17 +12005,17 @@ struct Index {
       }
     }
 
-    if (!this.isTerminalActive() || !this.activeTab.connected) {
+    if (this.paintTab().kind !== 'terminal' || !this.paintTab().connected) {
       const empty = this.frame.lines.every((l: string): boolean => l.trim().length === 0);
       if (empty) {
         ctx.fillStyle = '#5A5A6A';
-        const hint = this.activeTab.status === '连接中...' ? '连接中...' : '未连接';
+        const hint = this.paintTab().status === '连接中...' ? '连接中...' : '未连接';
         ctx.fillText(hint, TERM_PAD_L, this.canvasH / 2 - 8);
       }
     }
 
     // 滚动条（右缘细条，有历史时显示；回看中高亮）
-    if (this.isTerminalActive() && this.frame.scrollMax > 0) {
+    if (this.paintTab().kind === 'terminal' && this.frame.scrollMax > 0) {
       const trackX = this.canvasW - 9;
       const trackTop = TERM_PAD_T + 4;
       const trackH = this.canvasH - TERM_PAD_T * 2 - 8;
@@ -11673,8 +12031,11 @@ struct Index {
     }
     ctx.restore();
     // 迷你地图画在最后：要盖住上面那条滚动条（开启后由它的视口指示器接管）；
-    // 放在 restore 之后，且计时包含它 —— 它也是这一帧的成本
-    this.drawMinimap(ctx);
+    // 放在 restore 之后，且计时包含它 —— 它也是这一帧的成本。
+    // 分屏下只画在活动窗格：它同时是拖动条，画两份会出现「拖左边却动了右边」。
+    if (!this.renderIdle) {
+      this.drawMinimap(ctx);
+    }
     const drawMs = Date.now() - drawT0;
     if (drawMs > 16) {
       hilog.info(DOMAIN, 'quickcore', 'draw slow %{public}dms rows=%{public}d cols=%{public}d segs=%{public}d',
@@ -13436,7 +13797,7 @@ struct Index {
     const ctx: UIContext = this.getUIContext();
     setTimeout((): void => {
       try {
-        ctx.getFocusController().requestFocus('terminal_area');
+        ctx.getFocusController().requestFocus(this.termAreaId());
       } catch (e) {
         // 组件尚未挂载完成时忽略，避免未捕获异常崩溃
       }
@@ -13648,7 +14009,7 @@ struct Index {
     const row = Math.max(0, Math.min(this.frame.rows - 1,
       Math.floor((y - TERM_PAD_T) / this.cellH)));
     if (e.type === TouchType.Down) {
-      this.getUIContext().getFocusController().requestFocus('terminal_area');
+      this.getUIContext().getFocusController().requestFocus(this.termAreaId());
       // 右缘条带（滚动条 / 迷你地图）：命中即进入拖动跳转。
       // 迷你地图开启时整条归它（46 宽 > 老的 26 容差），但走的仍是同一条
       // scrollbarDragging 通路 —— dragScrollbarTo 内部会转发到迷你地图的几何，
@@ -14360,6 +14721,9 @@ struct Index {
         .margin({ bottom: 2 })
         .alignItems(VerticalAlign.Center)
       }
+      if (this.splitOn) {
+        this.splitPanes()
+      } else {
       Stack() {
         Canvas(this.context)
           .width('100%')
@@ -14522,6 +14886,7 @@ struct Index {
       }
       .width('100%')
       .layoutWeight(1)
+      }
 
       // ── 触屏虚拟按键栏 ──
       // 放在画布**下方**：贴着软键盘弹出后所在的位置，拇指够得着；横向可滑，
@@ -14576,6 +14941,153 @@ struct Index {
 
   // 隧道配色与状态文案已抽出（MVVM 整改 P3）：
   //   model/remote/TunnelProtocol.ets  tunnelKindColorOf / tunnelStateColorOf / tunnelStateTextOf
+
+  // ── 分屏布局：左右两格 + 可拖动分隔条 ────────────────────────────────────
+  @Builder
+  splitPanes() {
+    Row() {
+      this.splitPane(0)
+      // 分隔条：拖动改两格宽度占比。与终端/SFTP 之间那条水平条的交互保持一致
+      Row()
+        .width(8)
+        .height('100%')
+        .hoverEffect(HoverEffect.None)
+        .backgroundColor(this.splitDividerHover ? '#4a90e255' : Color.Transparent)
+        .onHover((isHover: boolean): void => {
+          this.splitDividerHover = isHover;
+          if (isHover) {
+            cursorControl.setCursor(pointer.PointerStyle.RESIZE_LEFT_RIGHT);
+          } else {
+            cursorControl.restoreDefault();
+          }
+        })
+        .gesture(PanGesture({ direction: PanDirection.Horizontal, distance: 4 })
+          .onActionStart((_e: GestureEvent): void => {
+            this.splitDragStart = this.splitRatio;
+            cursorControl.setCursor(pointer.PointerStyle.RESIZE_LEFT_RIGHT);
+          })
+          .onActionUpdate((e: GestureEvent): void => {
+            if (this.splitAreaW <= 0) {
+              return;
+            }
+            const pct = this.splitDragStart + e.offsetX / this.splitAreaW * 100;
+            // 20vh 以下会窄到连 20 列都排不下，索性把两端钳住
+            this.splitRatio = Math.min(80, Math.max(20, pct));
+          })
+          .onActionEnd((_e: GestureEvent): void => {
+            cursorControl.restoreDefault();
+          })
+          .onActionCancel((): void => {
+            cursorControl.restoreDefault();
+          }))
+      this.splitPane(1)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .onAreaChange((_o: Area, n: Area): void => {
+      this.splitAreaW = n.width as number;
+    })
+  }
+
+  /**
+   * 一格：画布 + 输入层。
+   *
+   * 两格结构完全一致，只有画布上下文、焦点 id 与归属标签由 idx 决定 ——
+   * 分开写两套迟早出现「右边那格少接了一个手势」这种半残状态。
+   */
+  @Builder
+  splitPane(idx: number) {
+    Stack() {
+      Canvas(idx === 0 ? this.context : this.context2)
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.themeSolidTerm() ? T_TERM_BG : Color.Transparent)
+        .onReady((): void => {
+          this.applyTermPrefs();
+        })
+        .onAreaChange((_o: Area, n: Area): void => {
+          this.splitW[idx] = n.width as number;
+          this.splitH[idx] = n.height as number;
+          const mine = idx === 0 ? this.splitLeftId : this.splitRightId;
+          // 输入坐标换算读的是镜像尺寸，只有活动那格需要跟着变
+          if (mine === this.activeTabId) {
+            this.canvasW = this.splitW[idx];
+            this.canvasH = this.splitH[idx];
+          }
+          this.scheduleSplitResize();
+        })
+      // 输入层：与单窗格那层同样的职责（划选 / 键盘 / 轴事件 / 上下文菜单），
+      // 唯一的差别是每次交互前先把活动窗格切到自己
+      Text('')
+        .width('100%')
+        .height('100%')
+        .focusable(true)
+        .id(idx === 0 ? 'terminal_area' : 'terminal_area_2')
+        .onTouch((e: TouchEvent): void => {
+          this.focusPane(idx);
+          this.termTouch(e);
+        })
+        .onMouse((e: MouseEvent): void => {
+          if (e.button === MouseButton.Right && e.action === MouseAction.Press) {
+            this.focusPane(idx);
+            this.menuOpenedAt = Date.now();
+            this.menuMode = 'term';
+            this.setMenuPos(e.windowX, e.windowY);
+            this.reloadAiSettings();
+            this.showTermMenu = true;
+          }
+          if (e.button === MouseButton.Middle && e.action === MouseAction.Press
+            && this.pasteExtraShortcuts) {
+            this.focusPane(idx);
+            this.pasteToTerminal();
+          }
+        })
+        .gesture(LongPressGesture({ duration: 400 })
+          .onAction((g: GestureEvent): void => {
+            this.focusPane(idx);
+            // 滚动条拖动中不触发长按菜单（拖动时长按计时可能先到）
+            if (this.scrollbarDragging) {
+              return;
+            }
+            this.menuOpenedAt = Date.now();
+            const p = this.gestureWindowPos(g);
+            this.menuMode = 'term';
+            this.setMenuPos(p[0], p[1]);
+            this.reloadAiSettings();
+            this.showTermMenu = true;
+          }))
+        .gesture(PanGesture({ fingers: 2, direction: PanDirection.Vertical, distance: 8 })
+          .onActionStart((_e: GestureEvent): void => {
+            this.focusPane(idx);
+            this.scrollPanLast = 0;
+          })
+          .onActionUpdate((e: GestureEvent): void => {
+            this.scrollByPixel(-(e.offsetY - this.scrollPanLast));
+            this.scrollPanLast = e.offsetY;
+          }))
+        .onKeyPreIme((e: KeyEvent): boolean => {
+          this.focusPane(idx);
+          this.onKey(e);
+          return true;
+        })
+        .onAxisEvent((event: AxisEvent): void => {
+          this.focusPane(idx);
+          this.onTermAxisEvent(event);
+        })
+      // 非活动窗格压一条顶部提示边：两格都是终端时很容易忘了键盘在往哪一边发。
+      // 它不接收事件，不会挡掉划选。
+      if (this.activeTabId !== (idx === 0 ? this.splitLeftId : this.splitRightId)) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .border({ width: { top: 2 }, color: withAlpha(COL_ACCENT, 70) })
+          .hitTestBehavior(HitTestMode.None)
+      }
+    }
+    .layoutWeight(idx === 0 ? this.splitRatio : 100 - this.splitRatio)
+    .height('100%')
+    .clip(true)
+  }
 
   @Builder
   mainArea() {
@@ -17072,6 +17584,10 @@ struct Index {
               // 走默认分类：清掉侧栏 AI 面板可能留下的定位值
               this.uiPrefSel = -1;
               this.showUIPrefs = true;
+            },
+            splitOn: this.splitOn,
+            onToggleSplit: (): void => {
+              this.toggleSplit();
             },
             // 坐标已是标签下沿的窗口 vp 值（覆盖层与窗口同原点，不再做顶部避让补偿）
             onContextMenu: (id: string, x: number, y: number): void => {

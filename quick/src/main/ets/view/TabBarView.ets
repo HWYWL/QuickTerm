@@ -23,6 +23,11 @@ export struct TabBarView {
   onSelect: (id: string) => void = (_id: string) => {};
   onClose: (id: string) => void = (_id: string) => {};
   onSettings: () => void = () => {};
+  // 分屏开关：当前是否处于分屏 + 切换回调。
+  // 入口放在工具栏而不是标签右键菜单 —— 分屏是「视图形态」而不是某个标签的属性，
+  // 用户想找它时会先看工具栏。
+  @Prop splitOn: boolean = false;
+  onToggleSplit: () => void = () => {};
   // 资产大盘 / 容器管理 / 命令片段 / SSH 密钥这四个插件的入口回调已合并成上面的
   // onOpenPlugin（按插件 id 分派）—— 它们现在都只是「固定在工具栏上的一个插件图标」，
   // 不再各占一个专用回调，新增可打开的插件才不用再改这里
@@ -248,6 +253,16 @@ export struct TabBarView {
           })
         }
       }, (p: PluginDef): string => p.id)
+
+      // 分屏开关：1x2 网格图标 = 左右两格，与当前形态自解释。
+      // 只做形态切换，是否可用（要两个已连接的终端）由 Index 判断并给提示。
+      PressableIcon({
+        icon: $r('sys.symbol.rectangle_grid_1x2'),
+        tip: this.splitOn ? '退出分屏' : '左右分屏',
+        onTap: (): void => {
+          this.onToggleSplit();
+        },
+      })
 
       // 设置按钮（顶部工具栏齿轮；菜单由 Index 按本按钮窗口坐标自绘定位）
       PressableIcon({
