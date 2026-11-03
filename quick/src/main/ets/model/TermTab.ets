@@ -373,10 +373,13 @@ export class TermTab {
   netDown: string = '0 KB/s';
   netIface: string = '-';
   netHistory: number[] = [];
+  // 上传方向单独一条：双折线里 RX / TX 是两个独立序列，不能挤进同一个数组
+  netHistoryUp: number[] = [];
   // 本机（平板自身）网络——仅占位展示，与桌面版"本机"区块对齐
   localUp: string = '0 KB/s';
   localDown: string = '0 KB/s';
   localHistory: number[] = [];
+  localHistoryUp: number[] = [];
   diskList: DiskInfo[] = [];
   // 详细系统信息（EVT_SYSINFO 的 KEY=VALUE，手动触发一次性采集）
   sysKv: Record<string, string> = {};

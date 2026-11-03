@@ -120,9 +120,12 @@ export function parseMonitorText(tab: TermTab, text: string): void {
       const upRate = Math.max(0, (tx - tab.netPrev.tx) / dt);
       tab.netDown = FormatUtil.fmtRate(downRate);
       tab.netUp = FormatUtil.fmtRate(upRate);
-      // 采样入历史（保底窗口 60 个点，供 sparkline 渲染）
+      // 采样入历史（保底窗口 60 个点，供双折线渲染）。两个方向各存一条，
+      // 合成一条会把「下载 10M、上传 10K」画成一条锯齿，读不出是哪个方向
       tab.netHistory = tab.netHistory.concat(Math.min(1e6, downRate)).slice(-60);
+      tab.netHistoryUp = tab.netHistoryUp.concat(Math.min(1e6, upRate)).slice(-60);
       tab.localHistory = tab.localHistory.concat(0).slice(-60);
+      tab.localHistoryUp = tab.localHistoryUp.concat(0).slice(-60);
     }
     tab.lastMonitorTick = now;
     tab.netPrev = new NetCounter(rx, tx);
@@ -170,7 +173,10 @@ export function parseMonitorStats(tab: TermTab, text: string): void {
     tab.netDown = FormatUtil.fmtRate(s.network_summary.rx_bytes_per_sec);
     tab.netUp = FormatUtil.fmtRate(s.network_summary.tx_bytes_per_sec);
     tab.netHistory = tab.netHistory.concat(Math.min(1e6, s.network_summary.rx_bytes_per_sec)).slice(-60);
+    tab.netHistoryUp = tab.netHistoryUp.concat(
+      Math.min(1e6, s.network_summary.tx_bytes_per_sec)).slice(-60);
     tab.localHistory = tab.localHistory.concat(0).slice(-60);
+    tab.localHistoryUp = tab.localHistoryUp.concat(0).slice(-60);
   }
   if (s.networks !== undefined && s.networks !== null && s.networks.length > 0) {
     tab.netIface = s.networks[0].nic;

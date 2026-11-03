@@ -46,7 +46,7 @@ import { KeyEncoder } from '../model/KeyEncoder';
 import { KeyBarKey, KEYBAR_DEFAULT, parseKeyBarKeys } from '../model/KeyBar';
 import { T_TERM_BG, T_TERM_FG, T_BG_ROOT, T_BG_PANEL, T_BG_PANEL_ALT, T_BG_ELEVATED,
   T_BORDER_SUBTLE, T_BORDER_STRONG, T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S,
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, FONT_M, RAD_XS, RAD_S,
   T_BTN_SECONDARY, T_INPUT_BG, T_BTN_NEUTRAL, BTN_TYPE, DIALOG_W_S, DIALOG_MASK,
   withAlpha, blendHex,
   DUR_BASE, DUR_PANEL, CURVE_STD, CURVE_SCROLL, SP_S, SP_XS, SP_M, SP_XL, SP_L,
@@ -263,6 +263,16 @@ struct Index {
   // 里临时切过去再还原 —— 绘制代码一行都不用改就能同时服务两块画布。
   private drawTab: TermTab | null = null;
   private renderIdle: boolean = false;     // 正在画非活动窗格（不画选区/搜索/迷你地图）
+
+  // ── 演示增强：按键浮层 / 输入脉冲 / 专注模式 / 主题过渡 ────────────────────
+  // 按键浮层只显示**功能键与修饰键组合**，普通字符不进浮层 ——
+  // 屏幕录制（教学、演示）时如果把正文也打上去，输密码的过程会被一起播出去。
+  @State keyCastText: string = '';
+  @State keyCastAlpha: number = 0;
+  @State focusMode: boolean = false;
+  @State themeVeil: number = 0;
+  private keyCastTimer: number = -1;
+  private themeApplyCount: number = 0;     // 首次 applyAppTheme 是启动，不该闪屏
 
   // 活动标签镜像（@State 触发渲染；切换标签时与 TermTab 双向同步）
   @State status: string = '未连接';
@@ -923,6 +933,9 @@ struct Index {
     // 残留那层淡蒙层（弹窗会显得「不遮不挡」）。
     // 浅色档换成 35% 黑：九成黑是给深色表面配的，压在浅色面板外会黑得突兀。
     AppStorage.setOrCreate('themeMask', lightTone ? DIALOG_MASK_LIGHT : DIALOG_MASK);
+    // 颜色 token 没有可插值的中间态，切主题必然是一次硬切换；
+    // 用一层等于新底色的薄幕淡出把它包起来（见 flashThemeVeil）
+    this.flashThemeVeil();
   }
 
   // 当前壁纸是否为图片类（遮罩滑条仅图片壁纸时生效；纯色壁纸无需遮罩）
@@ -1594,6 +1607,7 @@ struct Index {
             active.localDown = this.fmtRate(downRate);
             active.localUp = this.fmtRate(upRate);
             active.localHistory = active.localHistory.concat(Math.min(1e6, downRate)).slice(-60);
+            active.localHistoryUp = active.localHistoryUp.concat(Math.min(1e6, upRate)).slice(-60);
             }
           this.statPrev = [rx, tx];
           this.statPrevTick = now;
@@ -2581,6 +2595,148 @@ struct Index {
       vt.resize(cols, rows);
     }
     this.lastSizeBySid.set(tab.sessionId, key);
+  }
+
+  // ── 演示增强：按键浮层 / 输入脉冲 / 主题过渡 ─────────────────────────────
+  /** 特殊键的可读名；普通可见字符返回空串（原因见 keyCastText 字段注释） */
+  private specialKeyName(code: number): string {
+    switch (code) {
+      case KeyCode.KEYCODE_ENTER:
+        return 'Enter';
+      case KeyCode.KEYCODE_ESCAPE:
+        return 'Esc';
+      case KeyCode.KEYCODE_TAB:
+        return 'Tab';
+      case KeyCode.KEYCODE_SPACE:
+        return 'Space';
+      case KeyCode.KEYCODE_DEL:
+        return '⌫';
+      case KeyCode.KEYCODE_FORWARD_DEL:
+        return 'Del';
+      case KeyCode.KEYCODE_INSERT:
+        return 'Ins';
+      case KeyCode.KEYCODE_MOVE_HOME:
+        return 'Home';
+      case KeyCode.KEYCODE_MOVE_END:
+        return 'End';
+      case KeyCode.KEYCODE_PAGE_UP:
+        return 'PgUp';
+      case KeyCode.KEYCODE_PAGE_DOWN:
+        return 'PgDn';
+      case KeyCode.KEYCODE_DPAD_UP:
+        return '↑';
+      case KeyCode.KEYCODE_DPAD_DOWN:
+        return '↓';
+      case KeyCode.KEYCODE_DPAD_LEFT:
+        return '←';
+      case KeyCode.KEYCODE_DPAD_RIGHT:
+        return '→';
+      case KeyCode.KEYCODE_F1:
+        return 'F1';
+      case KeyCode.KEYCODE_F2:
+        return 'F2';
+      case KeyCode.KEYCODE_F3:
+        return 'F3';
+      case KeyCode.KEYCODE_F4:
+        return 'F4';
+      case KeyCode.KEYCODE_F5:
+        return 'F5';
+      case KeyCode.KEYCODE_F6:
+        return 'F6';
+      case KeyCode.KEYCODE_F7:
+        return 'F7';
+      case KeyCode.KEYCODE_F8:
+        return 'F8';
+      case KeyCode.KEYCODE_F9:
+        return 'F9';
+      case KeyCode.KEYCODE_F10:
+        return 'F10';
+      case KeyCode.KEYCODE_F11:
+        return 'F11';
+      case KeyCode.KEYCODE_F12:
+        return 'F12';
+      default:
+        return '';
+    }
+  }
+
+  /** 字母 / 数字键位 → 字符。以 KeyCode 常量为基准，不硬编码键值 */
+  private alphaNumOf(code: number): string {
+    const letters: string[] = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+      'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z'];
+    const li = code - KeyCode.KEYCODE_A;
+    if (li >= 0 && li < letters.length) {
+      return letters[li];
+    }
+    const digits: string[] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+    const di = code - KeyCode.KEYCODE_0;
+    if (di >= 0 && di < digits.length) {
+      return digits[di];
+    }
+    return '';
+  }
+
+  /** 组合键标签；普通打字返回空串（不显示） */
+  private keyCastLabel(e: KeyEvent): string {
+    const special = this.specialKeyName(e.keyCode);
+    let base = special;
+    if (base === '') {
+      // 普通字符只在被 Ctrl / Alt 组合时出现：那是快捷键，不是正文
+      const ch = this.alphaNumOf(e.keyCode);
+      if (ch === '' || (!this.ctrlDown && !this.altDown)) {
+        return '';
+      }
+      base = ch;
+    }
+    let out = '';
+    if (this.ctrlDown) {
+      out += 'Ctrl+';
+    }
+    if (this.altDown) {
+      out += 'Alt+';
+    }
+    // 字母的 Shift 已体现在大小写上，不再重复标注
+    if (this.shiftDown && special !== '') {
+      out += 'Shift+';
+    }
+    return out + base;
+  }
+
+  private flashKeyCast(label: string): void {
+    if (label === '') {
+      return;
+    }
+    this.keyCastText = label;
+    this.keyCastAlpha = 1;
+    if (this.keyCastTimer >= 0) {
+      clearTimeout(this.keyCastTimer);
+    }
+    this.keyCastTimer = setTimeout((): void => {
+      this.keyCastTimer = -1;
+      animateTo({ duration: 280, curve: Curve.EaseOut }, (): void => {
+        this.keyCastAlpha = 0;
+      });
+    }, 520);
+  }
+
+  /**
+   * 主题切换过渡。
+   *
+   * 颜色 token 是 export let + 整树重建（见 Theme.ets 头部），没有可插值的中间态，
+   * 真做「颜色渐变」在这个架构里做不到。这里换一种诚实的做法：切换瞬间盖一层等于
+   * 新底色的薄幕再淡出，让硬切换读起来像一次转场。
+   */
+  private flashThemeVeil(): void {
+    this.themeApplyCount++;
+    if (this.themeApplyCount <= 1) {
+      return;   // 启动时那次应用不闪
+    }
+    this.themeVeil = 0.7;
+    setTimeout((): void => {
+      animateTo({ duration: 260, curve: Curve.EaseOut }, (): void => {
+        this.themeVeil = 0;
+      });
+    }, 16);
   }
 
   // ── 连接管理 ───────────────────────────────────────────────────────────
@@ -14152,12 +14308,16 @@ struct Index {
       return;
     }
     const bytes = this.encodeKey(e);
+    // 修饰键状态要在 clearStickyModifiers 之前取：粘滞 Ctrl 用完即撤，
+    // 撤完再读就只剩 "C"，浮层会显示成「C」而不是「Ctrl+C」
+    const castLabel = this.keyCastLabel(e);
     if (bytes.length > 0) {
       this.sendTermBytes(bytes);
       // 粘滞修饰键（按键栏上的 Ctrl/Alt）只作用一个键：软键盘这一下敲完就撤掉，
       // 否则它会一直挂着 —— 软键盘没有 up 事件来复位 ctrlDown
       this.clearStickyModifiers();
     }
+    this.flashKeyCast(castLabel);
   }
 
   onTerminalResize(): void {
@@ -14883,6 +15043,7 @@ struct Index {
         if (this.cdPopupOpen) {
           this.cdPopup()
           }
+        this.termOverlays()
       }
       .width('100%')
       .layoutWeight(1)
@@ -14892,7 +15053,8 @@ struct Index {
       // 放在画布**下方**：贴着软键盘弹出后所在的位置，拇指够得着；横向可滑，
       // 键位多于一屏时不必挤压。只在终端会话可用时出现（按键没有接收方时不显示）。
       // 键位表与默认值在 model/KeyBar.ets，设置页读同一张表
-      if (this.pluginOn(PLUGIN_KEYBAR) && this.isTerminalActive() && this.activeTab.connected) {
+      if (this.pluginOn(PLUGIN_KEYBAR) && this.isTerminalActive() && this.activeTab.connected
+        && !this.focusMode) {
         Scroll() {
           Row({ space: SP_XS }) {
             ForEach(parseKeyBarKeys(this.keyBarKeys), (k: KeyBarKey): void => {
@@ -14941,6 +15103,67 @@ struct Index {
 
   // 隧道配色与状态文案已抽出（MVVM 整改 P3）：
   //   model/remote/TunnelProtocol.ets  tunnelKindColorOf / tunnelStateColorOf / tunnelStateTextOf
+
+  // ── 终端浮层：按键提示 + 专注模式退出入口 ────────────────────────────────
+  // 两块画布各自调用：单窗格一次，分屏时只画在活动那格（见 splitPane 的调用条件）
+  @Builder
+  termOverlays() {
+    // 按键浮层：贴在终端底部居中。用 position 而不是对齐容器，
+    // 是因为终端 Stack 里其余浮层（搜索栏 / cd 补全）也是按坐标定位的
+    if (this.keyCastAlpha > 0.01) {
+      Row() {
+        Text(this.keyCastText)
+          .fontSize(FONT_M)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(COL_FG)
+          .maxLines(1)
+      }
+      .width(132)
+      .justifyContent(FlexAlign.Center)
+      .padding({ top: 6, bottom: 6 })
+      .backgroundColor(withAlpha(COL_PANEL, 92))
+      .borderRadius(RAD_S)
+      .border({ width: 1, color: withAlpha(COL_ACCENT, 120) })
+      .shadow({ radius: 12, color: withAlpha('#000000', 60), offsetX: 0, offsetY: 3 })
+      .opacity(this.keyCastAlpha)
+      .position({
+        x: Math.max(8, this.canvasW / 2 - 66),
+        y: Math.max(8, this.canvasH - 78)
+      })
+      .hitTestBehavior(HitTestMode.None)
+    }
+    // 专注模式的退出入口：标签栏此时已隐藏，没有这个按钮就只能靠杀进程
+    if (this.focusMode) {
+      Row({ space: SP_XS }) {
+        Text('退出专注')
+          .fontSize(FONT_XS)
+          .fontColor(COL_FG)
+      }
+      .padding({ left: SP_M, right: SP_M, top: 6, bottom: 6 })
+      .backgroundColor(withAlpha(COL_PANEL, 88))
+      .borderRadius(RAD_S)
+      .border({ width: 1, color: withAlpha(COL_BORDER, 80) })
+      .position({ x: Math.max(8, this.canvasW - 104), y: 10 })
+      .onClick((): void => {
+        this.toggleFocusMode();
+      })
+    }
+  }
+
+  /** 专注模式：隐藏功能栏 / 两侧面板 / 标签栏 / 按键栏，终端铺满 */
+  toggleFocusMode(): void {
+    if (!this.focusMode && (!this.isTerminalActive() || !this.activeTab.connected)) {
+      this.getUIContext().getPromptAction().showToast({ message: '请先连接会话' });
+      return;
+    }
+    this.focusMode = !this.focusMode;
+    // 画布尺寸变了：让 PTY 跟随新的行列数，否则铺满后内容仍按旧宽度换行
+    setTimeout((): void => {
+      this.onTerminalResize();
+      this.draw();
+      this.focusTermArea();
+    }, 120);
+  }
 
   // ── 分屏布局：左右两格 + 可拖动分隔条 ────────────────────────────────────
   @Builder
@@ -15074,6 +15297,10 @@ struct Index {
           this.focusPane(idx);
           this.onTermAxisEvent(event);
         })
+      // 按键浮层只画在活动窗格：它描述的是「键盘现在发给谁」
+      if (this.activeTabId === (idx === 0 ? this.splitLeftId : this.splitRightId)) {
+        this.termOverlays()
+      }
       // 非活动窗格压一条顶部提示边：两格都是终端时很容易忘了键盘在往哪一边发。
       // 它不接收事件，不会挡掉划选。
       if (this.activeTabId !== (idx === 0 ? this.splitLeftId : this.splitRightId)) {
@@ -17386,19 +17613,21 @@ struct Index {
       // 三栏布局（对应桌面版 app.slint）：左快速连接侧栏 / 中标签+终端+SFTP / 右运行状态
       Row() {
         // ── 最左：功能栏（窄图标条，常驻；侧栏折叠后它也是唯一恢复入口）────────
-        ActivityBar({
-          active: this.activityTab,
-          collapsed: this.sidebarCollapsed,
-          onSelect: (k: string): void => {
-            this.selectActivity(k);
-          },
-          onToggleSidebar: (): void => {
-            this.sidebarCollapsed = !this.sidebarCollapsed;
-          },
-        })
+        if (!this.focusMode) {
+          ActivityBar({
+            active: this.activityTab,
+            collapsed: this.sidebarCollapsed,
+            onSelect: (k: string): void => {
+              this.selectActivity(k);
+            },
+            onToggleSidebar: (): void => {
+              this.sidebarCollapsed = !this.sidebarCollapsed;
+            },
+          })
+        }
 
         // ── 左：功能面板（会话 / 文件 / 监控 / AI，由最左功能栏切换）──────────
-        if (!this.sidebarCollapsed) {
+        if (!this.sidebarCollapsed && !this.focusMode) {
           Column() {
             if (this.activityTab === ACT_FILES) {
               SftpTreePanel({
@@ -17568,6 +17797,7 @@ struct Index {
 
         // ── 中：标签栏 + 状态行 + 主区 ─────────────────────────────────────
         Column() {
+          if (!this.focusMode) {
           TabBarView({
             tabs: $tabs,
             activeId: $activeTabId,
@@ -17588,6 +17818,10 @@ struct Index {
             splitOn: this.splitOn,
             onToggleSplit: (): void => {
               this.toggleSplit();
+            },
+            focusMode: this.focusMode,
+            onToggleFocus: (): void => {
+              this.toggleFocusMode();
             },
             // 坐标已是标签下沿的窗口 vp 值（覆盖层与窗口同原点，不再做顶部避让补偿）
             onContextMenu: (id: string, x: number, y: number): void => {
@@ -17619,6 +17853,7 @@ struct Index {
               this.openPlugin(id);
             },
           })
+          }
           // 录制状态条：任一会话在录制时常驻显示（当前会话给出时长与停止入口）
           if (this.recordingTabIds().length > 0) {
             RecBarView({
@@ -17655,7 +17890,7 @@ struct Index {
         .backgroundColor(Color.Transparent) // SFTP 主区：壁纸模式下透出蒙层
 
         // ── 右：运行状态 ───────────────────────────────────────────────────
-        if (!this.monitorCollapsed) {
+        if (!this.monitorCollapsed && !this.focusMode) {
           MonitorRail({
             collapsed: $monitorCollapsed,
             tab: this.activeTab,
@@ -18741,6 +18976,17 @@ struct Index {
         .shadow({ radius: 10, color: withAlpha('#000000', 45), offsetX: 0, offsetY: 2 })
         .position({ x: this.sftpDragX + 12, y: this.sftpDragY - 14 })
         .hitTestBehavior(HitTestMode.None)
+      }
+
+      // 主题切换薄幕：盖在最上层，切换瞬间铺一层新底色再淡出。
+      // 必须在最后：早于任何一个浮层都会被它自己盖住，转场就成了「先亮一下再切」。
+      if (this.themeVeil > 0.01) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor(this.themeRootBg)
+          .opacity(this.themeVeil)
+          .hitTestBehavior(HitTestMode.None)
       }
     }
     .width('100%')

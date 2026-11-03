@@ -9,7 +9,9 @@ import { TermTab, ProcRow, GpuRow, NpuRow } from '../model/TermTab';
 import { RedisInfo, RedisClientRow } from '../model/remote/RedisProtocolParser';
 import { T_BG_ROOT, T_BORDER_SUBTLE,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
-  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S, RAD_XS, RAD_S, SP_XS, SP_S, SP_M } from '../model/Theme';
+  T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S,
+  RAD_XS, RAD_S, SP_XS, SP_S, SP_M } from '../model/Theme';
+import { FormatUtil } from '../model/FormatUtil';
 import { percentText } from './DockerDialog';
 import { APP_VERSION } from '../model/Version';
 
@@ -287,11 +289,26 @@ struct RedisClientLine {
   }
 }
 
-// 网络块：↑速率 ↓速率 + 网卡名 + 历史柱状图（按窗口最大值归一化）
+// 网络块（远端）：双折线卡片 —— 下载 / 上传分列，RX / TX 两条曲线共用刻度。
+//
+// 与旧版柱状图不只是外观差别：柱图只有一条序列（只有下载），上传方向根本看不出来，
+// 「下载 10M、上传 10K」会被画成一条锯齿，读者无从判断是哪个方向。这里两条曲线
+// 同一刻度叠画，量级对比一眼可见，右侧再给峰值与时间窗，解释窗口有多长。
+//
+// 曲线用 Polyline 而不是 Canvas：Canvas 是命令式绘制，数据变了不会自己重画，
+// 还得挂定时器或 @Watch 去触发；Polyline 的点集直接由 @ObjectLink 的数据算出来，
+// 每次重建就是最新状态，不额外持有绘制上下文。
 @Component
 struct NetGraph {
   @ObjectLink tab: TermTab;
   local: boolean = false;
+  // 折线所在的像素宽度，由 onAreaChange 量出来：侧栏可折叠/可调宽，写死会错位
+  @State chartW: number = 160;
+
+  private chartH: number = 40;
+  // 采样节奏：远端监控每 2s 一轮（见 Index 的 monitorTimer，查询间隔 2000ms）
+  private sampleSec: number = 2;
+  private sampleMax: number = 60;
 
   upText(): string {
     return this.local ? this.tab.localUp : this.tab.netUp;
@@ -305,12 +322,68 @@ struct NetGraph {
     return this.local ? '' : this.tab.netIface;
   }
 
-  history(): number[] {
+  private downSeries(): number[] {
     return this.local ? this.tab.localHistory : this.tab.netHistory;
   }
 
-  barH(v: number): number {
-    const hist = this.history();
+  private upSeries(): number[] {
+    return this.local ? this.tab.localHistoryUp : this.tab.netHistoryUp;
+  }
+
+  private peakRaw(): number {
+    let m = 0;
+    const down = this.downSeries();
+    for (let i = 0; i < down.length; i++) {
+      if (down[i] > m) {
+        m = down[i];
+      }
+    }
+    const up = this.upSeries();
+    for (let i = 0; i < up.length; i++) {
+      if (up[i] > m) {
+        m = up[i];
+      }
+    }
+    return m;
+  }
+
+  /** 归一化刻度：空载时也按 1 KB/s 撑开，否则几个字节的噪声会被放大成满屏锯齿 */
+  private scaleMax(): number {
+    const p = this.peakRaw();
+    return p < 1024 ? 1024 : p;
+  }
+
+  private pointsOf(up: boolean): number[][] {
+    const hist = up ? this.upSeries() : this.downSeries();
+    const w = this.chartW > 0 ? this.chartW : 160;
+    const h = this.chartH;
+    const count = Math.min(this.sampleMax, hist.length);
+    const pts: number[][] = [];
+    if (count < 2) {
+      // 一个点连不成线：给一条贴底的直线，免得 Polyline 拿到空数组
+      return [[0, h - 1], [w, h - 1]];
+    }
+    const max = this.scaleMax();
+    const stepX = w / (count - 1);
+    const inner = h - 4;
+    for (let i = 0; i < count; i++) {
+      const v = hist[hist.length - count + i];
+      pts.push([i * stepX, h - 2 - Math.min(1, v / max) * inner]);
+    }
+    return pts;
+  }
+
+  private peakText(): string {
+    return FormatUtil.fmtRate(this.peakRaw());
+  }
+
+  private windowText(): string {
+    const n = Math.min(this.sampleMax, this.downSeries().length);
+    return (n * this.sampleSec / 60).toFixed(1) + ' 分钟';
+  }
+
+  private barH(v: number): number {
+    const hist = this.downSeries();
     let max = 1024;
     for (const h of hist) {
       if (h > max) {
@@ -320,7 +393,9 @@ struct NetGraph {
     return Math.max(2, Math.min(46, v / max * 46));
   }
 
-  build() {
+  /** 本机块保持原样：它只有本机收发的粗略采样，没有「全部网卡」这种聚合语义 */
+  @Builder
+  localBars() {
     Column() {
       Row() {
         Text('↑')
@@ -338,17 +413,11 @@ struct NetGraph {
           .fontSize(FONT_XS)
           .fontColor(T_TEXT_SECONDARY)
           .margin({ left: 2 })
-        Blank()
-        if (this.ifaceText() !== '') {
-          Text(this.ifaceText())
-            .fontSize(FONT_XS)
-            .fontColor(T_TEXT_MUTED)
-        }
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
       Row() {
-        ForEach(this.history(), (v: number, i: number) => {
+        ForEach(this.downSeries(), (v: number, i: number) => {
           Column()
             .width(3)
             .height(this.barH(v))
@@ -358,8 +427,91 @@ struct NetGraph {
         }, (v: number, i: number): string => 'sp' + i + '_' + v.toFixed(0))
       }
       .width('100%')
-      .height(48)
+      .height(44)
       .alignItems(VerticalAlign.Bottom)
+    }
+    .width('100%')
+  }
+
+  @Builder
+  netCard() {
+    Column({ space: 2 }) {
+      // 第一行与 StatRow / TrendRow 同构：左侧固定宽标签，右侧读数。
+      // 不再用「两个深色圆角块」—— 监控栏里没有一个区块是卡片式容器，
+      // 单独铺两块底色会让这一节看起来像从别的应用截过来的。
+      Row() {
+        Text('网络')
+          .fontSize(FONT_XS)
+          .fontColor(T_TEXT_SECONDARY)
+          .width(52)
+          .maxLines(1)
+        Text('↓ ' + this.downText())
+          .fontSize(FONT_XS)
+          .fontColor(T_ACCENT)
+          .maxLines(1)
+        Blank()
+        Text('↑ ' + this.upText())
+          .fontSize(FONT_XS)
+          .fontColor(T_SUCCESS)
+          .maxLines(1)
+      }
+      .width('100%')
+      .height(20)
+      .alignItems(VerticalAlign.Center)
+
+      // 曲线直接落在面板底色上，不铺背景、不描边、不切圆角：
+      // 与上面的 CPU / 内存趋势条保持同一种「贴在面板上」的观感
+      Stack() {
+        Polyline()
+          .points(this.pointsOf(false))
+          .fillOpacity(0)
+          .stroke(T_ACCENT)
+          .strokeWidth(1.2)
+          .width(this.chartW)
+          .height(this.chartH)
+        Polyline()
+          .points(this.pointsOf(true))
+          .fillOpacity(0)
+          .stroke(T_SUCCESS)
+          .strokeWidth(1.2)
+          .width(this.chartW)
+          .height(this.chartH)
+      }
+      .width('100%')
+      .height(this.chartH)
+      .clip(true)
+      .onAreaChange((_o: Area, n: Area): void => {
+        this.chartW = n.width as number;
+      })
+
+      // 口径与峰值：与其余辅助文字同档（FONT_XS + muted），不抢读数
+      Row() {
+        Text('全部网卡 · 近 ' + this.windowText())
+          .fontSize(FONT_XS)
+          .fontColor(T_TEXT_MUTED)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Text('峰值 ' + this.peakText())
+          .fontSize(FONT_XS)
+          .fontColor(T_TEXT_MUTED)
+          .maxLines(1)
+      }
+      .width('100%')
+      .height(16)
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  build() {
+    Column() {
+      if (this.local) {
+        this.localBars()
+      } else {
+        this.netCard()
+      }
     }
     .width('100%')
   }

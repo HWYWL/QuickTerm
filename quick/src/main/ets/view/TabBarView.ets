@@ -28,6 +28,9 @@ export struct TabBarView {
   // 用户想找它时会先看工具栏。
   @Prop splitOn: boolean = false;
   onToggleSplit: () => void = () => {};
+  // 专注模式：进入后本组件连同两侧面板一起隐藏，退出入口由终端区的浮标提供
+  @Prop focusMode: boolean = false;
+  onToggleFocus: () => void = () => {};
   // 资产大盘 / 容器管理 / 命令片段 / SSH 密钥这四个插件的入口回调已合并成上面的
   // onOpenPlugin（按插件 id 分派）—— 它们现在都只是「固定在工具栏上的一个插件图标」，
   // 不再各占一个专用回调，新增可打开的插件才不用再改这里
@@ -253,6 +256,15 @@ export struct TabBarView {
           })
         }
       }, (p: PluginDef): string => p.id)
+
+      // 专注模式：只留终端，其余 UI 全隐。图标用「收到一行」的展开语义
+      PressableIcon({
+        icon: $r('sys.symbol.arrow_up_to_line'),
+        tip: '专注模式',
+        onTap: (): void => {
+          this.onToggleFocus();
+        },
+      })
 
       // 分屏开关：1x2 网格图标 = 左右两格，与当前形态自解释。
       // 只做形态切换，是否可用（要两个已连接的终端）由 Index 判断并给提示。

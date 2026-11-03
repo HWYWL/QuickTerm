@@ -7,7 +7,7 @@
 
 - **应用名**：QuickTerm
 - **Bundle Name**：`com.yi.term`
-- **版本**：2.7.0（versionCode 9）
+- **版本**：2.7.1（versionCode 10）
 - **支持设备**：`tablet`、`2in1`
 - **运行平台**：HarmonyOS，`targetSdkVersion 6.1.1(24)` / `compatibleSdkVersion 6.1.0(23)`
 
@@ -43,7 +43,7 @@
 | --- | --- |
 | **SSH** | 基于 `russh` 的完整实现，支持密码 / 公钥认证、跳板机（Proxy Jump）、`~/.ssh/config` 解析 |
 | **Telnet** | 支持自动登录配置、启动命令、终端字符集协商 |
-| **串口** | 波特率 / 数据位 / 停止位 / 校验可配；三种传输方式 —— **本机设备**（`/dev` 节点）、**USB 串口**（自动枚举端口，需 USB 转串口模块）、**蓝牙串口 SPP**（从已配对设备中选择），后两者双向透传 |
+| **串口** | 波特率 / 数据位 / 停止位 / 校验可配；三种传输方式 —— **USB 串口**（自动枚举端口，需 USB 转串口模块）、**蓝牙串口 SPP**（从已配对设备中选择），两者双向透传；**本机设备**（`/dev` 节点）受沙箱限制实际不可用，仅为兼容保留 |
 | **RDP** | 真实 FreeRDP 3.x 适配器 + 原生 GL 渲染，支持硬解（VideoToolbox 等）/ FFmpeg 软解后备 |
 | **VNC** | 自研 RFB 引擎，支持 ZRLE 等编码、`DES` 认证、证书探测与传输层复用 |
 | **Redis** | RESP 直连（`RedisClient`，**不依赖远端 `redis-cli`**），支持单机 / 集群与经跳板机的本地转发；终端内直接执行命令，右栏显示版本、运行时长、客户端数、键数、内存等运行状态与 `CLIENT LIST` 连接详情 |
@@ -79,13 +79,16 @@
 - 视频背压控制与性能计数器（`video_backpressure_controller` / `video_perf_counters`）
 - 剪贴板双向桥接（文本）；文件剪贴板桥（`rdp_file_clipboard_bridge`）原生已备，界面尚未接入
 - 键盘捕获（含 RDP 键盘捕获专用路径）；远程光标快照（`rdpGetRemoteCursor`）原生已备，界面尚未接入
+- VNC 局部显示区域（`vncSelectDisplayRegion`）、RDP 显示布局请求（`rdpRequestDisplayLayout`）
+  原生已备，界面尚未接入；文件剪贴板目前只有「本地 → 远端」一个方向（`rdpSetClipboardFiles`）
 - RDP 诊断 HUD（`RdpDiagnosticsHud`），可实时查看连接与解码指标
 
 ### 运维辅助
 
 - 系统信息面板（`SysInfoDialog` / `SysInfoState`）
 - 实时监控面板（`MonitorPanel` / `MonitorDialog`）与仪表盘（`DashboardDialog`），
-  含 CPU / 内存 / 网络 / 磁盘 / 进程，以及加速卡与容器（见下）
+  含 CPU / 内存 / 网络 / 磁盘 / 进程，以及加速卡与容器（见下）；网络区按**下载 / 上传两条
+  曲线**分列（RX 蓝、TX 绿，共用刻度），并给出峰值与采样时间窗
 - 加速卡监控：NVIDIA GPU 与核显（Intel / AMD APU / ARM 上的 Mali、Adreno、Rockchip，
   纯 sysfs 探测，`monitoring/gpu`）、昇腾 NPU（`monitoring/ascend_npu`）的利用率、
   显存、温度、功耗，随监控面板 10s 轮询；ARM 平台远端装了 `inxi` 时自动用它补齐
@@ -237,7 +240,10 @@ rustup target add aarch64-unknown-linux-ohos
 ## 说明与限制
 
 - 目前为**单页面应用**（`pages/Index`），设置类功能均以对话框/面板形式承载。
-- 本机 PTY 终端未在此平台上实现，终端类会话支持 **串口** 与 **Telnet**。
+- 本机 PTY 终端未在此平台上实现（沙箱内无法创建 PTY）。当前终端类会话覆盖 **SSH** / **Telnet** /
+  **串口**（本机 / USB / 蓝牙 SPP）/ **Redis**，远程桌面覆盖 **RDP** / **VNC**。
+- **分屏**仅支持左右两格，状态不跨重启保留；非活动窗格只做渲染与点击聚焦，
+  划选、搜索与迷你地图只作用于活动窗格（这些状态按标签归属，不随窗格复制）。
 - HarmonyOS 沙箱内应用访问不到 `/dev/tty*`，串口实际可用的是 **USB 串口**（`@ohos.usbManager.serial`，
   API 19+，需 USB 转串口模块，首次访问端口由系统弹窗授权）与 **蓝牙串口 SPP**（`@ohos.bluetooth.socket`）；
   「本机设备」传输方式仅为兼容保留。USB 传输方式下流控不生效（由系统串口能力驱动）。
@@ -259,6 +265,23 @@ rustup target add aarch64-unknown-linux-ohos
 > 每节正文可直接复用作应用市场的「更新说明」，建议按 `新增` / `优化` / `修复` 归类，
 > 避免出现无法核实的话术。
 
+### 2.7.1（versionCode 10）
+
+**新增**
+
+- **按键浮层**：按下功能键或 Ctrl / Alt 组合键时，终端底部浮出按键名（`Ctrl+C`、`Esc`、`↑` 等）
+  并自动淡出，录屏、教学时能看清每一步操作。普通字符不显示 —— 避免把输入的密码投到屏幕上。
+- **专注模式**：标签栏工具栏一键隐藏功能栏、两侧面板、标签栏与触屏按键栏，终端铺满整屏；
+  右上角保留「退出专注」浮标。切换后按新尺寸重排远端 PTY，不会停在旧宽度换行。
+
+**优化**
+
+- 切换外观主题时增加一次淡出过渡。颜色 token 通过整树重建生效、没有可插值的中间态，
+  因此改用「盖一层等于新底色的薄幕再淡出」，把硬切换变成一次转场。
+
+<details>
+<summary>历史版本（2.7.0 及更早）</summary>
+
 ### 2.7.0（versionCode 9）
 
 **新增**
@@ -270,14 +293,16 @@ rustup target add aarch64-unknown-linux-ohos
   - 中间分隔条可拖动，两格宽度在 20%–80% 之间调整，拖动后两侧按新宽度重新换行。
   - 关闭任一格所在的标签会自动退出分屏。
 
+**优化**
+
+- 监控栏网络区改为**下载 / 上传双曲线**（RX 蓝、TX 绿，共用刻度），并显示峰值与采样时间窗。
+  此前上传方向没有历史序列，图上只有一条下载曲线，「下载很大、上传很小」读不出方向。
+
 **修复**
 
 - 修复 RDP 会话点「测试连接」提示「RDP 连接暂未支持」的问题：测试改为复用正式连接前
   的证书预检，能区分「主机名解析失败」「端口未开放」「不是 RDP 服务」「证书存在风险」
   等具体情况，不再只有一句笼统提示。
-
-<details>
-<summary>历史版本（2.6.4 及更早）</summary>
 
 ### 2.6.4（versionCode 8）
 
