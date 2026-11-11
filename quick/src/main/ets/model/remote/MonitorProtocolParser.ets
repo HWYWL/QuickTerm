@@ -9,7 +9,7 @@
 import { TermTab, ProcRow } from '../TermTab';
 import { DiskInfo, NetCounter } from '../Types';
 import { FormatUtil } from '../FormatUtil';
-import { RemoteMonitorStats, TREND_INTERVAL_MS, TREND_POINTS } from './MonitorStatsTypes';
+import { RemoteMonitorStats, RemoteDiskStats, TREND_INTERVAL_MS, TREND_POINTS } from './MonitorStatsTypes';
 
 /**
  * 解析 /proc 文本样本（cpu 行 + meminfo + net/dev + `__DF__` 后的 df 输出），
@@ -21,6 +21,10 @@ export function parseMonitorText(tab: TermTab, text: string): void {
   const mem: Map<string, number> = new Map();
   const netRxTx: Map<string, number[]> = new Map();
   const disks: DiskInfo[] = [];
+  // 整盘汇总：按挂载点去重（旧文本协议拿不到设备名，只能做到这一步）
+  const diskMountSeen: Set<string> = new Set<string>();
+  let diskUsedBytes = 0;
+  let diskTotalBytes = 0;
   let inDf = false;
   for (const raw of lines) {
     const line = raw.trim();
@@ -47,6 +51,13 @@ export function parseMonitorText(tab: TermTab, text: string): void {
         if (sizeKb > 0) {
           disks.push(new DiskInfo(path, FormatUtil.fmtSize(availKb * 1024), FormatUtil.fmtSize(sizeKb * 1024),
             Math.min(1, Math.max(0, (sizeKb - availKb) / sizeKb))));
+          // 整盘汇总：同一条 df 输出里同一个挂载点只算一次（旧文本协议没有设备名，
+          // 只能按挂载点去重），已用 = 总量 - 可用
+          if (!diskMountSeen.has(path)) {
+            diskMountSeen.add(path);
+            diskTotalBytes += sizeKb * 1024;
+            diskUsedBytes += (sizeKb - availKb) * 1024;
+          }
         }
       }
       continue;
@@ -131,6 +142,52 @@ export function parseMonitorText(tab: TermTab, text: string): void {
     tab.netPrev = new NetCounter(rx, tx);
   }
   tab.diskList = disks.slice(0, 8);
+  tab.diskUsedBytes = diskUsedBytes;
+  tab.diskTotalBytes = diskTotalBytes;
+  tab.diskUsage = diskTotalBytes > 0
+    ? Math.min(100, Math.max(0, Math.round(diskUsedBytes / diskTotalBytes * 100)))
+    : 0;
+}
+
+/**
+ * 整盘用量汇总：按「设备」去重后把各文件系统的已用 / 容量相加。
+ *
+ * 为什么按设备去重，而不是按分区或挂载点：
+ *  - 同一块盘的多个分区（/dev/sda1、/dev/sda2…）设备名不同，会被正确累加；
+ *  - btrfs 子卷、bind mount 会让同一个设备出现在多个挂载点上（findmnt 的 SOURCE
+ *    还带 /dev/sda1[/@home] 这种子卷后缀），不去重就会把同一块盘算两遍。
+ *
+ * 百分比 = Σ已用 / Σ(已用+可用)，与 df 的 Use% 同一口径：
+ * 既不是各分区百分比的算术平均（小分区会被放大），也不是取最满的分区
+ * （一块 8T 盘会被 20G 的 /boot 带偏）。
+ */
+function applyDiskSummary(tab: TermTab, disks: RemoteDiskStats[]): void {
+  let used = 0;
+  let total = 0;
+  const seen: Set<string> = new Set<string>();
+  for (const d of disks) {
+    const capacity = d.used + d.available;
+    if (capacity <= 0) {
+      continue;
+    }
+    const key = diskDeviceKey(d.device);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    used += d.used;
+    total += capacity;
+  }
+  tab.diskUsedBytes = used;
+  tab.diskTotalBytes = total;
+  tab.diskUsage = total > 0 ? Math.min(100, Math.max(0, Math.round(used / total * 100))) : 0;
+}
+
+/** findmnt 的 btrfs 子卷 SOURCE 形如 /dev/sda1[/@home]，取方括号前的设备名 */
+function diskDeviceKey(device: string): string {
+  const d = device.trim();
+  const bracket = d.indexOf('[');
+  return bracket > 0 ? d.substring(0, bracket) : d;
 }
 
 /**
@@ -191,6 +248,7 @@ export function parseMonitorStats(tab: TermTab, text: string): void {
       }
     }
     tab.diskList = list.slice(0, 8);
+    applyDiskSummary(tab, s.disks);
   }
   // 趋势入栈：10s 一点（监控 2s 一轮，逐轮入栈会把 30 点窗口压成 1 分钟）
   const nowTick = Date.now();
@@ -242,8 +300,8 @@ export function parseProcsText(tab: TermTab, text: string): void {
     row.command = parts.slice(4).join(' ');
     row.cpuV = Math.min(100, Math.max(0, cpuV));
     rows.push(row);
-    if (rows.length >= 15) {
-      break; // 远端 head -n 16 已限 top-15，此处兜底
+    if (rows.length >= 7) {
+      break; // 远端 head -n 8 已限 top-7，此处兜底
     }
   }
   tab.procs = rows;

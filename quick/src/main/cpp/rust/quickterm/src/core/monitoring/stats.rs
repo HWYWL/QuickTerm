@@ -79,6 +79,10 @@ pub struct DiskInfo {
     pub device: String,
     pub mount: String,
     pub total: u64,
+    /// 已用字节（df / findmnt 的 USED 列）。不能拿 total - available 顶替：
+    /// 文件系统的保留块（ext4 默认 5%）算在 total 里却不在 available 里，
+    /// 相减会把保留块当成已用，整盘百分比会凭空高几个点。
+    pub used: u64,
     pub available: u64,
     pub use_percent: u32,
 }
@@ -724,7 +728,7 @@ if [ "$QUICKTERM_DISK" = 1 ]; then
   disk_ok=0;
 
 if command -v findmnt >/dev/null 2>&1; then
-  if run_limited "$diskraw" 2 findmnt -b -rn -o SOURCE,TARGET,FSTYPE,SIZE,AVAIL,USE%; then
+  if run_limited "$diskraw" 2 findmnt -b -rn -o SOURCE,TARGET,FSTYPE,SIZE,USED,AVAIL,USE%; then
     disk_ok=1;
     awk '"'"'
   BEGIN {
@@ -735,8 +739,9 @@ if command -v findmnt >/dev/null 2>&1; then
     mp=$2;
     fstype=$3;
     total=$4;
-    avail=$5;
-    usep=$6;
+    used=$5;
+    avail=$6;
+    usep=$7;
 
     if (src !~ "^/dev/") next;
     if (mp=="" || mp=="-") next;
@@ -746,7 +751,7 @@ if command -v findmnt >/dev/null 2>&1; then
 
     gsub(/%/, "", usep);
 
-    printf "%s\t%s\t%s\t%s\t%s\n", src, mp, total, avail, usep;
+    printf "%s\t%s\t%s\t%s\t%s\t%s\n", src, mp, total, used, avail, usep;
   }
   '"'"' "$diskraw" >"$diskf" 2>/dev/null || : >"$diskf";
   fi;
@@ -762,6 +767,7 @@ if [ ! -s "$diskf" ] && command -v df >/dev/null 2>&1; then
   NR>1 {
     src=$1;
     total=$2;
+    used=$3;
     avail=$4;
     usep=$5;
     mp=$6;
@@ -772,16 +778,16 @@ if [ ! -s "$diskf" ] && command -v df >/dev/null 2>&1; then
 
     gsub(/%/, "", usep);
 
-    printf "%s\t%s\t%s\t%s\t%s\n", src, mp, total, avail, usep;
+    printf "%s\t%s\t%s\t%s\t%s\t%s\n", src, mp, total, used, avail, usep;
   }
   '"'"' "$dfraw" >"$diskf" 2>/dev/null || : >"$diskf";
   fi;
 fi;
 
   if [ -s "$diskf" ]; then
-    while IFS="$(printf "\t")" read -r disk mp total avail usep; do
+    while IFS="$(printf "\t")" read -r disk mp total used avail usep; do
       [ -n "$disk" ] || continue;
-      printf "DISK\t%s\t%s\t%s\t%s\t%s\n" "$disk" "$mp" "$total" "$avail" "$usep";
+      printf "DISK\t%s\t%s\t%s\t%s\t%s\t%s\n" "$disk" "$mp" "$total" "$used" "$avail" "$usep";
     done <"$diskf";
   fi;
 
@@ -1025,7 +1031,7 @@ pub fn parse_stats_output(output: &str) -> AppResult<ParsedRemoteStats> {
                 }
             }
 
-            "DISK" if cols.len() >= 6 => {
+            "DISK" if cols.len() >= 7 => {
                 saw_disk_line = true;
                 if cols[1] != "-" {
                     let mount = cols[2].trim();
@@ -1039,8 +1045,9 @@ pub fn parse_stats_output(output: &str) -> AppResult<ParsedRemoteStats> {
                             device: cols[1].to_string(),
                             mount: mount.to_string(),
                             total: cols[3].parse().unwrap_or(0),
-                            available: cols[4].parse().unwrap_or(0),
-                            use_percent: cols[5].parse().unwrap_or(0),
+                            used: cols[4].parse().unwrap_or(0),
+                            available: cols[5].parse().unwrap_or(0),
+                            use_percent: cols[6].parse().unwrap_or(0),
                         });
                     }
                 }
@@ -1140,7 +1147,7 @@ mod tests {
             output.push_str(&ticks_line(&format!("cpu{id}"), *busy, 0, 0, *idle));
         }
         output.push_str(
-            "MEMORY\t1000\t3000\t500\nNETDEV\teth0\tup\t1000\t2000\nDISK\t/dev/sda1\t/\t10000\t4000\t60\n",
+            "MEMORY\t1000\t3000\t500\nNETDEV\teth0\tup\t1000\t2000\nDISK\t/dev/sda1\t/\t10000\t6000\t4000\t60\n",
         );
         output
     }
@@ -1157,7 +1164,7 @@ mod tests {
              MEMORY\t1000\t3000\t500\n\
              NETDEV\teth0\tup\t100\t200\n\
              NETDEV\twlan0\tup\t50\t25\n\
-             DISK\t/dev/sda1\t/\t10000\t4000\t60\n",
+             DISK\t/dev/sda1\t/\t10000\t6000\t4000\t60\n",
         )
         .unwrap();
         let stats = parsed.stats;
@@ -1180,6 +1187,7 @@ mod tests {
         assert_eq!(stats.network_summary.tx_bytes_per_sec, 0.0);
         assert_eq!(stats.disks.len(), 1);
         assert_eq!(stats.disks[0].mount, "/");
+        assert_eq!(stats.disks[0].used, 6000);
         assert_eq!(stats.disks[0].available, 4000);
         assert!(parsed.cpu_snapshot.is_some());
         assert_eq!(parsed.networks.len(), 2);
@@ -1210,7 +1218,7 @@ mod tests {
              CPUTICKS\tcpu\t100\t0\t50\t850\t0\t0\t0\t0\t0\t0\n\
              MEMORY\t1000\t3000\t500\n\
              NETDEV\teth0\tup\t100\t200\n\
-             DISK\t-\t-\t0\t0\t0\n",
+             DISK\t-\t-\t0\t0\t0\t0\n",
         )
         .unwrap()
         .stats;
@@ -1223,9 +1231,9 @@ mod tests {
     #[test]
     fn parse_stats_output_deduplicates_disk_mounts() {
         let stats = parse_stats_output(
-            "DISK\t/dev/sda1\t/\t10000\t4000\t60\n\
-             DISK\t/dev/disk/by-uuid/root\t/\t10000\t3000\t70\n\
-             DISK\t/dev/sdb1\t/data\t20000\t15000\t25\n",
+            "DISK\t/dev/sda1\t/\t10000\t6000\t4000\t60\n\
+             DISK\t/dev/disk/by-uuid/root\t/\t10000\t7000\t3000\t70\n\
+             DISK\t/dev/sdb1\t/data\t20000\t5000\t15000\t25\n",
         )
         .unwrap()
         .stats;
@@ -1473,7 +1481,7 @@ mod tests {
         let refresh = parse_stats_output(
             "SYSTEM\tnode-1\t10\tLinux\tx86_64\nCPU\tCPU\t1\n\
              CPUTICKS\tcpu\t100\t0\t0\t900\t0\t0\t0\t0\t0\t0\n\
-             DISK\t/dev/sdb1\t/data\t20000\t15000\t25\nDISKSTATUS\tok\n",
+             DISK\t/dev/sdb1\t/data\t20000\t5000\t15000\t25\nDISKSTATUS\tok\n",
         )
         .unwrap();
         let stats = sampler.complete_snapshot("s1", refresh).await;

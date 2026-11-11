@@ -91,6 +91,8 @@ export interface RemoteDiskStats {
   device: string;
   mount: string;
   total: number;
+  /** 已用字节（df / findmnt 的 USED 列，不含文件系统保留块） */
+  used: number;
   available: number;
   use_percent: number;
 }

@@ -1477,12 +1477,12 @@ const SYS_CMD: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
 /// __PS__ 之后恒为空，进程面板一片空白。故先探测 procps 是否可用，不可用则退回
 /// busybox `top -bn1`：CPU% 直接取它的 %CPU 列；内存不能取 %VSZ（那是虚拟内存占比，
 /// 动辄几百 %），改由 /proc/<pid>/statm 的 RSS 相对 MemTotal 现场换算，语义与
-/// procps 的 %MEM 一致。取 top-18 + 表头 = head 19，行截 200 字符防超长命令行。
+/// procps 的 %MEM 一致。取 top-7 + 表头 = head 8，行截 200 字符防超长命令行。
 const PROC_CMD: &[u8] = b"PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; \
 echo __ME__; id -un 2>/dev/null; \
 echo __PS__; \
 if ps -eo pid,user:32,pcpu,pmem,args --sort=-pcpu >/dev/null 2>&1; then \
-  ps -eo pid,user:32,pcpu,pmem,args --sort=-pcpu 2>/dev/null | head -n 19 | cut -c -200; \
+  ps -eo pid,user:32,pcpu,pmem,args --sort=-pcpu 2>/dev/null | head -n 8 | cut -c -200; \
 else \
   top -bn1 2>/dev/null | awk -v total=\"$(awk '/^MemTotal:/{print $2;exit}' /proc/meminfo)\" '
 function rss(pid, l, a, r) {
@@ -1496,7 +1496,7 @@ m = (total > 0) ? (rss($1) * 100) / total : 0
 cmd = $8
 for (i = 9; i <= NF; i++) cmd = cmd \" \" $i
 printf \"%s %s %.1f %.1f %s\\n\", $1, $3, $7, m, substr(cmd, 1, 200)
-}' | head -n 19; \
+}' | head -n 8; \
 fi\n";
 
 fn emit_query(event: &str, session_id: &str, result: Result<String, String>) {

@@ -9,4 +9,4 @@
  * 而 README 的发版清单里只列了前两处，第三处每回发版都得靠肉眼想起来。收敛到
  * 这里之后，清单只需盯「本文件 + app.json5」两处即可。
  */
-export const APP_VERSION: string = '2.7.1';
+export const APP_VERSION: string = '2.7.2';

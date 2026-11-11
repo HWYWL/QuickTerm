@@ -10,7 +10,7 @@ import { RedisInfo, RedisClientRow } from '../model/remote/RedisProtocolParser';
 import { T_BG_ROOT, T_BORDER_SUBTLE,
   T_TEXT_PRIMARY, T_TEXT_SECONDARY, T_TEXT_MUTED,
   T_ACCENT, T_SUCCESS, T_WARNING, T_DANGER, FONT_XS, FONT_S,
-  RAD_XS, RAD_S, SP_XS, SP_S, SP_M } from '../model/Theme';
+  RAD_XS, RAD_S, SP_XS, SP_S, SP_M, withAlpha } from '../model/Theme';
 import { FormatUtil } from '../model/FormatUtil';
 import { percentText } from './DockerDialog';
 import { APP_VERSION } from '../model/Version';
@@ -517,54 +517,59 @@ struct NetGraph {
   }
 }
 
-// 趋势条：CPU / 内存的历史采样（10s 一点，滚动保留 TREND_POINTS 个点）。
-// 与网络柱状图不同，这里按 0-100% 固定刻度归一——CPU/内存本身是百分比，
-// 按窗口峰值放大会把 30% 的平稳负载画成满格，失去"是否异常"的判断价值。
+// 资源环形图：CPU / 内存 / 磁盘的当前占用。
+//
+// 取代原来的趋势柱条：那一行只有 10 个采样点、可用宽度不到 200vp，
+// 30% 与 35% 的柱高只差一两个像素，几乎读不出变化，却固定占掉两行。
+// 环形图一眼给出「现在用掉多少」，与上面的进度条分工明确：
+// 进度条看单项的相对量，环看整体占比。
+//
+// 磁盘环的口径是「整盘」：数据来自 tab.diskUsage，见 MonitorProtocolParser
+// 的 applyDiskSummary —— 按设备去重后汇总所有 /dev 文件系统，不是分区平均。
+//
+// 三个环并排时每格只有 44~60vp，环径压到 44（两个环时是 58），
+// 否则侧栏拖到最窄（180vp）时第三个环会溢出格子。
 @Component
-struct TrendRow {
+struct ResourceDonut {
   @ObjectLink tab: TermTab;
   label: string = '';
-  mode: string = 'cpu'; // 'cpu' | 'mem'
+  mode: string = 'cpu';   // 'cpu' | 'mem' | 'disk'
+  ringColor: string = T_ACCENT;
 
-  history(): number[] {
-    return this.mode === 'mem' ? this.tab.memHistory : this.tab.cpuHistory;
-  }
-
-  current(): number {
-    return this.mode === 'mem' ? this.tab.memUsage : this.tab.cpuUsage;
+  percent(): number {
+    let raw = this.tab.cpuUsage;
+    if (this.mode === 'mem') {
+      raw = this.tab.memUsage;
+    } else if (this.mode === 'disk') {
+      raw = this.tab.diskUsage;
+    }
+    if (!Number.isFinite(raw)) {
+      return 0;
+    }
+    return Math.min(100, Math.max(0, raw));
   }
 
   build() {
-    Row() {
+    Column({ space: 2 }) {
+      Stack() {
+        Progress({ value: this.percent(), total: 100, type: ProgressType.Ring })
+          .width(44)
+          .height(44)
+          .color(this.ringColor)
+          // 轨道色压得很淡：它只是「满量程」的参照，不该与读数抢注意力
+          .backgroundColor(withAlpha(T_TEXT_MUTED, 30))
+          .style({ strokeWidth: 5 })
+        Text(Math.round(this.percent()) + '%')
+          .fontSize(FONT_XS)
+          .fontColor(this.ringColor)
+          .fontWeight(FontWeight.Medium)
+      }
       Text(this.label)
         .fontSize(FONT_XS)
         .fontColor(T_TEXT_MUTED)
-        .width(30)
-        .maxLines(1)
-      Row() {
-        ForEach(this.history(), (v: number, i: number) => {
-          Column()
-            .layoutWeight(1)
-            .height(Math.max(1, Math.min(18, v / 100 * 18)))
-            .backgroundColor(loadColor(v))
-            .borderRadius(1)
-            .margin({ right: 1 })
-            .alignSelf(ItemAlign.End)
-        }, (v: number, i: number): string => 'tr' + i + '_' + v)
-      }
-      .width('100%')
-      .height(18)
-      .layoutWeight(1)
-      .alignItems(VerticalAlign.Bottom)
-      Text(Math.round(this.current()) + '%')
-        .fontSize(FONT_XS)
-        .fontColor(T_TEXT_MUTED)
-        .width(32)
-        .textAlign(TextAlign.End)
     }
-    .width('100%')
-    .height(20)
-    .alignItems(VerticalAlign.Center)
+    .layoutWeight(1)
+    .alignItems(HorizontalAlign.Center)
   }
 }
 
@@ -766,8 +771,7 @@ export struct MonitorPanel {
 
   @Builder
   RedisClientsSection() {
-    Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
-
+    // 分隔线由第三段统一画（见 build 里的段分隔），这里只管内容
     // 标题行：与「进程」同一形态（标题 + 右侧说明）
     Row() {
       Text('客户端')
@@ -818,28 +822,23 @@ export struct MonitorPanel {
         .width('100%')
         .padding({ left: SP_S, top: 3, bottom: 3 })
     } else {
-      Scroll() {
-        Column() {
-          // 键只取 id：omem / idle 每轮都在变，编进键会让整列每 5 秒重建一次；
-          // 数值刷新靠 RedisClientRow 上的 @ObjectLink（见该类的注释）—— 与进程区同一套做法
-          ForEach(this.tab.redisClients, (c: RedisClientRow) => {
-            RedisClientLine({
-              c: c,
-              maxOmem: this.redisMaxOmem(),
-              onTap: (row: RedisClientRow): void => {
-                // 只广播选中 id：详情弹窗挂在页面层（侧栏放不下），页面按 id 去当前列表里取，
-                // 于是弹窗拿到的是**实时**对象，而不是点击那一刻的快照
-                AppStorage.setOrCreate('redisClientSel', row.id);
-              }
-            })
-          }, (c: RedisClientRow): string => c.id)
-        }
-        .width('100%')
+      // 列表不再自带 Scroll：第三段整体滚动，内层滚动会吃掉手势
+      Column() {
+        // 键只取 id：omem / idle 每轮都在变，编进键会让整列每 5 秒重建一次；
+        // 数值刷新靠 RedisClientRow 上的 @ObjectLink（见该类的注释）—— 与进程区同一套做法
+        ForEach(this.tab.redisClients, (c: RedisClientRow) => {
+          RedisClientLine({
+            c: c,
+            maxOmem: this.redisMaxOmem(),
+            onTap: (row: RedisClientRow): void => {
+              // 只广播选中 id：详情弹窗挂在页面层（侧栏放不下），页面按 id 去当前列表里取，
+              // 于是弹窗拿到的是**实时**对象，而不是点击那一刻的快照
+              AppStorage.setOrCreate('redisClientSel', row.id);
+            }
+          })
+        }, (c: RedisClientRow): string => c.id)
       }
-      .layoutWeight(1)
       .width('100%')
-      .align(Alignment.Top)
-      .scrollBar(BarState.Off)
     }
   }
 
@@ -1038,6 +1037,13 @@ export struct MonitorPanel {
 
       Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
 
+      // ══ 第一段：资源 / 网络 / 磁盘 ══════════════════════════════════════
+      // 面板自上而下分三段，每段一个独立 Scroll：高度用 layoutWeight 分配，
+      // 某一段内容变长（磁盘挂载多、进程行变多）只在本段内滚动，不会把
+      // 其他段挤出可视区，也不会互相带偏滚动位置。
+      Scroll() {
+      Column() {
+
       // ── 服务器资源 ──────────────────────────────────────────────────────
       // Redis 会话显示 Redis 自己的指标（CPU 占用 / 内存使用率 / 缓存命中次数），
       // 其余会话走原来的系统采集 —— **StatRow 那一支一行都没动**，两条路各用各的数据源
@@ -1088,10 +1094,16 @@ export struct MonitorPanel {
       //    Redis 直连会话没有这些采集（没有 native session），不藏起来一屏会全是
       //    「采集中...」的空块，看起来像坏了。块的闭合在下方的磁盘区之后。
       if (!this.showRedis) {
-      // 趋势（近 TREND_POINTS 次采样）：柱高即百分比，颜色随 70/90 阈值告警，
-      // 右侧数字是当前值，方便与上面进度条对照
-      TrendRow({ tab: this.tab, label: 'CPU', mode: 'cpu' })
-      TrendRow({ tab: this.tab, label: '内存', mode: 'mem' })
+      // 资源环形图：CPU / 内存 / 硬盘当前占用并排（取代原来的两行趋势柱条）。
+      // 硬盘环按整盘算（所有 /dev 文件系统按设备去重后汇总）；配色刻意与内存的绿色错开，
+      // 用琥珀色，三环一眼能分清是哪一项。
+      Row({ space: SP_M }) {
+        ResourceDonut({ tab: this.tab, label: 'CPU', mode: 'cpu', ringColor: T_ACCENT })
+        ResourceDonut({ tab: this.tab, label: '内存', mode: 'mem', ringColor: T_SUCCESS })
+        ResourceDonut({ tab: this.tab, label: '硬盘', mode: 'disk', ringColor: T_WARNING })
+      }
+      .width('100%')
+      .margin({ top: SP_S })
 
       Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
 
@@ -1126,47 +1138,40 @@ export struct MonitorPanel {
           .width('100%')
           .padding({ left: SP_S, top: 3, bottom: 3 })
       }
-      Scroll() {
-        Column() {
-          ForEach(this.tab.diskList, (d: DiskInfo) => {
-            // 行底为用量色块（>90% 红 / >75% 黄 / 其余蓝），文字浮于色块上
-            Stack({ alignContent: Alignment.Start }) {
-              Row()
-                .width(Math.min(100, Math.max(0, (d.percent as number) * 100)) + '%')
-                .height('100%')
-                .backgroundColor((d.percent as number) > 0.9
-                  ? '#5acc3333'
-                  : (d.percent as number) > 0.75 ? '#5affff00' : '#334d9eff')
-              Row() {
-                Text(d.path)
-                  .fontSize(FONT_XS)
-                  .fontColor(T_TEXT_PRIMARY)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
-                Text(d.avail + '/' + d.size)
-                  .fontSize(FONT_XS)
-                  .fontColor(T_TEXT_SECONDARY)
-                  .margin({ left: SP_S })
-              }
-              .width('100%')
-              .padding({ left: SP_S, right: SP_S })
+      // 磁盘列表不再自带 Scroll / 高度上限：它属于第一段，滚动由上段统一负责，
+      // 嵌套两套滚动会让手势在内层被吃掉
+      Column() {
+        ForEach(this.tab.diskList, (d: DiskInfo) => {
+          // 行底为用量色块（>90% 红 / >75% 黄 / 其余蓝），文字浮于色块上
+          Stack({ alignContent: Alignment.Start }) {
+            Row()
+              .width(Math.min(100, Math.max(0, (d.percent as number) * 100)) + '%')
+              .height('100%')
+              .backgroundColor((d.percent as number) > 0.9
+                ? '#5acc3333'
+                : (d.percent as number) > 0.75 ? '#5affff00' : '#334d9eff')
+            Row() {
+              Text(d.path)
+                .fontSize(FONT_XS)
+                .fontColor(T_TEXT_PRIMARY)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Text(d.avail + '/' + d.size)
+                .fontSize(FONT_XS)
+                .fontColor(T_TEXT_SECONDARY)
+                .margin({ left: SP_S })
             }
             .width('100%')
-            .height(20)
-            .borderRadius(2)
-            .clip(true)
-          }, (d: DiskInfo): string => d.path)
-        }
-        .width('100%')
+            .padding({ left: SP_S, right: SP_S })
+          }
+          .width('100%')
+          .height(20)
+          .borderRadius(2)
+          .clip(true)
+        }, (d: DiskInfo): string => d.path)
       }
       .width('100%')
-      .align(Alignment.Top) // Scroll 默认居中对齐：内容少时上方会留大片空白
-      // 加速卡区块出现时磁盘区收窄，把空间让给新增的 GPU/NPU/容器行
-      // 磁盘区收窄的条件也含 Redis 卡：栏位高度是有限的，多一块卡就把空间匀过去，
-      // 否则会把下面的进程表挤出可视区
-      .constraintSize({ maxHeight: this.accelVisible() ? 105 : 168 })
-      .scrollBar(BarState.Off)
       }   // ← 关闭上面的 if (!this.showRedis)
 
       // ── Redis 直连（proto === 'redis'）：5s 一轮 RESP INFO，数据走 model/RedisClient ──
@@ -1175,9 +1180,18 @@ export struct MonitorPanel {
         this.RedisCard()
       }
 
-      // ── 加速卡 / 容器（quick-gpu / quick-npu / quick-docker，10s 轮询）──
-      // 三者都靠脚本探测，无对应硬件/工具时 available=false 或列表为空，
-      // 整个区块不渲染，普通服务器上不占版面。
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      }
+      .layoutWeight(6)
+      .width('100%')
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
+
+      // ══ 第二段：加速卡 / 容器 ════════════════════════════════════════════
+      // 没 GPU/NPU 也没开容器监控时整段不渲染：普通服务器上不白占版面，
+      // 省下的高度由另外两段按权重分摊。
       if (this.accelVisible()) {
         Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
 
@@ -1215,23 +1229,26 @@ export struct MonitorPanel {
             }
           }
           .width('100%')
+          .alignItems(HorizontalAlign.Start)
         }
+        .layoutWeight(2)
         .width('100%')
         .align(Alignment.Top)
-        .constraintSize({ maxHeight: 112 })
         .scrollBar(BarState.Off)
       }
 
-      // ── 进程 / 客户端：按会话类型分流 ─────────────────────────────────────
-      // Redis 直连没有远端进程可看（也就没有 ps 采集），用 CLIENT LIST 顶上 ——
-      // 每个连接就是一个活着的执行体，占位与「进程」完全对应（谁在、在干什么、
-      // 占了多少输出缓冲）。下面 else 分支里的代码**一行未改**，SSH 等会话保持原样。
+      // ══ 第三段：进程 / 客户端（独立滚动）═════════════════════════════════
+      // 按会话类型分流：Redis 直连没有远端进程可看（也就没有 ps 采集），用
+      // CLIENT LIST 顶上 —— 每个连接就是一个活着的执行体，占位与「进程」完全
+      // 对应（谁在、在干什么、占了多少输出缓冲）。
+      Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
+      Scroll() {
+      Column() {
       if (this.showRedis) {
         this.RedisClientsSection()
       } else {
-      Divider().color(T_BORDER_SUBTLE).margin({ top: SP_S, bottom: SP_S })
 
-      // ── 进程（ps top-18 by CPU，活动标签 3s 轮询）──
+      // ── 进程（ps top-7 by CPU，活动标签 3s 轮询）──
       Row() {
         Text('进程')
           .fontSize(FONT_XS)
@@ -1280,30 +1297,34 @@ export struct MonitorPanel {
           .width('100%')
           .padding({ left: SP_S, top: 3, bottom: 3 })
       } else {
-        Scroll() {
-          Column() {
-            // 键只取 pid：CPU/MEM 每轮都会变，一旦把数值编进键，ForEach 会判定为
-            // 新行并重建组件，15 行每 3s 整体重建一次纯属浪费。
-            // 点击行只上报事件，具体操作在 ProcActionDialog 浮层里做 —— 浮层不挂在
-            // 进程行上，列表怎么刷新都不会把它顶掉。
-            ForEach(this.tab.procs, (p: ProcRow) => {
-              ProcLineView({
-                p: p,
-                tab: this.tab,
-                onTap: (row: ProcRow): void => {
-                  this.onProcTap(row);
-                }
-              })
-            }, (p: ProcRow): string => p.pid)
-          }
-          .width('100%')
+        // 进程列表本身不再滚动：整段共用一个 Scroll，避免内层吃掉手势
+        Column() {
+          // 键只取 pid：CPU/MEM 每轮都会变，一旦把数值编进键，ForEach 会判定为
+          // 新行并重建组件，7 行每 3s 整体重建一次纯属浪费。
+          // 点击行只上报事件，具体操作在 ProcActionDialog 浮层里做 —— 浮层不挂在
+          // 进程行上，列表怎么刷新都不会把它顶掉。
+          ForEach(this.tab.procs, (p: ProcRow) => {
+            ProcLineView({
+              p: p,
+              tab: this.tab,
+              onTap: (row: ProcRow): void => {
+                this.onProcTap(row);
+              }
+            })
+          }, (p: ProcRow): string => p.pid)
         }
-        .layoutWeight(1)
         .width('100%')
-        .align(Alignment.Top)
-        .scrollBar(BarState.Off)
       }
       }   // ← 关闭上面「进程 / 客户端」的 else 分支
+
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      }
+      .layoutWeight(4)
+      .width('100%')
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
 
       // ── 进程操作结果条（kill / renice / 查端口回执）──────────────────────
       // 只在有结果时出现，占位高度从进程列表里让出，不挤压常驻区块
@@ -1516,7 +1537,7 @@ export struct MonitorPanel {
 
 // 进程行：单行 CPU%/MEM%/命令（超长省略号），行底为 CPU 负载色块（统一蓝色）。
 // 独立成 @Component + @ObjectLink 的原因：@Builder 的传参不是响应式的，数值刷新
-// 只能靠 ForEach 换键重建整行，代价是 15 行每轮整体重建。
+// 只能靠 ForEach 换键重建整行，代价是 7 行每轮整体重建。
 // 点击只上报给父组件（onTap），进程操作一律在 ProcActionDialog 浮层里做：浮层不挂在
 // 本行上，进程列表怎么刷新都顶不掉它（原先挂在行上的 bindMenu 正是这么被抹掉的）。
 @Component

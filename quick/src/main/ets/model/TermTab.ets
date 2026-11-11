@@ -46,9 +46,9 @@ export interface SysFsRow {
   mount: string;
 }
 
-// 进程行（ps top-18 by CPU）
+// 进程行（ps top-7 by CPU）
 // 用 @Observed 类而非 interface：轮询回包就地改写字段，行组件以 pid 为键复用，
-// 只有数值文本会重绘，15 行不必每 3s 整体重建一次。
+// 只有数值文本会重绘，7 行不必每 3s 整体重建一次。
 // 行上不挂任何浮层（点击只上报，操作在 ProcActionDialog 里做）：浮层挂在行上就会
 // 被每轮刷新重挂而消失，这也是它被改成独立弹窗的原因。
 @Observed
@@ -381,6 +381,12 @@ export class TermTab {
   localHistory: number[] = [];
   localHistoryUp: number[] = [];
   diskList: DiskInfo[] = [];
+  // 整盘容量汇总（所有 /dev 文件系统按设备去重后相加）。环形图用它算「整盘」用量：
+  // 既不是各分区百分比的算术平均，也不是最满的那个分区。total = Σ(已用 + 可用)，
+  // 与 df 的 Use% 同一口径（保留块不算进已用）。
+  diskUsage: number = 0;
+  diskUsedBytes: number = 0;
+  diskTotalBytes: number = 0;
   // 详细系统信息（EVT_SYSINFO 的 KEY=VALUE，手动触发一次性采集）
   sysKv: Record<string, string> = {};
   sysCpu: SysCpuUsage | null = null;
