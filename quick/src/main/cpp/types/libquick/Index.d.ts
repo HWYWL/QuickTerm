@@ -44,6 +44,16 @@ export const quickCreateSerialSession: (configJson: string) => number;
 export const quickListSerialPorts: () => string;
 // 把 USB 串口 / 蓝牙 SPP 收到的字节喂进外部传输串口会话（0 成功，-1 会话不存在）
 export const quickSerialFeed: (sessionId: string, data: Uint8Array) => number;
+
+// 解析第三方终端工具的会话导出，供导入面板预览与合并。
+// `dir` 是 ArkTS 铺好的临时目录**真实路径**（picker 给的是 URI，Rust 读不到）；
+// `kind` 决定分派到哪个解析器：xshell | mobaxterm | securecrt | windterm | finalshell | electerm；
+// `masterPassword` 仅 WindTerm 用得上，其它来源传空串。
+// 返回 JSON 字符串（同步，纯本地读文件）：
+//   { sessions: ImportedRow[], warnings: string[], skipped: number, error?: string }
+// `sessions` 的字段与 model/Session.ets 对应（name/proto/host/port/user/auth/group/note）。
+// **只解析、不落库**：合并进 SessionStore 由 ArkTS 负责。失败也返回 JSON（看 error 字段）。
+export const quickImportScan: (dir: string, kind: string, masterPassword: string) => string;
 export const quickWrite: (sessionId: string, data: Uint8Array) => number;
 export const quickResize: (sessionId: string, cols: number, rows: number) => number;
 export const quickAckOutput: (sessionId: string, bytes: number) => number;

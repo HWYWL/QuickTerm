@@ -173,6 +173,7 @@ import { SftpPathToolbar } from '../view/SftpPathToolbar';
 import { ConnDiagnosticsDialog } from '../view/ConnDiagnosticsDialog';
 import { SftpLogDialog } from '../view/SftpLogDialog';
 import { DangerGuardDialog } from '../view/DangerGuardDialog';
+import { ImportSessionsDialog, ImportedRow } from '../view/ImportSessionsDialog';
 import { DangerRulesDialog } from '../view/DangerRulesDialog';
 import { OutputTableDialog } from '../view/OutputTableDialog';
 import { OpsReportDialog, OPS_REPORT_SHARE_ID } from '../view/OpsReportDialog';
@@ -370,6 +371,10 @@ struct Index {
   @State extraGroups: string[] = [];
   @State collapsedGroups: string[] = [];
   @State showSessionDialog: boolean = false;
+  // 从其他终端工具导入（Xshell / MobaXterm / SecureCRT / WindTerm / FinalShell / Electerm）
+  @State showImportSessions: boolean = false;
+  // 已存在会话的 host|user|port 键，导入面板据此在预览里标出「将覆盖」
+  @State importExistingKeys: string[] = [];
   private editingSession: Session | null = null;
   // 通用文本输入弹窗（新建/重命名分组、标签重命名）
   @State showTextInput: boolean = false;
@@ -12433,6 +12438,10 @@ struct Index {
       this.editingSession = null;
       return true;
     }
+    if (this.showImportSessions) {
+      this.showImportSessions = false;
+      return true;
+    }
 
     // ── 终端区内的浮层：z 序低于上面的根浮层，故排在后面判定 ──
     if (this.rdpPopup) {
@@ -15632,6 +15641,86 @@ struct Index {
     });
   }
 
+  // ── 从其他终端工具导入（Rust 只解析，合并落盘在这里）─────────────────
+  // 入口：会话栏「导入连接」→ ImportSessionsDialog。解析在 core/importer（Native 侧），
+  // 本文件只负责把它交回来的行走进 SessionStore —— Rust 侧的 redb 连接表没有代码读。
+  openImportSessions(): void {
+    const keys: string[] = [];
+    for (const s of this.sessions) {
+      keys.push(s.host + '|' + s.user + '|' + s.port);
+    }
+    this.importExistingKeys = keys;
+    this.showImportSessions = true;
+  }
+
+  /**
+   * 合并导入行：同 host + user + port 的覆盖非敏感字段，敏感字段（密码 / 密钥 / 口令）
+   * 一律沿用旧值 —— Xshell / SecureCRT 的加密口令没有解，导入项里这些字段恒为空，
+   * 照搬覆盖会让用户下次连接才发现密码没了。
+   *
+   * 覆盖时**就地改已有对象**而不是 new 一个：Session 有 80+ 字段（字符集、代理、
+   * 跳板机、RDP/VNC 参数、隧道…），导入源里没有这些，新建等于把它们全清成默认值。
+   */
+  applyImportedSessions(rows: ImportedRow[]): void {
+    if (rows.length === 0) {
+      return;
+    }
+    const merged = this.sessions.slice();
+    let added = 0;
+    let updated = 0;
+    for (const row of rows) {
+      const idx = merged.findIndex((s: Session): boolean => s.host === row.host
+        && s.user === row.user && s.port === row.port.toString());
+      if (idx >= 0) {
+        const target = merged[idx];
+        if (row.name !== '') {
+          target.name = row.name;
+        }
+        target.host = row.host;
+        target.port = row.port.toString();
+        target.user = row.user;
+        if (row.auth !== '') {
+          target.auth = row.auth;
+        }
+        // 分组与备注同理：导入项里为空就说明来源文件没有这个信息
+        // （FinalShell 的单文件导出只有 parent_id，拿不到文件夹名），
+        // 这时保留旧值，别把用户手工归的组清掉
+        if (row.group !== '') {
+          target.group = row.group;
+        }
+        if (row.note !== '') {
+          target.note = row.note;
+        }
+        updated++;
+      } else {
+        const created = new Session();
+        created.id = Session.newId();
+        created.proto = row.proto !== '' ? row.proto : 'ssh';
+        created.name = row.name !== '' ? row.name : row.host;
+        created.host = row.host;
+        created.port = row.port.toString();
+        created.user = row.user;
+        created.auth = row.auth !== '' ? row.auth : 'password';
+        created.group = row.group;
+        created.note = row.note;
+        merged.push(created);
+        added++;
+      }
+      // 分组：导入项里的 group 是 group_path 用 '/' 拼成的完整路径，
+      // 作为分组名直接展示，避免两个父分组下的同名子分组撞在一起
+      if (row.group !== '' && !this.extraGroups.includes(row.group)) {
+        this.extraGroups.push(row.group);
+      }
+    }
+    this.sessions = merged;
+    // 覆盖会就地改对象，已打开标签页手里的引用仍有效
+    this.syncTabsSession();
+    this.saveAll();
+    this.getUIContext().getPromptAction().showToast({
+      message: '导入完成：新增 ' + added + '，覆盖 ' + updated
+    });
+  }
+
   // ── 配置迁移（隔空传送「一抓一放」）────────────────────────────────────────
   // 一期只迁「工作配置」：会话 / 分组 / 命令片段 / SFTP 收藏 / 文本高亮规则。
   // 主题、壁纸、插件开关、按键栏、录制与传输记录都是**设备级偏好**，按约定一律不动
@@ -17716,7 +17805,7 @@ struct Index {
                 this.showSessionDialog = true;
               },
               onImportSessions: (): void => {
-                this.importSessions();
+                this.openImportSessions();
               },
               onExportSessions: (): void => {
                 this.exportSessions();
@@ -17929,6 +18018,24 @@ struct Index {
       // 液态玻璃再加大一档半径，表面更透时模糊要更厚才不显脏。
       .backdropBlur(this.themeFrosted() ? (this.themeLiquidGlass() ? 34 : 28) : 0)
       .padding({ top: this.topAvoidVp })
+
+      if (this.showImportSessions) {
+        ImportSessionsDialog({
+          dialogOpacity: this.dialogOpacity,
+          existingKeys: this.importExistingKeys,
+          onCancel: (): void => {
+            this.showImportSessions = false;
+          },
+          onConfirm: (rows: ImportedRow[]): void => {
+            this.showImportSessions = false;
+            this.applyImportedSessions(rows);
+          },
+          onQuicktermJson: (): void => {
+            this.showImportSessions = false;
+            this.importSessions();
+          },
+        })
+      }
 
       if (this.showSessionDialog) {
         SessionDialogView({

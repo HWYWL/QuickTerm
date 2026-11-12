@@ -29,9 +29,13 @@ struct FinalShellConnection {
 
 fn parse_finalshell(path: &str) -> AppResult<Vec<ImportedSession>> {
     let root = Path::new(path);
+    // 兼容两种取法：老版 FinalShell 的 `conn/` 目录（一连接一个文件，可能有 folder.json
+    // 描述分组），以及新版导出的单个 `<名称>_connect_config.json`（文件模式复制进暂存目录后
+    // 这里看到的仍然是一个目录）。
     if !root.is_dir() {
         return Err(AppError::Config(
-            "FinalShell import source must be a conn directory.".to_string(),
+            "FinalShell 导入源应当是一个目录（暂存目录）；单文件请交给导入面板复制后再解析。"
+                .to_string(),
         ));
     }
 
@@ -41,7 +45,7 @@ fn parse_finalshell(path: &str) -> AppResult<Vec<ImportedSession>> {
 
     if connections.is_empty() {
         return Err(AppError::Config(
-            "FinalShell conn directory does not contain any *_connect_config.json files."
+            "没有找到 FinalShell 的 *_connect_config.json 文件，请确认选的是 FinalShell 导出的连接配置。"
                 .to_string(),
         ));
     }

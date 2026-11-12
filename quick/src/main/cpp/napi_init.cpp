@@ -51,6 +51,7 @@ extern "C" {
     char* quick_list_serial_ports();
     int32_t quick_serial_feed(const char* session_id, const uint8_t* data, int32_t len);
     void quick_free_string(char* s);
+    char* quick_import_scan(const char* dir, const char* kind, const char* master_password);
     int32_t quick_write(const char* session_id, const uint8_t* data, int32_t len);
     int32_t quick_resize(const char* session_id, int32_t cols, int32_t rows);
     int32_t quick_ack_output(const char* session_id, int32_t bytes);
@@ -323,9 +324,53 @@ static napi_value QuickCreateSerialSession(napi_env env, napi_callback_info info
     return result;
 }
 
+// 读一个字符串参数。缺失或不是字符串时返回空串 —— 调用方（quickImportScan）
+// 对空串有明确含义（空目录、空来源、无主密码）。
+static std::string ArgString(napi_env env, napi_value value) {
+    if (!value) {
+        return std::string();
+    }
+    napi_valuetype type = napi_undefined;
+    napi_typeof(env, value, &type);
+    if (type != napi_string) {
+        return std::string();
+    }
+    size_t len = 0;
+    napi_get_value_string_utf8(env, value, nullptr, 0, &len);
+    std::string out(len, '\0');
+    napi_get_value_string_utf8(env, value, &out[0], len + 1, &len);
+    return out;
+}
+
 // ArkTS: quickListSerialPorts(): string — 返回 JSON 数组字符串（如 ["/dev/ttyS0","/dev/ttyUSB0"]）
 static napi_value QuickListSerialPorts(napi_env env, napi_callback_info info) {
     char* out = quick_list_serial_ports();
+    if (!out) {
+        napi_value nullv;
+        napi_get_null(env, &nullv);
+        return nullv;
+    }
+    napi_value result;
+    napi_create_string_utf8(env, out, NAPI_AUTO_LENGTH, &result);
+    quick_free_string(out);
+    return result;
+}
+
+// ArkTS: quickImportScan(dir, kind, masterPassword): string
+// 解析第三方终端工具的会话导出（临时目录里的文件），返回
+// {"sessions":[…],"warnings":[…],"skipped":n,"error":"…"}。
+// 只解析不落库：合并进 SessionStore 由 ArkTS 负责。失败也返回 JSON（error 字段），
+// 不返回 null —— 前台要能显示「WindTerm 主密码不正确」这种具体原因。
+static napi_value QuickImportScan(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+    std::string dir(ArgString(env, args[0]));
+    std::string kind(ArgString(env, args[1]));
+    std::string password(ArgString(env, args[2]));
+
+    char* out = quick_import_scan(dir.c_str(), kind.c_str(), password.c_str());
     if (!out) {
         napi_value nullv;
         napi_get_null(env, &nullv);
@@ -1148,6 +1193,7 @@ static napi_value Init(napi_env env, napi_value exports)
         { "quickCreateTelnetSession", nullptr, QuickCreateTelnetSession, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickCreateSerialSession", nullptr, QuickCreateSerialSession, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickListSerialPorts", nullptr, QuickListSerialPorts, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "quickImportScan", nullptr, QuickImportScan, nullptr, nullptr, nullptr, napi_default, nullptr },
     { "quickSerialFeed", nullptr, QuickSerialFeed, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickWrite", nullptr, QuickWrite, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "quickResize", nullptr, QuickResize, nullptr, nullptr, nullptr, napi_default, nullptr },

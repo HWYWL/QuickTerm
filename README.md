@@ -97,7 +97,10 @@
   （入口、挂载、网络、重启次数）、镜像 / 卷 / 网络 / Compose 项目浏览
 - 远程执行（`remote_exec`）、会话录制（`recording`）、历史检索（`history`）
 - 便携快照（`portable_snapshot`）
-- 导入既有终端工具配置（`importer`）：原生已实现，界面尚未接入
+- 导入既有终端工具配置（`importer`）：会话栏「导入连接」→ 从其他终端导入，支持 FinalShell
+  （`*_connect_config.json`，可多选）、Xshell `.xts`、MobaXterm `.mxtsessions`、SecureCRT `.xml`、
+  WindTerm `.sessions`、Electerm 书签 JSON。解析在 Rust（`core/importer`），并入会话列表由 ArkTS
+  完成；同主机 + 同用户名 + 同端口的会话覆盖非敏感字段，**密码 / 密钥 / 分组 / 备注在导入项为空时保留原值**
 - 网络状态感知：网络世代栅栏（`network_generation_fence`）+ Happy Eyeballs 连接（`happy_eyeballs_connector`）
 
 ---

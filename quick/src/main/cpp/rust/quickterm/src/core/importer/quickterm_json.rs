@@ -1,3 +1,6 @@
+// QuickTerm 自有 JSON 的导入由 ArkTS 侧完成（`Index.importSessions`：能带上 Session 全字段与
+// 加密后的密码），这条 Rust 解析路径只作为格式文档与单测样例保留，生产路径不再调用。
+#[allow(dead_code)]
 fn parse_quickterm_json_content(content: &str) -> AppResult<PreparedJsonImport> {
     let file: QuicktermJsonImportFile = serde_json::from_str(content)
         .map_err(|e| AppError::Config(format!("Invalid QuickTerm JSON: {e}")))?;

@@ -472,6 +472,41 @@ pub extern "C" fn quick_free_string(s: *mut c_char) {
     }
 }
 
+/// 解析第三方终端工具的会话导出，供导入面板预览与合并。
+///
+/// `dir` 是 ArkTS 铺好的临时目录真实路径（picker 给的是 URI，Rust 读不到），`kind` 决定
+/// 分派到哪个解析器（xshell / mobaxterm / securecrt / windterm / finalshell / electerm），
+/// `master_password` 仅 WindTerm 用得上，其它来源传空串。
+///
+/// **只解析、不落库**：返回 `{"sessions":[…],"warnings":[…],"skipped":n,"error":"…"}`，
+/// 由 ArkTS 合并进 SessionStore。失败也返回 JSON（`error` 字段）而不是 null，
+/// 前台要能显示「WindTerm 主密码不正确」这类具体原因。
+/// 同步执行：纯本地读文件，没有网络与等待。返回串由调用方用 `quick_free_string` 释放。
+#[unsafe(no_mangle)]
+pub extern "C" fn quick_import_scan(
+    dir: *const c_char,
+    kind: *const c_char,
+    master_password: *const c_char,
+) -> *mut c_char {
+    let dir = cstr(dir);
+    let kind = cstr(kind);
+    let master_password = cstr(master_password);
+    let password = if master_password.is_empty() {
+        None
+    } else {
+        Some(master_password.as_str())
+    };
+
+    let scan = crate::core::importer::scan(&dir, &kind, password);
+    let json = serde_json::to_string(&scan).unwrap_or_else(|error| {
+        format!("{{\"sessions\":[],\"warnings\":[],\"skipped\":0,\"error\":\"{error}\"}}")
+    });
+    match CString::new(json) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 /// Writes raw bytes to a session's terminal input.
 #[unsafe(no_mangle)]
 pub extern "C" fn quick_write(session_id: *const c_char, data: *const u8, len: i32) -> i32 {
