@@ -300,8 +300,8 @@ export function parseProcsText(tab: TermTab, text: string): void {
     row.command = parts.slice(4).join(' ');
     row.cpuV = Math.min(100, Math.max(0, cpuV));
     rows.push(row);
-    if (rows.length >= 7) {
-      break; // 远端 head -n 8 已限 top-7，此处兜底
+    if (rows.length >= 12) {
+      break; // 远端 head -n 13 已限 top-12，此处兜底
     }
   }
   tab.procs = rows;

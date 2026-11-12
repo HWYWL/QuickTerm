@@ -1248,7 +1248,7 @@ export struct MonitorPanel {
         this.RedisClientsSection()
       } else {
 
-      // ── 进程（ps top-7 by CPU，活动标签 3s 轮询）──
+      // ── 进程（ps top-12 by CPU，活动标签 3s 轮询）──
       Row() {
         Text('进程')
           .fontSize(FONT_XS)
@@ -1300,7 +1300,7 @@ export struct MonitorPanel {
         // 进程列表本身不再滚动：整段共用一个 Scroll，避免内层吃掉手势
         Column() {
           // 键只取 pid：CPU/MEM 每轮都会变，一旦把数值编进键，ForEach 会判定为
-          // 新行并重建组件，7 行每 3s 整体重建一次纯属浪费。
+          // 新行并重建组件，12 行每 3s 整体重建一次纯属浪费。
           // 点击行只上报事件，具体操作在 ProcActionDialog 浮层里做 —— 浮层不挂在
           // 进程行上，列表怎么刷新都不会把它顶掉。
           ForEach(this.tab.procs, (p: ProcRow) => {
@@ -1537,7 +1537,7 @@ export struct MonitorPanel {
 
 // 进程行：单行 CPU%/MEM%/命令（超长省略号），行底为 CPU 负载色块（统一蓝色）。
 // 独立成 @Component + @ObjectLink 的原因：@Builder 的传参不是响应式的，数值刷新
-// 只能靠 ForEach 换键重建整行，代价是 7 行每轮整体重建。
+// 只能靠 ForEach 换键重建整行，代价是 12 行每轮整体重建。
 // 点击只上报给父组件（onTap），进程操作一律在 ProcActionDialog 浮层里做：浮层不挂在
 // 本行上，进程列表怎么刷新都顶不掉它（原先挂在行上的 bindMenu 正是这么被抹掉的）。
 @Component

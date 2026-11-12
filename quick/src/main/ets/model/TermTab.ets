@@ -46,9 +46,9 @@ export interface SysFsRow {
   mount: string;
 }
 
-// 进程行（ps top-7 by CPU）
+// 进程行（ps top-12 by CPU）
 // 用 @Observed 类而非 interface：轮询回包就地改写字段，行组件以 pid 为键复用，
-// 只有数值文本会重绘，7 行不必每 3s 整体重建一次。
+// 只有数值文本会重绘，12 行不必每 3s 整体重建一次。
 // 行上不挂任何浮层（点击只上报，操作在 ProcActionDialog 里做）：浮层挂在行上就会
 // 被每轮刷新重挂而消失，这也是它被改成独立弹窗的原因。
 @Observed
