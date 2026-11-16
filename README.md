@@ -270,6 +270,16 @@ rustup target add aarch64-unknown-linux-ohos
 
 ### 2.7.2（versionCode 11）
 
+**新增**
+
+- **从其他终端导入会话**：会话栏「导入连接」→「从其他终端导入」，支持 FinalShell（`*_connect_config.json`，
+  可多选）、Xshell `.xts`、MobaXterm `.mxtsessions`、SecureCRT `.xml`、WindTerm `userdata` 目录、
+  Electerm 书签 JSON，以及本应用导出的 QuickTerm JSON。
+  - 选完文件先预览：来源、解析到的会话数、哪些条目会被覆盖、解析警告，确认后才写入会话列表。
+  - 同主机 + 同用户名 + 同端口的会话就地更新非敏感字段；密码 / 密钥 / 分组 / 备注在导入项为空时
+    保留原有值，不会被清空。
+  - WindTerm 启用了主密码时，可直接在面板里输入主密码再解析。
+
 **优化**
 
 - **运行状态栏三段式**：上段「资源 / 网络 / 磁盘」、中段「加速卡与容器」、下段「进程（Redis 会话为客户端）」，
